@@ -128,6 +128,127 @@ causal_mask(4, 4, window=2)  -> [[ True, False, False, False],
 
 Cost $O(n_q n_k)$ to materialize; real kernels never build it, they skip fully masked tiles.""",
     },
+    {
+        "id": "tf-attention-backward",
+        "type": "code",
+        "track": "transformers",
+        "concept": "Attention",
+        "title": "Backward pass of softmax attention (dQ, dK, dV)",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://github.com/stanford-cs336/assignment2-systems",
+        "prompt": r"""Implement the backward pass of single-head scaled dot-product attention:
+
+`attention_backward(Q, K, V, dO, causal=False) -> (dQ, dK, dV)`
+
+Forward pass (not returned, but you need its intermediates):
+$$S = \frac{QK^\top}{\sqrt d},\qquad P = \mathrm{softmax}_{\text{row}}(S + B),\qquad O = PV$$
+where $B_{ij} = -\infty$ for $j > i$ if `causal=True` (then $n = m$), else $B = 0$.
+
+- `Q`: `(n, d)`, `K`: `(m, d)`, `V`: `(m, d_v)`, `dO` $= \partial L/\partial O$: `(n, d_v)`.
+- Return $\partial L/\partial Q$, $\partial L/\partial K$, $\partial L/\partial V$ with the shapes of `Q`, `K`, `V`.
+- Must be stable for large logits (no overflow, no NaN).
+- Use the softmax backward identity $dS_{ij} = P_{ij}\,(dP_{ij} - D_i)$ with $D_i = \sum_j P_{ij}\,dP_{ij}$, and show that $D_i = \sum_c dO_{ic}\,O_{ic}$.
+
+**Example** (one key: the softmax output is constant, so only `V` gets a gradient)
+```
+attention_backward(np.array([[1., 2.]]), np.array([[3., -1.]]),
+                   np.array([[5., 7., 9.]]), np.array([[1., 0., -1.]]))
+-> (array([[0., 0.]]), array([[0., 0.]]), array([[1., 0., -1.]]))
+```
+The tests compare against central finite differences of $L = \sum_{i,c} O_{ic}\,dO_{ic}$.""",
+        "starter": "def attention_backward(Q, K, V, dO, causal=False):\n    import numpy as np\n    pass\n",
+        "solution": r"""def attention_backward(Q, K, V, dO, causal=False):
+    import numpy as np
+    Q, K, V, dO = (np.asarray(a, dtype=float) for a in (Q, K, V, dO))
+    scale = 1.0 / np.sqrt(Q.shape[1])
+    S = Q @ K.T * scale
+    if causal:
+        S = np.where(np.tril(np.ones(S.shape, dtype=bool)), S, -np.inf)
+    S = S - S.max(axis=1, keepdims=True)
+    P = np.exp(S)
+    P = P / P.sum(axis=1, keepdims=True)
+    O = P @ V
+    dV = P.T @ dO
+    dP = dO @ V.T
+    D = (dO * O).sum(axis=1, keepdims=True)      # = rowsum(P * dP), no second pass over P
+    dS = P * (dP - D)
+    dQ = dS @ K * scale
+    dK = dS.T @ Q * scale
+    return dQ, dK, dV
+""",
+        "setup": r"""def _fwd(Q, K, V, causal=False):
+    S = Q @ K.T / np.sqrt(Q.shape[1])
+    if causal:
+        S = S + np.triu(np.full(S.shape, -np.inf), 1)
+    S = S - S.max(axis=1, keepdims=True)
+    P = np.exp(S)
+    return (P / P.sum(axis=1, keepdims=True)) @ V
+def _fd(Q, K, V, dO, causal=False, eps=1e-6):
+    Q, K, V = Q.copy(), K.copy(), V.copy()
+    grads = []
+    for X in (Q, K, V):
+        G = np.zeros_like(X)
+        for idx in np.ndindex(*X.shape):
+            old = X[idx]
+            X[idx] = old + eps
+            lp = np.sum(_fwd(Q, K, V, causal) * dO)
+            X[idx] = old - eps
+            lm = np.sum(_fwd(Q, K, V, causal) * dO)
+            X[idx] = old
+            G[idx] = (lp - lm) / (2 * eps)
+        grads.append(G)
+    return tuple(grads)
+def _jac_ref(Q, K, V, dO, causal=False):
+    # separate implementation: explicit per-row softmax Jacobian diag(p) - p p^T
+    n, d = Q.shape
+    S = Q @ K.T / np.sqrt(d)
+    if causal:
+        S = S + np.triu(np.full(S.shape, -np.inf), 1)
+    dQ, dK, dV = np.zeros_like(Q), np.zeros_like(K), np.zeros_like(V)
+    for i in range(n):
+        p = np.exp(S[i] - S[i].max())
+        p = p / p.sum()
+        dV += np.outer(p, dO[i])
+        ds = (np.diag(p) - np.outer(p, p)) @ (V @ dO[i])
+        dQ[i] = ds @ K / np.sqrt(d)
+        dK += np.outer(ds, Q[i]) / np.sqrt(d)
+    return dQ, dK, dV
+_r = np.random.RandomState(23)
+QA, KA, VA, GA = _r.randn(3, 4), _r.randn(5, 4), _r.randn(5, 2), _r.randn(3, 2)
+QC, KC, VC, GC = _r.randn(5, 4), _r.randn(5, 4), _r.randn(5, 3), _r.randn(5, 3)
+QL, KL, VL, GL = _r.randn(6, 8) * 40, _r.randn(6, 8), _r.randn(6, 4), _r.randn(6, 4)
+""",
+        "tests": [
+            {"call": "attention_backward(np.array([[1., 2.]]), np.array([[3., -1.]]), np.array([[5., 7., 9.]]), np.array([[1., 0., -1.]]))",
+             "expect": "(np.zeros((1, 2)), np.zeros((1, 2)), np.array([[1., 0., -1.]]))"},
+            {"call": "attention_backward(QA, KA, VA, GA)", "expect": "_fd(QA, KA, VA, GA)"},
+            {"call": "attention_backward(QC, KC, VC, GC, causal=True)", "expect": "_fd(QC, KC, VC, GC, True)", "hidden": True},
+            {"call": "attention_backward(QL, KL, VL, GL)", "expect": "_jac_ref(QL, KL, VL, GL)", "hidden": True},
+            {"call": "attention_backward(QC, KC, VC, GC, causal=True)",
+             "check": "np.allclose(out[1].sum(axis=0), 0) and np.allclose(out[0][0], 0) and out[2].shape == (5, 3)", "hidden": True},
+            {"call": "attention_backward(QL, KL, VL, GL, causal=True)", "expect": "_jac_ref(QL, KL, VL, GL, True)", "hidden": True},
+            {"call": "attention_backward(np.array([[2000., 0.]]), np.array([[1., 0.], [1., 0.]]), np.eye(2), np.array([[1., -1.]]))",
+             "expect": "(np.zeros((1, 2)), np.array([[500 * np.sqrt(2), 0.], [-500 * np.sqrt(2), 0.]]), np.array([[0.5, -0.5], [0.5, -0.5]]))",
+             "hidden": True},
+        ],
+        "answer": r"""Recompute the forward pass with a stable softmax, then apply the chain rule:
+$$dV = P^\top dO,\quad dP = dO\,V^\top,\quad dS = P\odot(dP - D\mathbf 1^\top),\quad dQ = \frac{dS\,K}{\sqrt d},\quad dK = \frac{dS^\top Q}{\sqrt d}.$$
+
+**Why $D$:** each row's softmax Jacobian is $\mathrm{diag}(p) - pp^\top$, so $ds = p\odot(dp - p\cdot dp)$. And $p\cdot dp = \sum_j p_j\,(v_j\cdot dO_i) = O_i\cdot dO_i$, so $D = \mathrm{rowsum}(dO\odot O)$ comes from two $(n, d_v)$ arrays instead of another pass over the $n\times m$ matrix. FlashAttention-2's backward computes $D$ this way first, then recomputes $P = \exp(S - \mathrm{lse})$ tile by tile from $Q$, $K$ and the saved log-sum-exp; it accumulates $dK, dV$ per key block and $dQ$ across key blocks.
+
+**Masking** needs no special case: masked entries have $P = 0$, hence $dS = 0$.
+
+**Cost:** four $O(nmd)$ matmuls ($dV$, $dP$, $dQ$, $dK$) versus two in the forward pass, so backward is about 2x forward (about 2.5x with FlashAttention's recompute of $S$).
+
+**Sanity checks** (two hidden tests use them):
+- $\sum_j dK_j = 0$: adding the same vector to every key shifts each row's logits by a constant, which softmax ignores.
+- A causal query that sees one key gets $dQ = 0$.
+
+**Pitfalls:** dropping the $1/\sqrt d$ on $dQ$ or $dK$; writing $dK = dS\,Q$ instead of $dS^\top Q$; computing $D$ as `dP.sum(axis=1)`, which is missing the $P$ weights.""",
+        "links": [{"label": "CS336 assignment 2 (FlashAttention-2 fwd/bwd)", "url": "https://github.com/stanford-cs336/assignment2-systems"},
+                  {"label": "FlashAttention-2", "url": "https://arxiv.org/abs/2307.08691"}],
+    },
     # ------------------------------------------------------------------ Multi-head (code)
     {
         "id": "tf-mha-forward",
@@ -657,6 +778,8 @@ gpt_params(10, 4, 2, 1)           -> 106
 
 GPT-2 small: embeddings $38{,}597{,}376 + 786{,}432$, layers $12 \times 7{,}087{,}872 = 85{,}054{,}464$, final LN $1536$: $124{,}439{,}808$. Note that 31% of GPT-2 small is the token embedding; for large models the $12Ld^2$ term dominates, which is why "non-embedding parameters" $\approx 12Ld^2$ is the usual scaling-law $N$.
 
+**Mental-math check at GPT-3 scale** ($L = 96$, $d = 12288$): $12\cdot 96\cdot 12288^2 \approx 173.9$B non-embedding, plus $\approx 0.62$B token and 25M position embeddings, giving $\approx 174.6$B, the "175B".
+
 **Variants to adjust for:** SwiGLU MLP has $3df$ with $f\approx\frac83 d$ (same $8d^2$); GQA shrinks K/V to $2d\cdot h_{kv}d_{head}$; RMSNorm has no bias ($d$ per norm); Llama has no linear biases and unties the head.""",
     },
     # ------------------------------------------------------------------ MoE (code)
@@ -766,6 +889,89 @@ PR = np.exp(_z) / np.exp(_z).sum(axis=1, keepdims=True)
 
 Applied per MoE layer and summed; with top-k routing $f_i$ counts all $k$ assignments (normalized appropriately). Too large an $\alpha$ fights the task loss and hurts quality, which motivated aux-loss-free schemes (DeepSeek-V3's bias adjustment).""",
         "links": [{"label": "Switch Transformers", "url": "https://arxiv.org/abs/2101.03961"}],
+    },
+    {
+        "id": "tf-moe-aux-free-bias",
+        "type": "code",
+        "track": "transformers",
+        "concept": "Mixture of Experts",
+        "title": "Auxiliary-loss-free load balancing (DeepSeek-V3 bias routing)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://huggingface.co/blog/NormalUhr/moe-balance",
+        "prompt": r"""Implement one routing step with DeepSeek-V3-style auxiliary-loss-free balancing:
+
+`aux_free_route(scores, bias, k, gamma) -> (idx, gates, new_bias)`
+
+- `scores`: `(T, E)` token-to-expert affinities $s_{t,i}\in(0,1)$ (sigmoid of router logits); `bias`: `(E,)` per-expert bias $b_i$.
+- **Selection:** for each token, the `k` experts with the largest $s_{t,i} + b_i$, in descending order of $s + b$; ties go to the lower expert index.
+- **Gates:** the selected *unbiased* affinities $s_{t,i}$, normalized to sum to 1 over the token's `k` experts.
+- **Bias update:** $\text{load}_i$ = number of (token, slot) assignments to expert $i$ in this batch, $\bar\ell = Tk/E$. New $b_i = b_i + \gamma$ if $\text{load}_i < \bar\ell$, $b_i - \gamma$ if $\text{load}_i > \bar\ell$, unchanged if equal.
+- Return `idx` int `(T, k)`, `gates` float `(T, k)`, `new_bias` float `(E,)`.
+
+**Example**
+```
+scores = [[0.75, 0.5, 0.125], [0.5, 0.25, 0.25]], bias = [0, 0, 0.5], k = 1, gamma = 0.125
+s + b  = [[0.75, 0.5, 0.625], [0.5, 0.25, 0.75]]  -> idx = [[0], [2]], gates = [[1.], [1.]]
+load = [1, 0, 1], mean 2/3                          -> new_bias = [-0.125, 0.125, 0.375]
+```""",
+        "starter": "def aux_free_route(scores, bias, k, gamma):\n    import numpy as np\n    pass\n",
+        "solution": r"""def aux_free_route(scores, bias, k, gamma):
+    import numpy as np
+    s = np.asarray(scores, dtype=float)
+    b = np.asarray(bias, dtype=float)
+    T, E = s.shape
+    idx = np.argsort(-(s + b), axis=1, kind="stable")[:, :k]     # select with the bias
+    g = np.take_along_axis(s, idx, axis=1)                        # gate with the raw affinity
+    g = g / g.sum(axis=1, keepdims=True)
+    load = np.bincount(idx.ravel(), minlength=E)
+    new_bias = b + gamma * np.sign(T * k / E - load)              # under-loaded up, over-loaded down
+    return idx, g, new_bias
+""",
+        "setup": r"""def _ref_route(S, b, k, gamma):
+    T, E = S.shape
+    idx, gates, load = [], [], [0] * E
+    for t in range(T):
+        order = sorted(range(E), key=lambda i: (-(S[t, i] + b[i]), i))[:k]
+        tot = sum(S[t, i] for i in order)
+        idx.append(order)
+        gates.append([S[t, i] / tot for i in order])
+        for i in order:
+            load[i] += 1
+    mean = T * k / E
+    nb = [b[i] + (gamma if load[i] < mean else -gamma if load[i] > mean else 0.0) for i in range(E)]
+    return np.array(idx), np.array(gates), np.array(nb)
+_r = np.random.RandomState(53)
+SR = 1 / (1 + np.exp(-_r.randn(16, 8)))
+BR = _r.randn(8) * 0.1
+""",
+        "tests": [
+            {"call": "aux_free_route(np.array([[0.75, 0.5, 0.125], [0.5, 0.25, 0.25]]), np.array([0., 0., 0.5]), 1, 0.125)",
+             "expect": "(np.array([[0], [2]]), np.array([[1.], [1.]]), np.array([-0.125, 0.125, 0.375]))"},
+            {"call": "aux_free_route(np.array([[0.75, 0.5, 0.25]]), np.array([0., 0., 0.375]), 2, 0.01)",
+             "expect": "(np.array([[0, 2]]), np.array([[0.75, 0.25]]), np.array([-0.01, 0.01, 0.365]))"},
+            {"call": "aux_free_route(np.eye(4) * 0.5 + 0.25, np.zeros(4), 1, 0.1)",
+             "expect": "(np.arange(4)[:, None], np.ones((4, 1)), np.zeros(4))", "hidden": True},
+            {"call": "aux_free_route(np.full((1, 4), 0.5), np.zeros(4), 2, 0.5)",
+             "expect": "(np.array([[0, 1]]), np.array([[0.5, 0.5]]), np.array([-0.5, -0.5, 0.5, 0.5]))", "hidden": True},
+            {"call": "aux_free_route(SR, BR, 3, 0.001)", "expect": "_ref_route(SR, BR, 3, 0.001)", "hidden": True},
+            {"call": "aux_free_route(SR, np.where(np.arange(8) == 7, 10.0, 0.0), 2, 0.1)",
+             "check": "np.all(out[0][:, 0] == 7) and np.allclose(out[1], np.take_along_axis(SR, out[0], 1) / np.take_along_axis(SR, out[0], 1).sum(1, keepdims=True)) and np.isclose(out[2][7], 9.9)",
+             "hidden": True},
+        ],
+        "answer": r"""`argsort(-(s + b), kind="stable")[:, :k]` selects. The gates come from the **raw** affinities with `take_along_axis`, renormalized. `bincount(..., minlength=E)` gives the load, and `sign(mean - load)` gives the $\pm\gamma$ update. $O(TE\log E)$.
+
+**Why it works:** the bias acts only on the discrete top-$k$ choice, so it steers tokens away from overloaded experts without adding a gradient term that competes with the LM loss, which is the main drawback of the Switch/GShard auxiliary loss. Gating with the unbiased $s$ keeps the output mixture $\sum_i g_i E_i(x)$ a function of the true affinities. The update is a sign-based controller, a few lines of integral control on the load.
+
+**DeepSeek-V3 details:** sigmoid affinities rather than softmax, top-8 of 256 routed experts plus 1 shared expert, a small $\gamma$ (0.001) updated after each step, and a tiny *sequence-wise* auxiliary loss to stop extreme imbalance inside a single sequence. Tokens are never dropped.
+
+**Pitfalls**
+- Gating with $s + b$, which leaks the balancing state into the model output.
+- Flipping the sign: an overloaded expert must get a *lower* bias.
+- Counting each token once instead of once per selected slot.
+- $\gamma$ too large makes routing oscillate between steps; too small adapts slowly to shifts in the data mix.""",
+        "links": [{"label": "DeepSeek-V3 Technical Report", "url": "https://arxiv.org/abs/2412.19437"},
+                  {"label": "MoE load-balancing review (HF blog)", "url": "https://huggingface.co/blog/NormalUhr/moe-balance"}],
     },
     # ------------------------------------------------------------------ Efficient attention (code)
     {
@@ -916,7 +1122,7 @@ Cost $O(nNd)$ time, $O(n d_v)$ extra memory.""",
         "id": "tf-causal-linear-attention",
         "type": "code",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "Linear attention",
         "title": "Causal linear attention as an RNN",
         "difficulty": "medium",
         "priority": 3,
@@ -981,7 +1187,7 @@ QL2, KL2, VL2 = _r.randn(64, 8), _r.randn(64, 8), _r.randn(64, 16)
         "id": "tf-deltanet-recurrence",
         "type": "code",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "Linear attention",
         "title": "DeltaNet delta-rule recurrence",
         "difficulty": "medium",
         "priority": 3,
@@ -1047,6 +1253,98 @@ S0N = _r.randn(6, 4)
 **Training at scale:** products of identity-plus-rank-1 transitions have a WY form $I - \sum_i k_i^\top w_i$; the UT transform computes the $w_i$ with a triangular solve, making a chunkwise-parallel, tensor-core algorithm (Yang et al. 2024). Gated DeltaNet multiplies $S_{t-1}$ by a decay $\alpha_t$ as well.""",
         "links": [{"label": "Parallelizing Linear Transformers with the Delta Rule", "url": "https://arxiv.org/abs/2406.06484"}],
     },
+    {
+        "id": "tf-selective-scan",
+        "type": "code",
+        "track": "transformers",
+        "concept": "SSMs & hybrids",
+        "title": "Mamba selective scan (discretized diagonal SSM)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://srush.github.io/annotated-mamba/hard.html",
+        "prompt": r"""Implement the core recurrence of a Mamba (S6) layer:
+
+`selective_scan(x, delta, A, B, C) -> y`
+
+- `x`: `(L, D)` input with `D` channels; `delta`: `(L, D)` positive step sizes $\Delta_{t,d}$.
+- `A`: `(D, N)` negative reals (a diagonal state matrix per channel, state size `N`).
+- `B`, `C`: `(L, N)`, input-dependent and shared across channels.
+- Discretize per step and channel: $\bar A_{t,d} = \exp(\Delta_{t,d}A_d)$ elementwise (zero-order hold), $\bar B_{t,d} = \Delta_{t,d}B_t$ (Mamba's simplified rule for $B$).
+- Recurrence, with $h_{-1} = 0 \in \mathbb{R}^N$ for every channel:
+$$h_{t,d} = \bar A_{t,d}\odot h_{t-1,d} + \bar B_{t,d}\,x_{t,d},\qquad y_{t,d} = C_t\cdot h_{t,d}$$
+- Return `y` of shape `(L, D)`. Vectorize over channels and state; a Python loop over time is fine.
+
+**Example** ($L = 2$, $D = N = 1$, $A = -1$, $\Delta = \ln 2$, so $\bar A = 1/2$)
+```
+selective_scan(x=[[1.], [1.]], delta=[[ln2], [ln2]], A=[[-1.]], B=[[1.], [1.]], C=[[1.], [2.]])
+h0 = ln2,  y0 = ln2;   h1 = 0.5*ln2 + ln2 = 1.5 ln2,  y1 = 2 * 1.5 ln2 = 3 ln2
+-> [[0.6931], [2.0794]]
+```""",
+        "starter": "def selective_scan(x, delta, A, B, C):\n    import numpy as np\n    pass\n",
+        "solution": r"""def selective_scan(x, delta, A, B, C):
+    import numpy as np
+    x, delta, A, B, C = (np.asarray(a, dtype=float) for a in (x, delta, A, B, C))
+    L, D = x.shape
+    h = np.zeros((D, A.shape[1]))
+    y = np.empty((L, D))
+    for t in range(L):
+        dA = np.exp(delta[t][:, None] * A)                       # (D, N): A-bar
+        dBx = (delta[t] * x[t])[:, None] * B[t][None, :]        # (D, N): B-bar * x
+        h = dA * h + dBx
+        y[t] = h @ C[t]
+    return y
+""",
+        "setup": r"""def _closed(x, delta, A, B, C):
+    # unrolled: y_t = sum_{s<=t} C_t . (exp(A * sum_{r=s+1..t} delta_r) * delta_s * B_s) * x_s
+    L, D = x.shape
+    y = np.zeros((L, D))
+    cum = np.vstack([np.zeros((1, D)), np.cumsum(delta, axis=0)])
+    for t in range(L):
+        for s in range(t + 1):
+            for d in range(D):
+                decay = np.exp(A[d] * (cum[t + 1, d] - cum[s + 1, d]))
+                y[t, d] += C[t] @ (decay * delta[s, d] * B[s]) * x[s, d]
+    return y
+def _lti_conv(x, dt, A, b, c):
+    # time-invariant SSM = causal convolution with kernel K_j = sum_n c_n exp(j dt A_n) dt b_n
+    L, D = x.shape
+    y = np.zeros((L, D))
+    for d in range(D):
+        K = np.array([np.sum(c * np.exp(j * dt[d] * A[d]) * dt[d] * b) for j in range(L)])
+        y[:, d] = np.convolve(x[:, d], K)[:L]
+    return y
+_r = np.random.RandomState(47)
+XS, DS = _r.randn(7, 3), np.exp(_r.randn(7, 3) * 0.5) * 0.3
+AS = -np.exp(_r.randn(3, 4))
+BS, CS = _r.randn(7, 4), _r.randn(7, 4)
+XT, DT = _r.randn(12, 2), np.array([0.2, 0.7])
+AT = -np.exp(_r.randn(2, 5))
+bT, cT = _r.randn(5), _r.randn(5)
+""",
+        "tests": [
+            {"call": "selective_scan(np.array([[1.], [1.]]), np.full((2, 1), np.log(2)), np.array([[-1.]]), np.array([[1.], [1.]]), np.array([[1.], [2.]]))",
+             "expect": "np.array([[np.log(2)], [3 * np.log(2)]])"},
+            {"call": "selective_scan(XS, DS, AS, BS, CS)", "expect": "_closed(XS, DS, AS, BS, CS)"},
+            {"call": "selective_scan(XT, np.tile(DT, (12, 1)), AT, np.tile(bT, (12, 1)), np.tile(cT, (12, 1)))",
+             "expect": "_lti_conv(XT, DT, AT, bT, cT)", "hidden": True},
+            {"call": "selective_scan(XS, np.where(np.arange(7)[:, None] == 4, 60.0, DS), -np.ones((3, 4)), BS, CS)[4]",
+             "expect": "60.0 * (CS[4] @ BS[4]) * XS[4]", "hidden": True},
+            {"call": "selective_scan(np.zeros((5, 3)), DS[:5], AS, BS[:5], CS[:5])", "expect": "np.zeros((5, 3))", "hidden": True},
+            {"call": "selective_scan(XS[:1], DS[:1], AS, BS[:1], CS[:1])", "expect": "DS[:1] * (CS[0] @ BS[0]) * XS[:1]", "hidden": True},
+        ],
+        "answer": r"""Keep a `(D, N)` state. Each step: $\bar A = \exp(\Delta_t[:, None]\,A)$, add $(\Delta_t x_t)[:, None]\,B_t[None, :]$, read out $y_t = h\,C_t$. Cost $O(LDN)$ time and $O(DN)$ state, constant per decoded token.
+
+**Selectivity:** $\Delta$, $B$, $C$ depend on the input. A large $\Delta_t$ drives $\bar A\to 0$, which resets the state and stores the current token (hidden test: $\Delta = 60$ forgets everything). A small $\Delta_t$ keeps the state and ignores $x_t$. $B_t$ chooses what is written and $C_t$ what is read. This is a gate in continuous-time clothing.
+
+**Why it must be a scan:** if $\Delta$, $B$, $C$ are constant (S4, LTI), unrolling gives $y = \bar K * x$ with kernel $\bar K = (C\bar B, C\bar A\bar B, \dots, C\bar A^{L-1}\bar B)$, so training can use an FFT convolution (another hidden test checks this equivalence). Input-dependent parameters break time invariance, so Mamba trains with a parallel associative scan instead, using the operator $(a_1, b_1)\circ(a_2, b_2) = (a_1a_2,\ a_2b_1 + b_2)$. It is fused so the expanded $(L, D, N)$ state lives in SRAM, never HBM.
+
+**Details:** exact ZOH for $B$ is $(\Delta A)^{-1}(e^{\Delta A} - I)\Delta B$, about $\Delta B$ for small $\Delta$. $A$ is parameterized as $-\exp(\cdot)$ to stay stable. A full Mamba block adds an input projection, a short causal conv, SiLU, a gate branch and a $D\,x$ skip. Mamba-2 restricts $A$ to a scalar per head, which turns the scan into matmuls (SSD).
+
+**Related:** RWKV-4's WKV is a similar per-channel exponential-decay recurrence with a fixed decay; RWKV-6 makes the decay data-dependent, and RWKV-7 adds a generalized delta-rule update.""",
+        "links": [{"label": "Mamba", "url": "https://arxiv.org/abs/2312.00752"},
+                  {"label": "Mamba: The Hard Way", "url": "https://srush.github.io/annotated-mamba/hard.html"},
+                  {"label": "The Annotated S4", "url": "https://srush.github.io/annotated-s4/"}],
+    },
     # ------------------------------------------------------------------ Attention (concept)
     {
         "id": "tf-why-multihead",
@@ -1099,6 +1397,37 @@ Linear part $24nd^2$. Setting $4n^2d = 24nd^2$ gives $n = 6d$, i.e. $n \approx 2
             "naive attention stores an n x n matrix per head (O(n^2) memory); FlashAttention fixes memory/IO, not the n^2 d FLOPs",
         ],
     },
+    {
+        "id": "tf-scale-variance",
+        "type": "math",
+        "track": "transformers",
+        "concept": "Attention",
+        "title": "Why sqrt(d_k)? Derive the variance of q·k",
+        "difficulty": "easy",
+        "priority": 3,
+        "source": "https://berkeleycs-web-archive.vercel.app/cs182/fa22/assets/assignments/hw6.pdf",
+        "prompt": r"""Let $q, k\in\mathbb{R}^{d_k}$ be independent, each with i.i.d. components of mean 0 and variance $\sigma^2$.
+
+(a) Compute $\mathbb{E}[q\cdot k]$ and $\mathrm{Var}(q\cdot k)$.
+(b) Which scale $s$ makes $q\cdot k/s$ unit-variance when $\sigma = 1$?
+(c) What goes wrong in the softmax, and in its gradient, without the scale?
+(d) If $q$ and $k$ have nonzero means $\mu_q, \mu_k$ (as when they become aligned during training), how does the logit grow with $d_k$, and what does that imply for the scale?""",
+        "answer": r"""(a) $\mathbb{E}[q\cdot k] = \sum_i\mathbb{E}[q_i]\,\mathbb{E}[k_i] = 0$. Each term has $\mathrm{Var}(q_ik_i) = \mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2] - 0 = \sigma^4$, and the $d_k$ terms are independent, so $\mathrm{Var}(q\cdot k) = d_k\sigma^4$.
+
+(b) $s = \sqrt{d_k}$, since the standard deviation grows like $\sqrt{d_k}$. At $d_k = 128$ unscaled logits have std $\approx 11$.
+
+(c) The softmax of logits spread over tens of units is nearly one-hot. Its Jacobian $\mathrm{diag}(p) - pp^\top$ goes to 0 when $p$ is one-hot, so almost no gradient reaches $W_Q, W_K$. Early training then locks into arbitrary hard attention patterns. Dividing by $\sqrt{d_k}$ is a temperature that keeps the logits $O(1)$ at initialization.
+
+(d) With means, $\mathbb{E}[q\cdot k] = \mu_q\cdot\mu_k$ and $\mathrm{Var} = d_k\sigma^4 + \sigma^2(\|\mu_q\|^2 + \|\mu_k\|^2)$. If the means have $\Theta(1)$ coordinates, the mean term grows like $d_k$ (law of large numbers), not $\sqrt{d_k}$ (central limit). This is the argument for $\mu$P's $1/d_{head}$ attention scaling (Tensor Programs V), which transfers hyperparameters across widths. In practice QK-norm or a learned temperature also bound the logits.""",
+        "key_points": [
+            "E[q·k] = 0 and Var(q·k) = d_k σ^4, a sum of d_k independent products each with variance σ^4",
+            "s = sqrt(d_k) restores unit variance when σ = 1 (std of unscaled logits grows like sqrt(d_k))",
+            "unscaled logits saturate softmax toward one-hot",
+            "the softmax Jacobian diag(p) - pp^T vanishes when saturated, so gradients to W_Q, W_K vanish",
+            "with aligned/nonzero-mean q and k the logit grows like d_k, motivating μP's 1/d scaling (or QK-norm)",
+        ],
+        "links": [{"label": "Attention Is All You Need (footnote 4)", "url": "https://arxiv.org/abs/1706.03762"}],
+    },
     # ------------------------------------------------------------------ Efficient attention (concept)
     {
         "id": "tf-flashattention-io",
@@ -1125,6 +1454,66 @@ Linear part $24nd^2$. Setting $4n^2d = 24nd^2$ gives $n = 6d$, i.e. $n \approx 2
         ],
         "links": [{"label": "FlashAttention", "url": "https://arxiv.org/abs/2205.14135"},
                   {"label": "FlashAttention-2", "url": "https://arxiv.org/abs/2307.08691"}],
+    },
+    {
+        "id": "tf-sparse-attention",
+        "type": "recall",
+        "track": "transformers",
+        "concept": "Efficient attention",
+        "title": "Sparse, sliding-window and local/global attention",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://github.com/amitshekhariitbhu/ai-engineering-interview-questions",
+        "prompt": r"""Describe the main sparse and local attention patterns: sliding window, Sparse Transformer, Longformer, BigBird, and learned block selection such as NSA. For each, which query-key pairs are computed, what does it cost, and what is lost? Why do recent open LLMs interleave local and global layers instead of going fully sparse?""",
+        "answer": r"""**Sliding window:** each query attends to the last $w$ tokens. Cost $O(nw)$, and the per-layer KV cache is a rolling buffer of $w$. Stacking $L$ layers gives a receptive field of about $L(w-1)+1$, but information has to hop layer by layer and gets diluted. Mistral 7B: $w = 4096$.
+
+**Sparse Transformer** (Child et al. 2019): factorized strided/fixed patterns. One head covers a local block and another every $\ell$-th position, so any pair connects in two hops. $O(n\sqrt n)$ with $\ell\approx\sqrt n$.
+
+**Longformer:** sliding window, dilated windows in some heads, and a few task-chosen global tokens (CLS, question tokens) that attend to and are attended by everything. $O(n(w+g))$.
+
+**BigBird:** window + global + random keys. Proven a universal approximator of sequence functions and Turing complete; the global tokens carry those proofs.
+
+**Learned/block selection:** NSA (DeepSeek) mixes compressed block summaries, the top-scoring fine-grained blocks and a sliding window through learned gates. It is block-aligned for fast kernels and trained end-to-end, unlike post-hoc sparsification.
+
+**What is lost:** a fixed pattern can miss the one token a retrieval needs, multi-hop routes dilute information, and irregular sparsity is slow on GPUs.
+
+**Local/global hybrids:** Gemma 2 alternates local (4096) and global layers 1:1; Gemma 3 uses 5 local layers (window 1024) per global layer; gpt-oss alternates. Local layers cut FLOPs and KV cache. The occasional global layer keeps exact one-hop retrieval over the whole context, which pure sparse or fixed-state models lose.""",
+        "key_points": [
+            "sliding window: O(n w) compute and a w-token rolling KV cache; receptive field grows about L·w over L layers, but long-range information needs multiple hops",
+            "Sparse Transformer: strided/fixed factorized patterns, O(n sqrt n), any pair connected in two hops",
+            "Longformer = window + dilation + a few global tokens; BigBird adds random keys, with universal-approximation/Turing-completeness results that rely on global tokens",
+            "learned block selection (NSA: compressed blocks + top-k selected blocks + window with gates) is hardware-aligned and trained end-to-end",
+            "modern LLMs interleave local and global layers (Gemma 3: 5 local with window 1024 per global) to cut KV cache and FLOPs while keeping exact one-hop retrieval",
+        ],
+        "links": [{"label": "Longformer", "url": "https://arxiv.org/abs/2004.05150"},
+                  {"label": "BigBird", "url": "https://arxiv.org/abs/2007.14062"},
+                  {"label": "Native Sparse Attention", "url": "https://arxiv.org/abs/2502.11089"},
+                  {"label": "Source: AI engineering interview questions", "url": "https://github.com/amitshekhariitbhu/ai-engineering-interview-questions"}],
+    },
+    {
+        "id": "tf-local-global-kv-puzzle",
+        "type": "puzzle",
+        "track": "transformers",
+        "concept": "Efficient attention",
+        "title": "KV cache of a 5:1 local/global stack",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://magazine.sebastianraschka.com/p/the-big-llm-architecture-comparison",
+        "prompt": r"""A 48-layer decoder repeats a pattern of 5 sliding-window layers (window 1024 tokens) followed by 1 global layer, as in Gemma 3. Every layer has the same number of KV heads and head size, and a sliding-window layer caches only its last 1024 tokens.
+
+At a context of 131,072 tokens, what fraction of the KV cache of the same model with all 48 layers global does it need? Give a decimal to 3 places.""",
+        "final_answer": "0.173",
+        "accept": ["0.1732", "17.3%"],
+        "answer_tol": 0.0015,
+        "answer": r"""48 layers = 8 global + 40 local. Count cached (token, layer) slots:
+- global: $8\times131{,}072 = 1{,}048{,}576$
+- local: $40\times1024 = 40{,}960$
+- total $1{,}089{,}536$, versus $48\times131{,}072 = 6{,}291{,}456$ for all-global.
+
+Ratio $= 1{,}089{,}536/6{,}291{,}456 \approx 0.173$. Per pattern: $\frac{1}{6}\big(1 + 5\cdot\frac{1024}{131072}\big) = 0.1732$.
+
+At long context the local layers' share is negligible, so the cache is about $\frac{1}{r+1}$ of all-global for an $r{:}1$ ratio (here 5.8x smaller), and local attention FLOPs drop from $O(n^2)$ to $O(nw)$. The price: only 1 layer in 6 can retrieve beyond 1024 tokens in one hop. Gemma 2 used 1:1 with a 4096 window; Gemma 3 moved to 5:1 with 1024 and reported little perplexity loss.""",
+        "links": [{"label": "The Big LLM Architecture Comparison", "url": "https://magazine.sebastianraschka.com/p/the-big-llm-architecture-comparison"}],
     },
     # ------------------------------------------------------------------ Multi-head & KV sharing (concept)
     {
@@ -1270,6 +1659,38 @@ a function of content and offset only. In complex form: $\mathrm{Re}\sum_i q_i\b
             "NoPE: causal masking alone lets a decoder infer position",
         ],
     },
+    {
+        "id": "tf-permutation-equivariance",
+        "type": "math",
+        "track": "transformers",
+        "concept": "Positional encoding",
+        "title": "Self-attention without positions is permutation-equivariant",
+        "difficulty": "easy",
+        "priority": 2,
+        "source": "https://web.stanford.edu/class/cs224n/assignments_w25/a4.pdf",
+        "prompt": r"""Let $Z(X) = \mathrm{softmax}\big(XW_QW_K^\top X^\top/\sqrt d\big)\,XW_V$ (row-wise softmax, no mask, no positional information) for $X\in\mathbb{R}^{T\times d}$, and let $P$ be a $T\times T$ permutation matrix.
+
+Show that $Z(PX) = P\,Z(X)$. What does this imply for a whole Transformer stack, what changes with a causal mask, and why do added position embeddings break the symmetry?""",
+        "answer": r"""Write $S = XW_QW_K^\top X^\top/\sqrt d$. For input $PX$ the scores are $PX W_QW_K^\top X^\top P^\top/\sqrt d = PSP^\top$: rows and columns are permuted by the same $P$.
+
+Row-wise softmax commutes with this. Permuting rows just reorders the rows, and permuting columns reorders entries within each row, which softmax follows. So $\mathrm{softmax}(PSP^\top) = P\,\mathrm{softmax}(S)\,P^\top = PAP^\top$. Then
+$$Z(PX) = PAP^\top\,PXW_V = PA\,XW_V = P\,Z(X),$$
+using $P^\top P = I$.
+
+**Whole stack:** LayerNorm, the MLP and residual additions act on each token separately, so they are equivariant too. An unmasked encoder without positions treats its input as a bag of tokens ("dog bites man" and "man bites dog" give the same set of outputs), and any pooled output is invariant.
+
+**Causal mask:** the output becomes $\mathrm{softmax}(S + M)$, and $PMP^\top \ne M$, so equivariance fails. Token $t$ sees exactly $t$ tokens, which is why a decoder without position embeddings (NoPE) can still infer position, e.g. from how diluted uniform attention is.
+
+**Position embeddings:** the input becomes $PX + E$, not $P(X + E)$, because $E$ stays attached to slots, not tokens. Order then changes the output. This needs $E$ to differ across positions, which sinusoidal codes and learned tables provide. RoPE breaks the symmetry inside $q\cdot k$ instead.""",
+        "key_points": [
+            "for input PX the score matrix becomes P S P^T",
+            "row-wise softmax commutes with a simultaneous row/column permutation: softmax(P S P^T) = P softmax(S) P^T",
+            "Z(PX) = P A P^T P X W_V = P Z(X) because P^T P = I",
+            "per-token parts (LayerNorm, MLP, residual) are also equivariant, so an unmasked stack without positions sees a bag of tokens",
+            "a causal mask (P M P^T != M) or added position embeddings (PX + E != P(X + E)) break the symmetry",
+        ],
+        "links": [{"label": "CS224n W25 assignment 4", "url": "https://web.stanford.edu/class/cs224n/assignments_w25/a4.pdf"}],
+    },
     # ------------------------------------------------------------------ Transformer block (concept)
     {
         "id": "tf-preln-vs-postln",
@@ -1378,22 +1799,34 @@ a function of content and offset only. In complex form: $\mathrm{Re}\sum_i q_i\b
         "links": [{"label": "GLU Variants Improve Transformer", "url": "https://arxiv.org/abs/2002.05202"}],
     },
     {
-        "id": "tf-gpt3-params-puzzle",
-        "type": "puzzle",
+        "id": "tf-modern-block",
+        "type": "recall",
         "track": "transformers",
         "concept": "Transformer block",
-        "title": "GPT-3 non-embedding parameters from 12Ld^2",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""For a GPT-style decoder with a $4d$ MLP, the non-embedding parameter count is approximately $12Ld^2$. GPT-3 175B has $L = 96$ layers and $d = 12288$. Estimate its non-embedding parameters, in **billions**, to one decimal.""",
-        "final_answer": "173.9",
-        "accept": ["173.9", "174", "173.95"],
-        "answer_tol": 0.2,
-        "answer": r"""Per layer: attention $4d^2$ (Q, K, V, O) + MLP $8d^2$ ($d\to4d\to d$) $= 12d^2$; biases and norms add $O(d)$.
+        "title": "From the GPT-2 block to a modern LLM block",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://www.techinterview.org/post/3233476952/transformer-questions-past-the-diagram/",
+        "prompt": r"""List the changes between a GPT-2 decoder block and the block of a modern open LLM (Llama 3, Qwen3, DeepSeek-V3 style), and give the reason each was adopted.""",
+        "answer": r"""**Normalization:** post-LN (original) or pre-LayerNorm (GPT-2) became pre-norm **RMSNorm** plus a final norm. Pre-norm keeps an identity residual path, so deep stacks train without fragile warmup. RMSNorm drops mean-centering and bias: cheaper, same quality. Several models add **QK-norm** (OLMo 2, Qwen3, Gemma 3) against attention-logit growth, and some put norms after sublayers too (OLMo 2, Gemma 3).
 
-$12\cdot 96\cdot 12288^2 = 1152 \cdot 150{,}994{,}944 = 173{,}946{,}175{,}488 \approx 173.9$B.
+**Positions:** a learned absolute table added at the input became **RoPE** on $q, k$ in every layer. It is relative, keeps position out of the residual stream, and extends by raising the base or YaRN (Llama 3: base 500k).
 
-Embeddings add $50257\cdot 12288 \approx 0.62$B (token, tied with the head) and $2048\cdot12288 \approx 25$M (positions), giving $\approx 174.6$B, reported as "175B". Training compute for 300B tokens: $6ND \approx 6\cdot 1.75\times10^{11}\cdot 3\times10^{11} \approx 3.1\times10^{23}$ FLOPs.""",
+**Attention:** MHA became **GQA**, or **MLA** in DeepSeek, to shrink the KV cache that dominates decode cost. Some models interleave sliding-window layers (Gemma, gpt-oss).
+
+**FFN:** a $4d$ GELU MLP became **SwiGLU** with about $\frac83 d$ hidden (often wider). Many frontier models use **MoE** FFNs with fine-grained and shared experts (DeepSeek-V3, Qwen3-MoE, Llama 4), for more parameters at the same FLOPs.
+
+**Other:** linear biases removed (a few keep attention biases, e.g. Qwen2's QKV bias), no dropout in single-epoch pretraining, untied embeddings at scale, vocabularies of 128k-150k+, and z-loss or logit soft-capping for stability.
+
+**Theme:** stability at scale (pre-norm, RMSNorm, QK-norm, no biases), quality per FLOP (SwiGLU, MoE), inference memory (GQA/MLA, local layers) and long context (RoPE).""",
+        "key_points": [
+            "pre-norm RMSNorm (plus final norm) replaces post-LN/LayerNorm: identity residual path, cheaper norm; QK-norm added in several recent models",
+            "RoPE on q and k in every layer replaces learned/absolute position embeddings at the input",
+            "GQA (or MLA) replaces MHA to shrink the KV cache; some models interleave sliding-window layers",
+            "SwiGLU FFN with about 8/3 d hidden replaces the 4d GELU MLP; MoE FFNs in many frontier open models",
+            "no linear biases, no dropout, untied embeddings and larger vocabularies at scale",
+        ],
+        "links": [{"label": "The Big LLM Architecture Comparison", "url": "https://magazine.sebastianraschka.com/p/the-big-llm-architecture-comparison"}],
     },
     # ------------------------------------------------------------------ MoE (concept)
     {
@@ -1450,12 +1883,44 @@ Active per layer $= 394{,}305{,}536$; times 32 $= 12{,}617{,}777{,}152$. Add emb
 
 **Total** parameters use all 8 experts: $32\cdot(41.9\text{M} + 8\cdot176.2\text{M} + \ldots) + 0.26\text{B} \approx 46.7$B. These match Mixtral 8x7B's reported 46.7B total and 12.9B active. So "8x7B" is not 56B: attention and embeddings are shared. Inference FLOPs scale with active params (about $2\times 12.9$B per token), but memory must hold all 46.7B.""",
     },
+    {
+        "id": "tf-moe-vs-dense",
+        "type": "recall",
+        "track": "transformers",
+        "concept": "Mixture of Experts",
+        "title": "Total vs active parameters: when MoE beats dense",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://www.techinterview.org/post/3233477294/mixture-of-experts-moe-interview-questions/",
+        "prompt": r"""DeepSeek-V3 has 671B total and 37B active parameters per token. What does each number determine for training and serving? When does an MoE beat a dense model, which design choices matter (expert count and size, shared experts, placement), and what systems costs come with it?""",
+        "answer": r"""**Active parameters** set FLOPs per token: about $6N_{active}$ per training token and $2N_{active}$ per generated token. **Total parameters** set memory: every expert must be resident (671B in FP8 is about 671 GB, so many GPUs even though per-token compute is that of a 37B dense model).
+
+**Where MoE wins:** at a fixed training-compute budget it buys capacity (knowledge, lower loss) without more FLOPs. Switch reported up to 7x faster pretraining than a FLOP-matched dense T5; MoE models beat dense models with the same active parameters. Dense wins when memory is the binding constraint (a single GPU, edge devices) or for simplicity of fine-tuning.
+
+**Serving subtlety:** at batch 1, decode reads only the active experts' weights, so it is fast. At large batch nearly every expert is hit each step, weight traffic approaches the total parameter count, and the MoE advantage shrinks to the FLOP side.
+
+**Design:**
+- fine-grained experts with larger top-$k$ (DeepSeek-V3: 256 routed, 8 active, plus 1 shared) for more expert combinations;
+- shared experts absorb common knowledge so routed experts specialize;
+- the first few layers dense (DeepSeek-V3: 3), or dense and MoE layers alternating (Llama 4).
+
+**Systems:** expert parallelism needs two all-to-all exchanges (dispatch and combine) per MoE layer, which are bursty and data-dependent. Load imbalance makes stragglers, which drives balancing losses, capacity limits and node-limited routing. Also router instability and harder fine-tuning; upcycling initializes experts from a dense checkpoint.""",
+        "key_points": [
+            "active parameters set FLOPs per token (about 6 N_active per training token, 2 N_active per generated token); total parameters set memory footprint",
+            "MoE gives more capacity at the same FLOPs, so lower loss than a dense model with equal active parameters, at the cost of much more memory",
+            "at large serving batch nearly all experts are touched, so weight traffic approaches total parameters and the decode advantage shrinks; dense wins when memory-bound",
+            "fine-grained experts with higher top-k plus always-on shared experts (DeepSeek-V3: 256 routed, 8 active + 1 shared), dense early layers",
+            "expert parallelism needs all-to-all dispatch/combine every MoE layer; imbalance causes stragglers",
+        ],
+        "links": [{"label": "DeepSeek-V3 Technical Report", "url": "https://arxiv.org/abs/2412.19437"},
+                  {"label": "DeepSeekMoE", "url": "https://arxiv.org/abs/2401.06066"}],
+    },
     # ------------------------------------------------------------------ Linear attention & SSMs (concept)
     {
         "id": "tf-invent-linear-attention",
         "type": "intuition",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "Linear attention",
         "title": "Invent linear attention",
         "difficulty": "medium",
         "priority": 3,
@@ -1482,7 +1947,7 @@ and the sums are running states: $S_t = S_{t-1} + \phi(k_t)^\top v_t \in \mathbb
         "id": "tf-invent-gla-gating",
         "type": "intuition",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "Linear attention",
         "title": "Invent gated linear attention",
         "difficulty": "hard",
         "priority": 2,
@@ -1512,7 +1977,7 @@ GLA's gate is $\alpha_t = \sigma(x_tW_{\alpha_1}W_{\alpha_2} + b)^{1/\tau}$ with
         "id": "tf-invent-delta-rule",
         "type": "intuition",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "Linear attention",
         "title": "Invent the delta rule for linear attention",
         "difficulty": "hard",
         "priority": 3,
@@ -1541,7 +2006,7 @@ This is the Widrow-Hoff delta rule (DeltaNet: Schlag et al. 2021; parallel train
         "id": "tf-mamba-vs-linear-vs-ttt",
         "type": "recall",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "SSMs & hybrids",
         "title": "Mamba vs gated linear attention vs TTT",
         "difficulty": "hard",
         "priority": 3,
@@ -1573,7 +2038,7 @@ This is the Widrow-Hoff delta rule (DeltaNet: Schlag et al. 2021; parallel train
         "id": "tf-chunkwise-parallel",
         "type": "recall",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "Linear attention",
         "title": "Chunkwise-parallel training of linear attention",
         "difficulty": "hard",
         "priority": 2,
@@ -1599,10 +2064,45 @@ Everything is a matmul. Cost: $O(nCd + nd^2)$ FLOPs, only $n/C$ sequential steps
         "links": [{"label": "Gated Linear Attention (Yang et al.)", "url": "https://arxiv.org/abs/2312.06635"}],
     },
     {
+        "id": "tf-ssd-duality",
+        "type": "math",
+        "track": "transformers",
+        "concept": "SSMs & hybrids",
+        "title": "State-space duality: a scalar-decay SSM is masked attention",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://tridao.me/blog/2024/mamba2-part1-model/",
+        "prompt": r"""Consider a single-channel SSM with a scalar, input-dependent decay:
+$$h_t = a_t h_{t-1} + B_t x_t,\qquad y_t = C_t^\top h_t,$$
+with $h_t, B_t, C_t\in\mathbb{R}^N$, $a_t\in(0,1)$, $x_t\in\mathbb{R}$, $h_0 = 0$, $t = 1..T$.
+
+Unroll the recurrence and write $y = Mx$ for a $T\times T$ matrix $M$. Show that $M$ is a masked attention matrix: identify Q, K, V and the mask. What do you get when all $a_t = 1$? Compare the cost of the recurrent and quadratic forms, and say how Mamba-2 combines them.""",
+        "answer": r"""Unrolling, $h_t = \sum_{s\le t}\big(\prod_{r=s+1}^{t}a_r\big)B_sx_s$, so
+$$y_t = \sum_{s\le t}\big(C_t^\top B_s\big)\Big(\prod_{r=s+1}^{t}a_r\Big)x_s.$$
+Hence $M = L\circ(CB^\top)$ with $L_{ts} = a_{s+1}\cdots a_t$ for $s\le t$ (1 on the diagonal) and 0 above it.
+
+This is attention without a softmax: $Q = C$, $K = B$, $V = x$, and the causal mask is replaced by a data-dependent decay mask $L$. $L$ is 1-semiseparable: with cumulative products $\alpha_t$, $L_{ts} = \alpha_t/\alpha_s$, so every block below the diagonal has rank 1.
+
+**Special cases:** $a_t = 1$ gives the plain causal mask, i.e. causal linear attention $(L\circ QK^\top)V$. A constant $a_t = \gamma$ gives RetNet's $\gamma^{t-s}$ decay.
+
+**Costs:** the recurrence is $O(TN)$ per channel but sequential and matrix-vector bound. The quadratic form is $O(T^2N)$ but pure matmuls on tensor cores.
+
+**Mamba-2 (SSD):** split the sequence into chunks. Inside a chunk use the quadratic masked form; between chunks pass the $N\times P$ state recurrently (the same chunkwise algorithm as linear attention). This needs $A_t$ to be a scalar times the identity (Mamba-1 has a diagonal $A$, which breaks the matmul form), and it allows larger states ($N$ = 64-256 vs 16). Compute $L$ with segment sums of $\log a$ rather than dividing tiny cumulative products.""",
+        "key_points": [
+            "unrolled: y_t = sum_{s<=t} (C_t·B_s)(a_{s+1}···a_t) x_s",
+            "matrix form y = (L ∘ C B^T) x with L_ts = a_{s+1}···a_t for s <= t, 0 above the diagonal",
+            "this is softmax-free masked attention with Q = C, K = B, V = x and a data-dependent (1-semiseparable) decay mask",
+            "a_t = 1 gives causal linear attention; constant a gives RetNet-style decay",
+            "recurrence O(TN) sequential vs quadratic O(T^2 N) matmuls; SSD chunks them (quadratic within chunks, state passing between), which needs scalar-times-identity A",
+        ],
+        "links": [{"label": "Mamba-2 (SSD)", "url": "https://arxiv.org/abs/2405.21060"},
+                  {"label": "State Space Duality (blog)", "url": "https://tridao.me/blog/2024/mamba2-part1-model/"}],
+    },
+    {
         "id": "tf-recall-state-bottleneck",
         "type": "recall",
         "track": "transformers",
-        "concept": "Linear attention & SSMs",
+        "concept": "SSMs & hybrids",
         "title": "Why recurrent models lag on associative recall",
         "difficulty": "medium",
         "priority": 3,
@@ -1616,7 +2116,7 @@ Everything is a matmul. Cost: $O(nCd + nd^2)$ FLOPs, only $n/C$ sequential steps
 **Fixes**
 - Bigger states (state expansion; Mamba-2 grows $N$ from 16 to 64-256).
 - Better update rules: the delta rule overwrites instead of accumulating (DeltaNet is near-perfect on MQAR).
-- Hybrids: a few global attention layers (Jamba, Samba; the DeltaNet paper found about 10% attention layers is enough), or sliding-window attention for local precision (Based).""",
+- Hybrids: a few global attention layers (Jamba uses one attention layer per eight; the DeltaNet paper's hybrid swaps just two layers for global attention), or interleaved sliding-window attention for local precision (Griffin, Samba, Based).""",
         "key_points": [
             "a Transformer's KV cache grows with context, so any token can be retrieved exactly; recurrent models compress history into a fixed-size state",
             "a state with key dimension d_k stores about d_k orthogonal associations; more pairs cause interference/crosstalk",
@@ -1665,28 +2165,88 @@ This requires at least two layers. A one-layer attention-only model can only imp
         "title": "Attention sinks",
         "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""What are attention sinks? Why do they form, why do they break naive sliding-window KV caches, and what fixes have been proposed?""",
-        "answer": r"""**Observation** (Xiao et al. 2023, StreamingLLM): many heads in many layers put a large share of attention on the first token or tokens (often BOS), regardless of their content.
+        "prompt": r"""What are attention sinks? Explain why they form and how they relate to massive activations, what evidence shows that heads depend on them, and which architectural changes remove them. (The serving side, StreamingLLM's KV eviction, is covered in the inference track.)""",
+        "answer": r"""**Observation** (Xiao et al. 2023): many heads in most layers put a large share of attention on the first token or tokens (often BOS), whatever those tokens say. Delimiter tokens get the same treatment, and ViTs show an analogue: high-norm background patches that registers absorb (Darcet et al. 2023).
 
-**Why:** softmax weights must sum to 1, so a head that has nothing useful to attend to for a query still has to put its mass somewhere. The first token is visible to every query under causal masking, so the model learns to use it as a no-op target. Its value vector becomes small or innocuous, and sink tokens carry massive activations in a few residual dimensions. Effectively the sink lets a head "turn itself off".
+**Why:** softmax weights must sum to 1, so a head with nothing useful to read for a query still has to put its mass somewhere. Under causal masking the first token is visible to every query, so it becomes the learned no-op: its key matches a common query direction, and its value is small, so attending to it adds almost nothing. That lets a head switch itself off. Gu et al. (2024) find sinks emerge once training on enough data is effective, behave like key biases, and do not appear with unnormalized (sigmoid) attention up to 1B parameters.
 
-**Sliding-window failure:** with a rolling KV cache that evicts the oldest tokens, perplexity explodes as soon as the initial tokens leave the window. The heads lose their sink and redistribute the mass onto real tokens, corrupting their outputs.
+**Massive activations** (Sun et al. 2024): a few residual dimensions at the sink token are orders of magnitude larger than the rest. They are nearly input-independent, act as fixed biases, and produce the attention concentration.
 
-**Fixes**
-- StreamingLLM: always keep the KV of the first ~4 tokens plus a rolling window of recent tokens. Stable perplexity over millions of tokens. This is stable streaming, not longer effective context.
-- Train with a dedicated learnable sink token, or a learned per-head sink logit in the softmax denominator (gpt-oss does this).
-- "Softmax-off-by-one": add 1 to the denominator so a head can attend to nothing.
-- Gated attention: a sigmoid gate on the attention output (Qwen team, 2025) removes sinks and the related massive activations.
+**Dependence:** evicting the initial tokens from a sliding-window cache makes perplexity explode. Keeping ~4 initial tokens restores it, even if they are replaced by newlines, so position matters, not content.
 
-Sinks also matter for quantization (outliers) and for KV-eviction and compression methods, which must keep the sink.""",
+**Fixes:** a dedicated learnable sink token, or a learned per-head sink logit in the softmax denominator (gpt-oss), which generalizes "softmax off by one" ($e^{z_i}/(1+\sum_j e^{z_j})$) so a head can attend to nothing. A head-specific sigmoid gate on the attention output (Qiu et al. 2025) mitigates sinks and improves stability.
+
+**Consequences:** sinks create outliers that hurt quantization, KV eviction must keep them, and high attention weight does not mean importance.""",
         "key_points": [
-            "many heads put large attention on the first token(s) regardless of content",
-            "cause: softmax must sum to 1; heads with nothing to attend to dump mass on an always-visible token whose value is near zero (a no-op)",
-            "evicting the initial tokens from a sliding-window KV cache makes perplexity blow up",
-            "StreamingLLM keeps ~4 initial sink tokens plus a recent window",
-            "alternatives: a learned sink token or per-head sink logit, softmax with +1 in the denominator, output gating",
+            "many heads put large attention on the first token(s) regardless of content (also delimiters; high-norm tokens in ViTs)",
+            "cause: softmax must sum to 1, so a head with nothing to read dumps mass on an always-visible token whose value is near zero (a learned no-op)",
+            "linked to massive activations: a few huge, input-independent residual dimensions at the sink token act as fixed biases",
+            "evidence: evicting the initial tokens from a sliding-window cache blows up perplexity; keeping ~4 of them (even as newlines) restores it",
+            "fixes: learnable sink token or per-head sink logit (softmax with +1 in the denominator), sigmoid output gating, unnormalized attention",
+            "consequences: quantization outliers, eviction must keep sinks, attention weight is not importance",
         ],
-        "links": [{"label": "StreamingLLM (attention sinks)", "url": "https://arxiv.org/abs/2309.17453"}],
+        "links": [{"label": "StreamingLLM (attention sinks)", "url": "https://arxiv.org/abs/2309.17453"},
+                  {"label": "Massive Activations in LLMs", "url": "https://arxiv.org/abs/2402.17762"},
+                  {"label": "Gated Attention for LLMs", "url": "https://arxiv.org/abs/2505.06708"}],
+    },
+    {
+        "id": "tf-icl-gradient-descent",
+        "type": "math",
+        "track": "transformers",
+        "concept": "Mechanisms & ICL",
+        "title": "In-context learning as one step of gradient descent",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://d2l.ai/chapter_attention/what-attention-computes.html",
+        "prompt": r"""A prompt holds pairs $(x_i, y_i)$, $i = 1..N$, with $x_i\in\mathbb{R}^d$, $y_i\in\mathbb{R}$, and a query $x_q$.
+
+(a) Give the prediction for $x_q$ after one gradient-descent step with learning rate $\eta$ from $w_0 = 0$ on $L(w) = \frac{1}{2N}\sum_i(w^\top x_i - y_i)^2$.
+(b) Show that one head of *linear* (softmax-free) self-attention can output exactly this prediction. Say what the keys, query and values must be, given tokens $e_i = (x_i, y_i)$ and query token $e_q = (x_q, 0)$.
+(c) What does this suggest about in-context learning, and what are the limits of the result?""",
+        "answer": r"""(a) $\nabla L(0) = -\frac1N\sum_i y_ix_i$, so $w_1 = \frac{\eta}{N}\sum_i y_ix_i$ and
+$$\hat y_q = w_1^\top x_q = \frac{\eta}{N}\sum_i y_i\,x_i^\top x_q.$$
+
+(b) Linear attention outputs $\sum_i v_i\,(k_i^\top q)$. Choose $W_K$ to read the $x$-part, so $k_i = x_i$; $W_Q$ so that $q = x_q$; and $W_V$ so that $v_i = \frac{\eta}{N}y_i$ is written into the empty $y$-slot of the query token. Then the head adds exactly $\frac{\eta}{N}\sum_i y_ix_i^\top x_q = \hat y_q$ to the query's residual stream. This is the kernel form of a GD step: the prediction is a sum of training targets weighted by $x_i^\top x_q$.
+
+**More steps:** if the head also updates the context tokens' $y$-slots to residuals $y_i - w^\top x_i$, stacking $K$ layers implements $K$ GD steps. Von Oswald et al. (2023) show trained linear self-attention layers on regression tasks converge to this construction or match GD's predictions. Deeper models learn a curvature-corrected (preconditioned) GD, and with MLPs they do GD on learned features.
+
+(c) Transformers can act as mesa-optimizers: a learning algorithm stored in the weights and run in the forward pass on the prompt. **Limits:** the equivalence is exact only for linear attention on linear regression with this token format. Softmax attention only approximates it, and whether LLM in-context learning is GD-like is debated. Induction-style copying and task recognition also explain much of it.""",
+        "key_points": [
+            "one GD step from w = 0 gives w_1 = (η/N) Σ_i y_i x_i, so the prediction is (η/N) Σ_i y_i x_i^T x_q",
+            "linear attention outputs Σ_i v_i (k_i^T q); with keys x_i, query x_q and values (η/N) y_i it equals that prediction",
+            "the (x_i, y_i) token layout lets W_K, W_Q, W_V pick out those coordinates and write into the query's y-slot",
+            "stacked layers updating token residuals implement multiple GD steps; trained linear-attention models converge to this (von Oswald et al. 2023)",
+            "limits: exact only for linear attention on linear regression; how GD-like real LLM in-context learning is remains debated",
+        ],
+        "links": [{"label": "Transformers learn in-context by gradient descent", "url": "https://arxiv.org/abs/2212.07677"},
+                  {"label": "d2l.ai: Attention Circuits", "url": "https://d2l.ai/chapter_attention/what-attention-computes.html"}],
+    },
+    {
+        "id": "tf-ffn-kv-memory",
+        "type": "recall",
+        "track": "transformers",
+        "concept": "Mechanisms & ICL",
+        "title": "What the FFN does: key-value memories",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://fusheng-ji.github.io/InfraLens/interview/transformer.html",
+        "prompt": r"""What does the feed-forward (MLP) sublayer contribute to a Transformer? Give its share of parameters, the key-value-memory view of an MLP, and the evidence that factual associations are stored in MLPs. Why would an attention-only stack be weaker?""",
+        "answer": r"""**Division of labour:** attention moves information *between* positions; the MLP processes each token independently. With a $4d$ hidden layer it holds $8d^2$ of the $12d^2$ per-layer parameters (two thirds), and MoE scales precisely this part.
+
+**Key-value view** (Geva et al. 2021): $\mathrm{FFN}(x) = \sum_i f(x\cdot k_i)\,v_i$, where $k_i$ is the $i$-th column of $W_1$ and $v_i$ the $i$-th row of $W_2$. Each hidden unit is a key that fires on input patterns, and its value vector is added to the residual stream. Read through the unembedding, a value promotes tokens that tend to follow the key's pattern. Lower-layer keys capture shallow, lexical patterns; upper-layer keys are more semantic. The layer output is a weighted mix of memories, refined by later layers through the residual stream. Attention retrieves from the *context*; the MLP retrieves from the *weights* (parametric memory).
+
+**Evidence for facts:** causal tracing (ROME, Meng et al. 2022) finds that restoring mid-layer MLP outputs at the subject's last token recovers factual recall, and a rank-one edit of one MLP's output matrix can change a stored fact. Caveat: localization does not reliably predict which layer is best to edit.
+
+**Attention-only stacks:** attention outputs are convex combinations of value vectors, with no per-token nonlinearity to store arbitrary input-to-output associations. Pure attention stacks without skips and MLPs lose rank doubly exponentially with depth (Dong et al. 2021), with tokens collapsing toward a common vector.""",
+        "key_points": [
+            "attention mixes across positions; the MLP processes each token independently and holds about 2/3 of per-layer parameters (8d^2 of 12d^2)",
+            "key-value view: FFN(x) = Σ_i f(x·k_i) v_i, with W_1 columns as pattern-detecting keys and W_2 rows as values that promote likely next tokens",
+            "lower-layer keys capture shallow/lexical patterns, upper-layer keys more semantic ones; the output is a mixture of memories refined via the residual stream",
+            "causal tracing/ROME localizes factual recall to mid-layer MLPs at the subject's last token; rank-one edits can change a fact",
+            "attention-only stacks lack per-token nonlinear storage and suffer rank collapse with depth",
+        ],
+        "links": [{"label": "Transformer FFN layers are key-value memories", "url": "https://arxiv.org/abs/2012.14913"},
+                  {"label": "Source: InfraLens transformer questions", "url": "https://fusheng-ji.github.io/InfraLens/interview/transformer.html"}],
     },
     # ------------------------------------------------------------------ Architecture families
     {
@@ -1715,5 +2275,73 @@ Sinks also matter for quantization (outliers) and for KV-eviction and compressio
             "prefix-LM / UL2 as middle grounds",
         ],
         "links": [{"label": "Wang et al. 2022: architecture and objective", "url": "https://arxiv.org/abs/2204.05832"}],
+    },
+    {
+        "id": "tf-rnn-cnn-attention",
+        "type": "recall",
+        "track": "transformers",
+        "concept": "Architecture families",
+        "title": "Self-attention vs recurrence vs convolution",
+        "difficulty": "easy",
+        "priority": 3,
+        "source": "https://github.com/amitshekhariitbhu/ai-engineering-interview-questions",
+        "prompt": r"""Compare a self-attention layer, a recurrent layer and a convolutional layer (kernel width $k$) on a sequence of length $n$ and width $d$: compute per layer, sequential operations, and maximum path length between two positions. Use this to explain why Transformers displaced RNNs for pretraining, and say what the comparison hides.""",
+        "answer": r"""Vaswani et al. (Table 1):
+
+| layer | compute | sequential ops | max path |
+|---|---|---|---|
+| self-attention | $O(n^2d)$ | $O(1)$ | $O(1)$ |
+| recurrent | $O(nd^2)$ | $O(n)$ | $O(n)$ |
+| convolution | $O(knd^2)$ | $O(1)$ | $O(\log_k n)$ dilated, $O(n/k)$ plain |
+| windowed attention ($r$) | $O(rnd)$ | $O(1)$ | $O(n/r)$ |
+
+**Why Transformers won:**
+1. With teacher forcing every position is computed in parallel, as big matmuls that saturate GPUs and TPUs. An RNN must step through time, and backprop through time is sequential.
+2. Path length 1 means any two tokens interact in one hop, so long-range credit assignment does not pass through $n$ Jacobians (vanishing or exploding gradients) or a fixed-size state.
+3. At 2017 settings ($n$ in the hundreds, $d\sim 512$-$1024$) attention was even cheaper than recurrence, since $n < d$.
+4. The weights are content-dependent.
+
+**What it hides:** generation is sequential for both. A Transformer's per-token decode cost and KV cache grow with $n$ ($O(nd)$), while an RNN's state is $O(d)$. At long $n$ the $n^2d$ term dominates, so attention is "parallel yet expensive". A short path does not guarantee the model uses distant context. Modern linear RNNs and SSMs (Mamba, GLA) recover parallel training through scans and chunking while keeping $O(1)$ decode. What they give up is exact recall.""",
+        "key_points": [
+            "self-attention: O(n^2 d) compute, O(1) sequential steps, O(1) maximum path length",
+            "RNN: O(n d^2) compute, O(n) sequential steps, O(n) path; CNN: O(k n d^2), O(1) sequential, O(log_k n) path with dilation",
+            "parallel training over positions (teacher forcing) maps onto matmul hardware; backprop through time is sequential",
+            "constant path length eases long-range dependencies (no vanishing gradients through time, no fixed-state bottleneck)",
+            "hidden costs: quadratic compute and a KV cache that grows with n at decode, versus O(d) recurrent state; linear RNNs/SSMs aim for both",
+        ],
+        "links": [{"label": "Attention Is All You Need", "url": "https://arxiv.org/abs/1706.03762"},
+                  {"label": "Source: AI engineering interview questions", "url": "https://github.com/amitshekhariitbhu/ai-engineering-interview-questions"}],
+    },
+    {
+        "id": "tf-mlm-objectives",
+        "type": "recall",
+        "track": "transformers",
+        "concept": "Architecture families",
+        "title": "BERT's 80/10/10 masking, ELECTRA and span corruption",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://spawn08.github.io/llmbase/interview_questions",
+        "prompt": r"""BERT selects 15% of tokens and replaces 80% of them with [MASK], 10% with a random token and leaves 10% unchanged. Why this recipe? Why can't BERT generate text the way GPT does? How do ELECTRA and T5's span corruption improve on masked language modelling?""",
+        "answer": r"""**80/10/10:** [MASK] never occurs in fine-tuning inputs. If every selected token became [MASK], the model could learn that only [MASK] positions need predicting and put little effort into representing ordinary tokens. Random replacements and unchanged tokens mean any position might be corrupted, so the model must keep a good contextual estimate of every token. The random share stays small so that not too much context is destroyed.
+
+**Weaknesses of MLM:** loss on only ~15% of positions (sample-inefficient), and masked tokens are predicted independently given the context.
+
+**Why BERT can't generate:** bidirectional attention lets every position see the future, and the objective never learns a left-to-right factorization $p(x_t\mid x_{<t})$. There is no tractable ancestral sampling and no KV-cached incremental decoding. Iterative mask-filling works poorly, and full-sequence scores need pseudo-likelihoods.
+
+**ELECTRA:** a small MLM generator fills in masked positions, and the main model, a discriminator, classifies **every** token as original or replaced. Loss on 100% of positions and no [MASK] in the discriminator's input make it far more compute-efficient than BERT at equal size. The discriminator is the model you keep.
+
+**T5 span corruption:** replace contiguous spans (15% of tokens, mean span length 3) with sentinel tokens. The decoder outputs only the missing spans, so targets are short and training is cheap, and the format fits encoder-decoder text-to-text.
+
+**Related:** RoBERTa re-samples masks every epoch (dynamic masking) and drops next-sentence prediction. Encoders remain the default for embeddings and reranking.""",
+        "key_points": [
+            "80/10/10 avoids the [MASK] pretrain/fine-tune mismatch: random/unchanged tokens force a good contextual representation at every position",
+            "MLM gives loss on only ~15% of tokens and predicts masked tokens independently given the context",
+            "bidirectional attention has no left-to-right factorization, so no autoregressive sampling or KV-cached decoding",
+            "ELECTRA: a small generator corrupts tokens and the discriminator labels every token original/replaced (loss on all positions, no [MASK] mismatch), far more compute-efficient",
+            "T5 span corruption replaces spans with sentinels and decodes only the missing spans (short targets)",
+        ],
+        "links": [{"label": "BERT", "url": "https://arxiv.org/abs/1810.04805"},
+                  {"label": "ELECTRA", "url": "https://arxiv.org/abs/2003.10555"},
+                  {"label": "Source: llmbase interview questions", "url": "https://spawn08.github.io/llmbase/interview_questions"}],
     },
 ]
