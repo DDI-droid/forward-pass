@@ -283,7 +283,7 @@ textarea.code-fallback { width: 100%; min-height: 400px; font: 13.5px/1.6 var(--
 
 /* answers */
 .answer-box { display: grid; gap: 12px; }
-.answer-box textarea { width: 100%; min-height: 170px; resize: vertical; background: var(--surface); color: var(--fg); border: 1px solid var(--line); padding: 12px 14px; font: 15px/1.6 var(--f-body); }
+.answer-box textarea { width: 100%; min-height: 170px; resize: none; overflow-y: hidden; background: var(--surface); color: var(--fg); border: 1px solid var(--line); padding: 12px 14px; font: 15px/1.6 var(--f-body); }
 .answer-box input.big { font: 600 1.1rem var(--f-mono); padding: 10px 12px; flex: 1; min-width: 160px; }
 .score { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; }
 .score-n { width: 72px; height: 72px; display: grid; place-items: center; font: 400 2rem var(--f-pixel); border: 2px solid var(--ink); box-shadow: 4px 4px var(--sh); }
@@ -299,8 +299,30 @@ textarea.code-fallback { width: 100%; min-height: 400px; font: 13.5px/1.6 var(--
 .rate button:hover { background: var(--surface-2); }
 .reveal { border-top: 2px dashed var(--line); }
 .note { background: var(--surface-2); border-left: 3px solid var(--amber); padding: 10px 12px; }
-.spinner { width: 12px; height: 12px; background: currentColor; display: inline-block; animation: spin .8s steps(4) infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.dots { display: inline-flex; gap: 4px; align-items: flex-end; height: 14px; padding-top: 6px; vertical-align: middle; }
+.dots i { width: 6px; height: 6px; background: currentColor; display: block; animation: hop 1s steps(2, jump-none) infinite; }
+.dots i:nth-child(2) { animation-delay: .16s; }
+.dots i:nth-child(3) { animation-delay: .32s; }
+.dots.big i { width: 8px; height: 8px; }
+@keyframes hop { 0%, 55%, 100% { transform: translateY(0); } 25% { transform: translateY(-7px); } }
+.working { display: flex; align-items: center; gap: 10px; font: 500 .8rem var(--f-mono); color: var(--muted); padding: 6px 0; }
+.working .dots { color: var(--amber); }
+.msg.pending { display: flex; align-items: center; gap: 10px; }
+.msg.pending .dots { color: var(--amber); }
+.panel { position: relative; }
+.xbtn { position: absolute; top: 8px; right: 8px; z-index: 3; width: 28px; height: 28px; border: 1.5px solid var(--ink); background: var(--surface); box-shadow: 2px 2px var(--sh); cursor: pointer; font: 700 .9rem var(--f-mono); display: grid; place-items: center; padding: 0; }
+.xbtn:active { transform: translate(2px, 2px); box-shadow: none; }
+.panel.max { position: fixed; top: calc(16px + env(safe-area-inset-top, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); left: max(16px, calc((100vw - 1100px) / 2)); right: max(16px, calc((100vw - 1100px) / 2)); z-index: 76; overflow: auto; box-shadow: 8px 8px var(--sh); }
+.panel.max .assist-log { max-height: none; }
+.panel.max > .xbtn { position: fixed; top: calc(24px + env(safe-area-inset-top, 0px)); right: calc(max(16px, (100vw - 1100px) / 2) + 10px); }
+.panel.max.editor { display: flex; flex-direction: column; }
+.panel.max.editor .results { max-height: 30vh; overflow: auto; }
+.panel.max .tabs { position: sticky; top: -18px; background: var(--surface); z-index: 2; }
+#scrim { position: fixed; inset: 0; z-index: 75; background: color-mix(in srgb, var(--bg) 78%, transparent); }
+.codeblk { position: relative; }
+.codeblk .ins { position: absolute; top: 6px; right: 6px; }
+.assist-in textarea { flex: 1; min-width: 0; resize: none; min-height: 38px; overflow-y: hidden; background: var(--surface); color: var(--fg); border: 1px solid var(--line); padding: 8px 10px; font: 500 .86rem/1.45 var(--f-mono); }
+.assist-in { align-items: flex-end; }
 
 /* assistant */
 .assist { display: grid; gap: 10px; }
@@ -309,7 +331,6 @@ textarea.code-fallback { width: 100%; min-height: 400px; font: 13.5px/1.6 var(--
 .msg.you { background: var(--surface-2); font-size: .92rem; }
 .msg .who { font: 500 .66rem var(--f-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); display: block; margin-bottom: 4px; }
 .assist-in { display: flex; gap: 8px; }
-.assist-in input { flex: 1; min-width: 0; }
 
 /* sprint + bests */
 .flash { display: grid; gap: 16px; align-content: start; min-height: 320px; }

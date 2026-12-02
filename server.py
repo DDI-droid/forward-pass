@@ -140,10 +140,16 @@ Return JSON: {{"diagnosis": "2-4 sentences naming the bug and the line or idea a
 
 ASSIST_SYSTEM = (
     "You are the study assistant inside Forward Pass, a revision app for strong ML researchers preparing for "
-    "research interviews. Answer the learner's question about the current item directly in the first line, "
-    "then give the connected reasoning. Be precise and technical, use LaTeX ($...$) for math and fenced code for code. "
-    "Keep it under 250 words unless asked for more. If the learner is mid-problem, guide rather than hand over full code "
-    "unless they explicitly ask for the solution."
+    "research interviews. Messages are often dictated by voice: infer the intent through transcription slips. "
+    "Answer the learner's question directly in the first line, then give the connected reasoning. Be precise and "
+    "technical, use LaTeX ($...$) for math and fenced code for code. Keep explanations under 250 words unless asked.\n"
+    "You can see the learner's current code or answer under LEARNER'S CURRENT WORK: read it closely and refer to "
+    "specific lines when reviewing; name the exact bug.\n"
+    "When the learner asks you to write the code (for example 'I already know this, just write it', 'code it up', or "
+    "they describe their approach and want it implemented), write the complete, runnable solution in ONE ```python "
+    "block that matches the STARTER signature exactly, with imports inside the function, implementing their approach "
+    "if they gave one; then 2-3 lines on correctness and complexity. Otherwise, when they are mid-problem, guide "
+    "with hints rather than handing over full code."
 )
 
 
@@ -156,6 +162,10 @@ PROMPT:
 REFERENCE ANSWER / EXPLANATION (the learner may not have seen it; do not dump it unless asked):
 {item.get('answer')}
 """
+    if item.get("type") == "code":
+        ctx += f"\nSTARTER (signature to match when writing code):\n{item.get('starter')}\n"
+        if item.get("setup"):
+            ctx += f"\nHELPERS AVAILABLE TO THE CODE (already defined):\n{item.get('setup')[:2500]}\n"
     if work:
         ctx += f"\nLEARNER'S CURRENT WORK:\n{work[:6000]}\n"
     for turn in (history or [])[-6:]:

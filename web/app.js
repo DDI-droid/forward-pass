@@ -47,6 +47,45 @@ function toast(msg, kind = '') {
   $('#toasts').appendChild(el);
   setTimeout(() => el.remove(), 2300);
 }
+const DOTS = '<span class="dots" aria-label="working"><i></i><i></i><i></i></span>';
+const working = msg => `<div class="working">${DOTS.replace('dots', 'dots big')}<span>${esc(msg)}</span></div>`;
+
+/* textarea that grows with its text (no inner scrollbar) up to a fraction of the viewport */
+function autoGrow(ta, minPx, maxFrac) {
+  const fit = () => {
+    ta.style.height = 'auto';
+    const max = Math.round(innerHeight * maxFrac), need = ta.scrollHeight + 2;
+    ta.style.height = Math.max(minPx, Math.min(need, max)) + 'px';
+    ta.style.overflowY = need > max ? 'auto' : 'hidden';
+  };
+  ta.addEventListener('input', fit);
+  requestAnimationFrame(fit);
+  return fit;
+}
+
+/* expand any panel to a large overlay; Esc or the scrim closes it */
+function expandable(panel, onToggle) {
+  if (!panel) return;
+  const b = document.createElement('button');
+  b.className = 'xbtn';
+  b.type = 'button';
+  b.title = 'Expand (Esc closes)';
+  b.textContent = '⤢';
+  panel.appendChild(b);
+  const set = on => {
+    if (on && S.closeMax) S.closeMax();
+    panel.classList.toggle('max', on);
+    b.textContent = on ? '✕' : '⤢';
+    b.title = on ? 'Close (Esc)' : 'Expand (Esc closes)';
+    let scrim = $('#scrim');
+    if (on && !scrim) { scrim = document.createElement('div'); scrim.id = 'scrim'; document.body.appendChild(scrim); scrim.onclick = () => S.closeMax && S.closeMax(); }
+    if (!on && scrim) scrim.remove();
+    S.closeMax = on ? () => set(false) : null;
+    if (onToggle) onToggle(on);
+  };
+  b.onclick = () => set(!panel.classList.contains('max'));
+}
+
 function celebrate(big) {
   if (!window.confetti || reduced()) return;
   confetti({ particleCount: big ? 120 : 50, spread: big ? 85 : 55, origin: { y: .8 }, shapes: ['square'], scalar: .9, ticks: 140,
@@ -219,6 +258,8 @@ function route() {
   const arg = decodeURIComponent(rest.join('/'));
   S.cm = null;
   S.sprintKeys = null;
+  S.closeMax = null;
+  $('#scrim')?.remove();
   stopDictation();
   closeMenus();
   if (v !== 'sprint') S.sprint = null;
@@ -438,33 +479,62 @@ function hintsInto(it, host, btnHost) {
 /* study assistant: a chat about the current item, answered by Claude through the local server */
 function assistant(it, host, getWork) {
   const log = S.chat[it.id] || (S.chat[it.id] = []);
-  host.innerHTML = `<section class="panel assist focusable">
-    <div class="row spread"><h2>Study assistant</h2><span class="small mono muted">knows this item${S.health.grader ? '' : ' · offline'}</span></div>
+  const isCode = it.type === 'code';
+  const chips = isCode
+    ? ['I already know the idea: write the full code', 'Review my code: where does it go wrong?', 'Explain the core idea simply', 'What will an interviewer ask next?', 'What is the time and space complexity?']
+    : ['Explain the core idea simply', 'What will an interviewer ask next?', 'Check my answer: what am I missing?', 'Connect this to LLMs', 'Give me a worked example'];
+  host.innerHTML = `<section class="panel assist focusable" id="assist-panel">
+    <div class="row spread" style="padding-right:36px"><h2>Study assistant</h2><span class="small mono muted">sees this item${isCode ? ' + your code' : ' + your answer'}${S.health.grader ? '' : ' · offline'}</span></div>
     <div class="assist-log" id="alog"></div>
-    <div class="assist-in"><input type="text" id="aq" placeholder="ask anything about this problem: why, how, what if…" autocomplete="off"><button class="btn sm" id="adict">mic</button><button class="btn pri sm" id="ask">ask</button></div>
-    <div class="chipbar" id="aq-chips">${['Explain the core idea simply', 'What will an interviewer ask next?', 'Where does my attempt go wrong?', 'Connect this to LLMs'].map(q => `<button>${q}</button>`).join('')}</div>
+    <div class="assist-in row" style="gap:8px;flex-wrap:nowrap"><textarea id="aq" rows="1" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false" placeholder="${isCode ? 'ask, or describe your idea and say “write it”' : 'ask anything: why, how, what if'}"></textarea><button class="btn sm" id="adict">mic</button><button class="btn pri sm" id="ask">ask</button></div>
+    <div class="small mono muted" style="margin-top:-4px">enter sends · shift+enter new line</div>
+    <div class="chipbar" id="aq-chips">${chips.map(q => `<button>${esc(q)}</button>`).join('')}</div>
   </section>`;
-  const paint = () => { $('#alog', host).innerHTML = log.map(t => `<div class="msg ${t.role === 'user' ? 'you' : ''}"><span class="who">${t.role === 'user' ? 'you' : 'assistant'}</span>${t.role === 'user' ? esc(t.text) : `<div class="prose">${md(t.text)}</div>`}</div>`).join(''); const l = $('#alog', host); l.scrollTop = l.scrollHeight; };
+  const panel = $('#assist-panel', host), ta = $('#aq', host), alog = $('#alog', host);
+  expandable(panel);
+  const grow = autoGrow(ta, 38, .4);
+  let pending = false;
+  const paint = () => {
+    alog.innerHTML = log.map(t => `<div class="msg ${t.role === 'user' ? 'you' : ''}"><span class="who">${t.role === 'user' ? 'you' : 'assistant'}</span>${t.role === 'user' ? esc(t.text).replace(/\n/g, '<br>') : `<div class="prose">${md(t.text)}</div>`}</div>`).join('')
+      + (pending ? `<div class="msg pending"><span class="dots big"><i></i><i></i><i></i></span><span class="small mono muted">thinking</span></div>` : '');
+    if (isCode && S.cm) $$('.msg:not(.you) pre', alog).forEach(pre => {
+      const code = pre.textContent;
+      if (!/\bdef\s+\w+\s*\(/.test(code)) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'codeblk';
+      pre.replaceWith(wrap);
+      wrap.appendChild(pre);
+      const b = document.createElement('button');
+      b.className = 'btn sm ins';
+      b.textContent = 'insert into editor';
+      b.onclick = () => { const cm = S.cm; if (!cm) return; cm.replaceRange(code.replace(/\n$/, '') + '\n', CodeMirror.Pos(0, 0), CodeMirror.Pos(cm.lastLine())); cm.focus(); toast('inserted: Ctrl+Z undoes'); };
+      wrap.appendChild(b);
+    });
+    alog.scrollTop = alog.scrollHeight;
+  };
   paint();
   const send = async q => {
-    q = (q || $('#aq', host).value).trim();
-    if (!q) return;
-    $('#aq', host).value = '';
+    q = (q || ta.value).trim();
+    if (!q || pending) return;
+    stopDictation();
+    ta.value = '';
+    grow();
     log.push({ role: 'user', text: q });
+    pending = true;
     paint();
     const b = $('#ask', host);
     b.disabled = true;
-    b.innerHTML = '<span class="spinner"></span>';
     const r = await api('/api/ask', { id: it.id, question: q, history: log.slice(0, -1), work: getWork ? getWork() : '' });
     b.disabled = false;
-    b.textContent = 'ask';
+    pending = false;
     log.push({ role: 'assistant', text: r.answer || ('**Error:** ' + (r.error || 'no reply')) });
     paint();
+    if (r.answer) sound('coin');
   };
   $('#ask', host).onclick = () => send();
-  $('#aq', host).onkeydown = e => { if (e.key === 'Enter') send(); };
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
   $$('#aq-chips button', host).forEach(b => b.onclick = () => send(b.textContent));
-  dictation($('#aq', host), $('#adict', host), 'mic');
+  dictation(ta, $('#adict', host), 'mic');
 }
 
 function viewItem(m, id) {
@@ -482,13 +552,13 @@ function viewCode(m, it) {
   const p = P(it.id);
   m.innerHTML = `<div class="wrap">${head(it)}
     <div class="split">
-      <section class="panel prose">
-        <div class="tabs" role="tablist"><button data-tab="prob" class="on">Description</button><button data-tab="expl" ${p.st === 'solved' || p.peek ? '' : 'disabled'} title="Unlocks after you pass or reveal">Explanation</button><button data-tab="sol">Solution</button></div>
+      <section class="panel prose" id="desc-panel">
+        <div class="tabs" role="tablist" style="padding-right:40px"><button data-tab="prob" class="on">Description</button><button data-tab="expl" ${p.st === 'solved' || p.peek ? '' : 'disabled'} title="Unlocks after you pass or reveal">Explanation</button><button data-tab="sol">Solution</button></div>
         <div id="tabbody"></div><div id="hints"></div><div class="row" id="hint-row" style="margin-top:10px"></div>${links(it)}
       </section>
       <div class="grid" style="gap:22px">
-        <section class="panel editor focusable">
-          <div class="ed-file"><span class="fn">${esc(it.id.replace(/^[a-z]+-/, ''))}.py</span>${statusPill(it.id)}</div>
+        <section class="panel editor focusable" id="ed-panel">
+          <div class="ed-file" style="padding-right:46px"><span class="fn">${esc(it.id.replace(/^[a-z]+-/, ''))}.py</span>${statusPill(it.id)}</div>
           <div id="ed"></div>
           <div class="ed-bar"><button class="btn pri" id="run">Run</button><button class="btn go" id="submit">Submit</button>
             <span class="small muted"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> run · <kbd>+Shift</kbd> submit</span><span class="grow"></span>
@@ -513,6 +583,8 @@ function viewCode(m, it) {
   $$('.tabs button', m).forEach(b => b.onclick = () => !b.disabled && show(b.dataset.tab));
   show('prob');
   hintsInto(it, $('#hints'), $('#hint-row'));
+  expandable($('#desc-panel'));
+  expandable($('#ed-panel'), on => { if (S.cm) { S.cm.setSize(null, on ? Math.max(320, innerHeight - 260) : 400); S.cm.refresh(); S.cm.focus(); } });
 
   const host = $('#ed'), start = p.code ?? it.starter;
   let getCode;
@@ -544,7 +616,10 @@ function viewCode(m, it) {
     busy = true;
     const btn = mode === 'submit' ? $('#submit') : $('#run'), label = btn.textContent;
     btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span> ${mode === 'submit' ? 'judging' : 'running'}`;
+    btn.innerHTML = `${DOTS} ${mode === 'submit' ? 'judging' : 'running'}`;
+    const rb = $('#res');
+    rb.hidden = false;
+    rb.innerHTML = working(mode === 'submit' ? 'running all tests, hidden ones too' : 'running visible tests');
     const code = getCode();
     const res = await api('/api/run', { id: it.id, code, mode });
     btn.disabled = false;
@@ -597,7 +672,7 @@ function viewCode(m, it) {
     const why = $('#why');
     if (why) why.onclick = async () => {
       why.disabled = true;
-      why.innerHTML = '<span class="spinner"></span> reading your code';
+      why.innerHTML = DOTS + ' reading your code';
       const r = await api('/api/explain', { id: it.id, code, result: res });
       why.remove();
       $('#whyout').innerHTML = r.error ? `<div class="errbox">${esc(r.error)}</div>` : `<div class="note prose small">${md(r.diagnosis || '')}${r.hint ? `<p><b>nudge:</b> ${esc(r.hint)}</p>` : ''}</div>`;
@@ -719,10 +794,10 @@ function dictation(field, btn, idleLabel = 'dictate') {
 function viewAnswer(m, it) {
   const p = P(it.id);
   m.innerHTML = `<div class="wrap narrow">${head(it)}
-    <section class="panel prose">${md(it.prompt)}<div id="hints"></div></section>
+    <section class="panel prose" id="prompt-panel" style="padding-right:46px">${md(it.prompt)}<div id="hints"></div></section>
     <section class="panel answer-box focusable">
       <div class="row spread"><span class="eyebrow">your answer</span><span class="small muted">answer out loud, the way you would in the room</span></div>
-      <textarea id="ans" placeholder="type, or hit dictate and talk · ctrl+enter grades">${esc(p.ans || '')}</textarea>
+      <textarea id="ans" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false" placeholder="type, or hit dictate and talk · ctrl+enter grades">${esc(p.ans || '')}</textarea>
       <div class="row"><button class="btn pri" id="grade">Grade with Claude</button><button class="btn" id="dict">dictate</button><button class="btn" id="reveal">reveal answer</button><span id="hint-row"></span></div>
       <div id="gradeout"></div>
     </section>
@@ -731,15 +806,19 @@ function viewAnswer(m, it) {
   </div>`;
   const ta = $('#ans');
   ta.oninput = () => { p.ans = ta.value; save(); };
+  autoGrow(ta, 170, .6);
   ta.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#grade').click(); } };
   dictation(ta, $('#dict'));
   hintsInto(it, $('#hints'), $('#hint-row'));
+  expandable($('#prompt-panel'));
   assistant(it, $('#assist'), () => 'ANSWER DRAFT:\n' + ta.value);
   if (!S.health.grader) { $('#grade').disabled = true; $('#grade').title = 'claude CLI not found: grading is off'; }
   const showModel = (hitI, missI) => {
     const kp = it.key_points || [], cls = i => hitI ? (hitI.includes(i) ? 'hit' : missI?.includes(i) ? 'miss' : 'na') : 'na';
     $('#model').hidden = false;
     $('#model').innerHTML = `<div class="eyebrow">model answer</div>${md(it.answer)}${kp.length ? `<div class="eyebrow" style="margin:10px 0 6px">key points</div><ul class="kp">${kp.map((k, i) => `<li class="${cls(i)}"><span>${mdInline(k)}</span></li>`).join('')}</ul>` : ''}${links(it)}`;
+    $('#model').style.paddingRight = '46px';
+    expandable($('#model'));
   };
   $('#grade').onclick = async () => {
     const ans = ta.value.trim();
@@ -747,7 +826,8 @@ function viewAnswer(m, it) {
     stopDictation();
     const b = $('#grade');
     b.disabled = true;
-    b.innerHTML = '<span class="spinner"></span> grading · ~15s';
+    b.innerHTML = DOTS + ' grading';
+    $('#gradeout').innerHTML = working('grading against the rubric · about 15 s');
     const r = await api('/api/grade', { id: it.id, answer: ans });
     b.disabled = false;
     b.textContent = 'Grade again';
@@ -817,7 +897,7 @@ function checkPuzzle(it, input) {
 function viewPuzzle(m, it) {
   const p = P(it.id);
   m.innerHTML = `<div class="wrap narrow">${head(it)}
-    <section class="panel prose crt">${md(it.prompt)}<div id="hints"></div></section>
+    <section class="panel prose crt" id="prompt-panel" style="padding-right:46px">${md(it.prompt)}<div id="hints"></div></section>
     <section class="panel answer-box focusable">
       <label class="eyebrow" for="pans">your answer · number, fraction like 1/3, or a word</label>
       <div class="row"><input id="pans" class="big" type="text" autocomplete="off"><button class="btn pri" id="check">check</button><button class="btn" id="reveal">reveal</button><span id="hint-row"></span></div>
@@ -828,9 +908,10 @@ function viewPuzzle(m, it) {
   const inp = $('#pans');
   setTimeout(() => inp.focus(), 20);
   hintsInto(it, $('#hints'), $('#hint-row'));
+  expandable($('#prompt-panel'));
   assistant(it, $('#assist'), () => 'MY ANSWER SO FAR: ' + inp.value);
   let tries = 0;
-  const reveal = () => { $('#model').hidden = false; $('#model').innerHTML = `<div class="eyebrow">answer · <span class="mono">${esc(it.final_answer)}</span></div>${md(it.answer)}${links(it)}`; };
+  const reveal = () => { $('#model').hidden = false; $('#model').style.paddingRight = '46px'; $('#model').innerHTML = `<div class="eyebrow">answer · <span class="mono">${esc(it.final_answer)}</span></div>${md(it.answer)}${links(it)}`; expandable($('#model')); };
   const check = () => {
     const v = inp.value.trim();
     if (!v) return;
@@ -1009,7 +1090,7 @@ function viewBests(m) {
 /* ---------- global keys + boot ---------- */
 document.addEventListener('keydown', e => {
   if (S.sprintKeys) S.sprintKeys(e);
-  if (e.key === 'Escape') closeMenus();
+  if (e.key === 'Escape') { closeMenus(); if (S.closeMax && !e.defaultPrevented) S.closeMax(); }
   if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && location.hash.startsWith('#/p/')) {
     const b = e.key === 'ArrowRight' ? $('#next') : $('#prev');
     if (b && !b.disabled) { e.preventDefault(); b.click(); }
