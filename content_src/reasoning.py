@@ -1,5 +1,5 @@
 # Reasoning & Agents track for Forward Pass.
-# Paper items are grounded in the interview reading list PDFs (numbers quoted from the papers).
+# Paper items are grounded in the papers' PDFs (numbers quoted from the papers).
 
 ITEMS = [
     # ================================================================== Sampling, voting, verifiers (code)
@@ -1041,7 +1041,7 @@ Reported effect: τ²-bench telecom pass^4 went from 32% to 87.7% for Qwen3-30B 
             "blind spots: difficulty/naturalness shifts, LLM translation noise, future leakage, accuracy drops do not explain why",
         ],
     },
-    # ================================================================== Paper cards (interview reading list)
+    # ================================================================== Paper cards (reasoning reading list)
     {
         "id": "rsn-paper-llm-modulo",
         "type": "recall",

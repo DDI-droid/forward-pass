@@ -5,6 +5,7 @@ RL, generative models, GNNs, causal inference, time series, probability puzzles,
 
 ## Setup
 Python 3.10+ with numpy. Optional: the `claude` CLI on PATH (enables grading and the study assistant).
+Editor autocomplete and signature help (recommended): `python -m pip install --target vendor jedi==0.19.2`.
 Optional, for tinygrad exercises: `python -m pip install --target vendor tinygrad==0.11.0`.
 
 ## Run
@@ -23,6 +24,8 @@ the code you submit.
   (`claude -p`, no tools, no saved session) to score 0-3 against the item's rubric. Model: `FP_GRADER_MODEL`
   (default `sonnet`).
 - **Study assistant**: per-item chat with Claude that sees the problem and your current work.
+- **Autocomplete**: Jedi on the server completes numpy, builtins and your locals as you type (Ctrl+Space to force)
+  and shows the call signature with the current argument highlighted.
 - **Progress**: `data/progress.json` (XP, levels, streak, spaced-repetition schedule, drafts, starred playlist).
 
 ## Content

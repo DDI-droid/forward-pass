@@ -173,6 +173,104 @@ REFERENCE ANSWER / EXPLANATION (the learner may not have seen it; do not dump it
     return {"answer": txt} if txt else {"error": "No reply from the assistant.", "raw": p.stderr[-600:]}
 
 
+VENDOR = os.path.join(ROOT, "vendor")
+PREAMBLE = ("import numpy as np\nimport math, random, heapq, collections, itertools, functools, bisect, re, string\n"
+            "from collections import defaultdict, deque, Counter, OrderedDict\nfrom functools import lru_cache, cache\n"
+            "from typing import List, Optional, Dict, Tuple, Set, Any\n")
+_jedi = {"mod": None, "lock": threading.Lock(), "fallback": None}
+
+
+def jedi_mod():
+    if _jedi["mod"] is None:
+        try:
+            if VENDOR not in sys.path:
+                sys.path.insert(0, VENDOR)
+            import jedi
+            _jedi["mod"] = jedi
+        except Exception:
+            _jedi["mod"] = False
+    return _jedi["mod"]
+
+
+def _fallback_attrs():
+    if _jedi["fallback"] is None:
+        import numpy as np
+        names = set(a for a in dir(np.ndarray) if not a.startswith("_"))
+        for t in (list, dict, set, str, tuple):
+            names |= set(a for a in dir(t) if not a.startswith("_"))
+        _jedi["fallback"] = sorted(names)
+    return _jedi["fallback"]
+
+
+_ANN = re.compile(r"^(\*{0,2}[A-Za-z_]\w*)\s*:\s*.*?(\s*=\s*.*)?$")
+
+
+def _clean_param(s):
+    m = _ANN.match(s.strip())
+    if not m:
+        return s.strip()
+    return m.group(1) + (("=" + m.group(2).split("=", 1)[1].strip()) if m.group(2) else "")
+
+
+def complete(item, code, line, col, want="both"):
+    """Jedi completions + call signature at (line 1-based, col 0-based) of the user's code."""
+    j = jedi_mod()
+    if not j:
+        return {"items": [], "sig": None, "engine": "none"}
+    pre = PREAMBLE + ((item.get("setup") or "") + "\n" if item else "")
+    off = pre.count("\n")
+    lines = code.split("\n")
+    line = max(1, min(line, len(lines)))
+    col = max(0, min(col, len(lines[line - 1])))
+    cur = lines[line - 1][:col]
+    prefix = re.search(r"[A-Za-z_]\w*$", cur)
+    prefix = prefix.group(0) if prefix else ""
+    items, sig = [], None
+    with _jedi["lock"]:
+        try:
+            s = j.Script(pre + code)
+            if want in ("both", "complete"):
+                ranked = []
+                for c in s.complete(line + off, col):
+                    if c.name.startswith("_") and not prefix.startswith("_"):
+                        continue
+                    try:
+                        local = c.type in ("param", "statement", "function", "class") and not c.in_builtin_module() and c.module_path is None
+                    except Exception:
+                        local = False
+                    ranked.append((0 if local else 1, {"t": c.name, "k": c.type}))
+                ranked.sort(key=lambda r: r[0])  # stable: keeps jedi's order inside each group
+                items = [r[1] for r in ranked[:1000]]
+            if want in ("both", "sig"):
+                sigs = s.get_signatures(line + off, col)
+                if sigs:
+                    g = sigs[0]
+                    doc = ""
+                    try:
+                        raw = g.docstring(raw=True) or ""
+                        doc = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")[:220]
+                    except Exception:
+                        pass
+                    sig = {"name": g.name, "params": [_clean_param(p.to_string()) for p in g.params][:14],
+                           "index": g.index, "doc": doc}
+        except Exception as e:  # jedi can choke on half-typed code; completion is best effort
+            return {"items": [], "sig": None, "engine": "jedi", "error": str(e)[:200]}
+    if want in ("both", "complete") and not items and re.search(r"[A-Za-z_\])]\s*\.\s*\w*$", cur):
+        items = [{"t": n, "k": "attr"} for n in _fallback_attrs() if n.lower().startswith(prefix.lower())]
+    return {"items": items, "sig": sig, "engine": "jedi"}
+
+
+def warm_jedi():
+    try:
+        j = jedi_mod()
+        if j:
+            with _jedi["lock"]:
+                j.Script(PREAMBLE + "np.").complete(PREAMBLE.count("\n") + 1, 3)
+                j.Script(PREAMBLE + "np.linalg.norm(").get_signatures(PREAMBLE.count("\n") + 1, 15)
+    except Exception:
+        pass
+
+
 def read_progress():
     try:
         with open(PROGRESS, encoding="utf-8") as f:
@@ -228,7 +326,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/progress":
             return self._send(200, read_progress())
         if path == "/api/health":
-            return self._send(200, {"ok": True, "grader": bool(CLAUDE), "model": GRADER_MODEL})
+            return self._send(200, {"ok": True, "grader": bool(CLAUDE), "model": GRADER_MODEL, "complete": bool(jedi_mod())})
         if path in ("/", ""):
             path = "/index.html"
         f = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
@@ -247,6 +345,8 @@ class H(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         b = self._body()
         item = content()["by_id"].get(b.get("id"))
+        if path == "/api/complete":
+            return self._send(200, complete(item, b.get("code", ""), int(b.get("line", 1)), int(b.get("col", 0)), b.get("want", "both")))
         if path == "/api/ask":
             if not item:
                 return self._send(404, {"error": f"unknown item {b.get('id')}"})
@@ -272,6 +372,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
+    threading.Thread(target=warm_jedi, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     print(f"Forward Pass on http://127.0.0.1:{PORT}  (grader: {'claude ' + GRADER_MODEL if CLAUDE else 'off'})", flush=True)
     try:

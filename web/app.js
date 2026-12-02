@@ -522,6 +522,7 @@ function viewCode(m, it) {
         Tab: c => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection('    '), 'Shift-Tab': c => c.indentSelection('subtract') } });
     S.cm = cm;
     cm.on('change', () => { p.code = cm.getValue(); save(); });
+    intellisense(cm, it, host);
     setTimeout(() => { cm.refresh(); cm.focus(); cm.setCursor(cm.lineCount(), 0); }, 30);
     getCode = () => cm.getValue();
   } else {
@@ -602,6 +603,88 @@ function viewCode(m, it) {
       $('#whyout').innerHTML = r.error ? `<div class="errbox">${esc(r.error)}</div>` : `<div class="note prose small">${md(r.diagnosis || '')}${r.hint ? `<p><b>nudge:</b> ${esc(r.hint)}</p>` : ''}</div>`;
     };
   }
+}
+
+/* autocomplete + signature help, backed by jedi on the local server */
+const KIND = { function: 'fn', module: 'mod', class: 'class', instance: 'var', keyword: 'kw', param: 'arg', statement: 'var', attr: 'attr', property: 'prop', path: 'path' };
+function intellisense(cm, it, host) {
+  if (!CodeMirror.showHint || S.health.complete === false) return;
+  let cache = null;
+  const wordAt = () => {
+    const cur = cm.getCursor(), line = cm.getLine(cur.line);
+    let s = cur.ch;
+    while (s > 0 && /\w/.test(line[s - 1])) s--;
+    return { cur, start: s, word: line.slice(s, cur.ch), before: line.slice(0, s) };
+  };
+  const rank = (items, w) => {
+    const lw = w.toLowerCase(), exact = [], pre = [], sub = [];
+    for (const x of items) {
+      const n = x.t.toLowerCase();
+      if (!lw) pre.push(x);
+      else if (x.t.startsWith(w)) exact.push(x);
+      else if (n.startsWith(lw)) pre.push(x);
+      else if (lw.length > 1 && n.includes(lw)) sub.push(x);
+    }
+    return exact.concat(pre, sub);
+  };
+  const build = (items, w, start, cur) => {
+    const list = rank(items, w).filter(x => x.t !== w).slice(0, 60).map(x => ({ text: x.t,
+      render: el => { el.innerHTML = `<span class="h-n">${esc(x.t)}</span><span class="h-k">${KIND[x.k] || x.k || ''}</span>`; } }));
+    return list.length ? { list, from: CodeMirror.Pos(cur.line, start), to: CodeMirror.Pos(cur.line, cur.ch) } : null;
+  };
+  const hint = (c, done) => {
+    const { cur, start, word, before } = wordAt();
+    const key = `${cur.line}|${start}|${before}`;
+    if (cache && cache.key === key) return done(build(cache.items, word, start, cur));
+    const col = word.startsWith('_') ? cur.ch : start;   // ask at the word start so local filtering sees every candidate
+    api('/api/complete', { id: it.id, code: cm.getValue(), line: cur.line + 1, col, want: 'complete' }).then(r => {
+      cache = { key, items: r.items || [] };
+      const now = wordAt();
+      done(now.start === start && now.cur.line === cur.line ? build(cache.items, now.word, start, now.cur) : null);
+    });
+  };
+  hint.async = true;
+  const opts = { hint, completeSingle: false, alignWithWord: true, closeCharacters: /[\s()\[\]{};:>,=+\-*\/%<!&|^~"'#]/ };
+  cm.on('inputRead', (c, ch) => {
+    if (ch.origin !== '+input' || c.state.completionActive) return;
+    const t = ch.text.join('');
+    if (!/^[\w.]$/.test(t)) return;
+    const tok = c.getTokenAt(c.getCursor());
+    if (tok.type && /string|comment/.test(tok.type)) return;
+    const { word } = wordAt();
+    if (t === '.' || (word && !/^\d/.test(word))) c.showHint(opts);
+  });
+  cm.addKeyMap({ 'Ctrl-Space': c => c.showHint(opts) });
+
+  const tip = document.createElement('div');
+  tip.className = 'sigtip';
+  tip.hidden = true;
+  host.after(tip);
+  let sigT = null, sigTick = 0;
+  const inCall = txt => {
+    let depth = 0;
+    for (let i = txt.length - 1; i >= 0; i--) {
+      const ch = txt[i];
+      if (ch === ')' || ch === ']') depth++;
+      else if (ch === '(' || ch === '[') { if (depth === 0) return ch === '('; depth--; }
+    }
+    return false;
+  };
+  cm.on('cursorActivity', () => {
+    clearTimeout(sigT);
+    sigT = setTimeout(async () => {
+      const cur = cm.getCursor();
+      const txt = cm.getRange(CodeMirror.Pos(Math.max(0, cur.line - 4), 0), cur).replace(/#[^\n]*/g, '');
+      if (!inCall(txt)) { tip.hidden = true; return; }
+      const my = ++sigTick;
+      const r = await api('/api/complete', { id: it.id, code: cm.getValue(), line: cur.line + 1, col: cur.ch, want: 'sig' });
+      if (my !== sigTick) return;
+      if (!r.sig) { tip.hidden = true; return; }
+      const g = r.sig;
+      tip.innerHTML = `<span class="sig-n">${esc(g.name)}</span>(${g.params.map((x, i) => i === g.index ? `<b>${esc(x)}</b>` : esc(x)).join(', ')})${g.doc ? `<span class="sig-d">${esc(g.doc)}</span>` : ''}`;
+      tip.hidden = false;
+    }, 180);
+  });
 }
 
 /* dictation via the Web Speech API (Chrome / Edge) */

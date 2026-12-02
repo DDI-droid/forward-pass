@@ -255,6 +255,15 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--f
   :root:not([data-theme="light"]) .cm-s-default .cm-string { color: #6ee7b7; } :root:not([data-theme="light"]) .cm-s-default .cm-number { color: #fdba74; }
   :root:not([data-theme="light"]) .cm-s-default .cm-builtin { color: #67e8f9; }
 }
+.CodeMirror-hints { background: var(--surface); border: 2px solid var(--ink); box-shadow: 4px 4px var(--sh); border-radius: 0; padding: 2px 0; font: 13px/1.5 var(--f-mono); max-height: 16em; z-index: 80; }
+.CodeMirror-hint { color: var(--fg); padding: 2px 10px; border-radius: 0; display: flex; justify-content: space-between; gap: 18px; white-space: nowrap; }
+li.CodeMirror-hint-active { background: var(--fg); color: var(--bg); }
+.CodeMirror-hint .h-k { color: var(--muted); font-size: .72rem; }
+li.CodeMirror-hint-active .h-k { color: var(--amber); }
+.sigtip { padding: 7px 12px; border-top: 1px solid var(--line); background: var(--surface-2); font: 500 .8rem/1.45 var(--f-mono); overflow-x: auto; white-space: nowrap; }
+.sigtip b { color: var(--amber); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.sigtip .sig-n { font-weight: 700; }
+.sigtip .sig-d { display: block; color: var(--muted); font: 400 .76rem var(--f-body); white-space: normal; margin-top: 2px; }
 textarea.code-fallback { width: 100%; min-height: 400px; font: 13.5px/1.6 var(--f-mono); background: var(--code-bg); color: var(--fg); border: 0; padding: 12px; resize: vertical; }
 .results { padding: 12px; display: grid; gap: 8px; border-top: 2px solid var(--ink); }
 .verdict { font: 400 1.05rem var(--f-pixel); letter-spacing: .02em; }
