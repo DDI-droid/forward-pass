@@ -1,0 +1,8 @@
+# personal progress, drafts and grader scratch
+data/
+# vendored third-party packages (install with the command in README)
+vendor/
+__pycache__/
+*.pyc
+.env
+.env.*

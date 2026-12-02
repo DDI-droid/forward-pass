@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Forward Pass</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Silkscreen&family=Unbounded:wght@700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header id="top">
+  <div class="top-in">
+    <a class="brand" href="#/" aria-label="Forward Pass home">
+      <svg class="brand-mark" viewBox="0 0 16 16" width="22" height="22" shape-rendering="crispEdges" aria-hidden="true">
+        <rect x="1" y="6" width="3" height="3"/><rect x="6" y="2" width="3" height="3"/><rect x="6" y="10" width="3" height="3"/><rect x="11" y="6" width="3" height="3"/>
+        <rect x="4" y="7" width="2" height="1"/><rect x="9" y="3" width="2" height="1" class="dim"/><rect x="9" y="11" width="2" height="1" class="dim"/><rect x="4" y="5" width="1" height="1" class="dim"/><rect x="5" y="4" width="1" height="1" class="dim"/><rect x="4" y="9" width="1" height="1" class="dim"/><rect x="5" y="10" width="1" height="1" class="dim"/><rect x="10" y="5" width="1" height="1" class="dim"/><rect x="10" y="9" width="1" height="1" class="dim"/>
+      </svg>
+      <span class="brand-name">Forward Pass</span>
+    </a>
+    <nav id="nav" aria-label="Main">
+      <div class="dd">
+        <button class="nav-a dd-btn" type="button" aria-expanded="false" data-dd="learn">Learn <span aria-hidden="true">▾</span></button>
+        <div class="dd-panel" id="dd-learn" hidden>
+          <a href="#/problems" data-v="problems"><span class="ico">≡</span><span><b>Problems</b><small>Every item across ML, DL, LLMs and RL</small></span></a>
+          <a href="#/path" data-v="path"><span class="ico">⇢</span><span><b>Learning Path</b><small>Twenty-one parts, foundations to frontier</small></span></a>
+          <a href="#/coding" data-v="coding"><span class="ico">{}</span><span><b>Coding</b><small>LeetCode patterns: DP, graphs, trees</small></span></a>
+          <a href="#/math" data-v="math"><span class="ico">∑</span><span><b>Math</b><small>Pen-and-paper derivations for ML</small></span></a>
+          <a href="#/intuition" data-v="intuition"><span class="ico">?!</span><span><b>Intuition</b><small>Invent the idea behind the formula</small></span></a>
+          <a href="#/puzzles" data-v="puzzles"><span class="ico">⚄</span><span><b>Puzzles</b><small>Probability brainteasers, numeric answers</small></span></a>
+          <a href="#/prep" data-v="prep"><span class="ico">★</span><span><b>Interview Prep</b><small>The ★★★ set for research interviews</small></span></a>
+          <a href="#/playlist" data-v="playlist"><span class="ico">♪</span><span><b>Playlist</b><small>Items you starred</small></span></a>
+          <a href="#/review" data-v="review"><span class="ico">↻</span><span><b>Review</b><small>Spaced repetition and misses</small></span></a>
+        </div>
+      </div>
+      <div class="dd">
+        <button class="nav-a dd-btn" type="button" aria-expanded="false" data-dd="compete">Compete <span aria-hidden="true">▾</span></button>
+        <div class="dd-panel" id="dd-compete" hidden>
+          <a href="#/sprint" data-v="sprint"><span class="ico">»</span><span><b>Sprint</b><small>Timed flash rounds with combos</small></span></a>
+          <a href="#/bests" data-v="bests"><span class="ico">#1</span><span><b>Personal bests</b><small>Your records, streaks and XP curve</small></span></a>
+        </div>
+      </div>
+      <a class="nav-a" href="#/path" data-v="path">Path</a>
+      <a class="nav-a" href="#/coding" data-v="coding">Coding</a>
+      <a class="nav-a" href="#/review" data-v="review">Review <span id="due-badge" class="nbadge" hidden></span></a>
+    </nav>
+    <div class="top-right">
+      <a class="flame" href="#/bests" id="flame" title="Streak and level"></a>
+      <button id="theme-btn" class="icon-btn" type="button" title="Theme">◐</button>
+      <button id="sound-btn" class="icon-btn" type="button" title="Sound">♪</button>
+    </div>
+  </div>
+</header>
+<main id="main" tabindex="-1"></main>
+<div id="toasts" aria-live="polite"></div>
+<div id="levelup" hidden><div class="lu-box crt"><div class="lu-k">LEVEL UP</div><div class="lu-n" id="lu-n"></div><div class="lu-t" id="lu-t"></div><div class="lu-hint">press any key<span class="blink">_</span></div></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/canvas-confetti/1.9.3/confetti.browser.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
