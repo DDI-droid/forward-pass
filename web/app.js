@@ -499,7 +499,7 @@ function assistant(it, host, getWork) {
   const log = S.chat[it.id] || (S.chat[it.id] = []);
   const isCode = it.type === 'code';
   const chips = isCode
-    ? ['I already know the idea: write the full code', 'Review my code: where does it go wrong?', 'Explain the core idea simply', 'What will an interviewer ask next?', 'What is the time and space complexity?']
+    ? ['My approach is… (check it, then write the code)', 'Review my code: where does it go wrong?', 'Explain the core idea simply', 'What will an interviewer ask next?', 'What is the time and space complexity?']
     : ['Explain the core idea simply', 'What will an interviewer ask next?', 'Check my answer: what am I missing?', 'Connect this to LLMs', 'Give me a worked example'];
   host.innerHTML = `<section class="panel assist focusable" id="assist-panel">
     <div class="row spread" style="padding-right:36px"><h2>Study assistant</h2><span class="small mono muted">sees this item${isCode ? ' + your code' : ' + your answer'}${S.health.grader ? '' : ' · offline'}</span></div>
@@ -551,7 +551,17 @@ function assistant(it, host, getWork) {
   };
   $('#ask', host).onclick = () => send();
   ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
-  $$('#aq-chips button', host).forEach(b => b.onclick = () => send(b.textContent));
+  $$('#aq-chips button', host).forEach(b => b.onclick = () => {
+    if (b.textContent.startsWith('My approach')) {
+      ta.value = 'My approach: ' + ta.value.replace(/^My approach:\s*/, '');
+      ta.dispatchEvent(new Event('input'));
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      toast('describe it fully (base cases too), end with "write it"');
+      return;
+    }
+    send(b.textContent);
+  });
   dictation(ta, $('#adict', host), 'mic');
 }
 
