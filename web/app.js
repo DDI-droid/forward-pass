@@ -50,6 +50,23 @@ function toast(msg, kind = '') {
 const DOTS = '<span class="dots" aria-label="working"><i></i><i></i><i></i></span>';
 const working = msg => `<div class="working">${DOTS.replace('dots', 'dots big')}<span>${esc(msg)}</span></div>`;
 
+/* "quest clear" bar after an item is cleared: jumps to the next uncleared item in the current list */
+function questDone(it) {
+  $('#questbar')?.remove();
+  const n = ctxNav(it.id);
+  const nextId = n.list.slice(n.i + 1).find(id => status(id) !== 'solved') || n.next;
+  const bar = document.createElement('div');
+  bar.id = 'questbar';
+  bar.className = 'questbar';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = `<span class="q-k">QUEST CLEAR</span>${nextId
+    ? `<span class="q-t">next · ${esc(S.byId[nextId].title)}</span><button class="btn" id="q-next">NEXT QUEST →</button>`
+    : `<span class="q-t">${esc(n.label)} complete</span><a class="btn" href="#/path">back to path</a>`}<button class="q-x" id="q-x" title="Dismiss" aria-label="Dismiss">✕</button>`;
+  document.body.appendChild(bar);
+  if (nextId) $('#q-next').onclick = () => go(nextId);
+  $('#q-x').onclick = () => bar.remove();
+}
+
 /* textarea that grows with its text (no inner scrollbar) up to a fraction of the viewport */
 function autoGrow(ta, minPx, maxFrac) {
   const fit = () => {
@@ -260,6 +277,7 @@ function route() {
   S.sprintKeys = null;
   S.closeMax = null;
   $('#scrim')?.remove();
+  $('#questbar')?.remove();
   stopDictation();
   closeMenus();
   if (v !== 'sprint') S.sprint = null;
@@ -638,6 +656,7 @@ function viewCode(m, it) {
       celebrate(first);
       sound('win');
       $('[data-tab=expl]').disabled = false;
+      questDone(it);
     } else {
       if (p.st !== 'solved') p.st = 'tried';
       hit(false);
@@ -846,6 +865,7 @@ function viewAnswer(m, it) {
     hit(sc >= 2);
     addXP(itemXP(it) * [0, .25, .6, 1][sc] * (first ? 1 : .25) * comboMult(), SCORE_WORD[sc]);
     if (sc === 3) { celebrate(first); sound('win'); } else if (sc === 2) sound('ding'); else sound('fail');
+    if (sc >= 2) questDone(it);
     $('.item-head .pill').outerHTML = statusPill(it.id);
     save();
   };
@@ -863,6 +883,7 @@ function viewAnswer(m, it) {
       addXP(itemXP(it) * [0, .2, .5, .7][q] * (first ? 1 : .25) * comboMult(), 'self-rated');
       if (q >= 2) sound('ding');
       out.innerHTML = `<div class="small mono muted">saved · ${q < 2 ? 'back in your review queue in 10 minutes' : 'scheduled for spaced review'}</div>`;
+      if (q >= 2) questDone(it);
       $('.item-head .pill').outerHTML = statusPill(it.id);
       save();
     });
@@ -923,6 +944,7 @@ function viewPuzzle(m, it) {
       schedule(it.id, tries === 1 ? 3 : 2);
       addXP(itemXP(it) * (p.peek ? .3 : [1, .6, .4][Math.min(tries, 3) - 1]) * (first ? 1 : .25) * comboMult(), tries === 1 ? 'FIRST TRY' : 'solved');
       $('#pout').innerHTML = `<div class="verdict ok">CORRECT${tries === 1 ? ' · FIRST TRY' : ''}</div>`;
+      questDone(it);
       celebrate(first && tries === 1);
       sound('win');
       reveal();
@@ -1091,6 +1113,7 @@ function viewBests(m) {
 document.addEventListener('keydown', e => {
   if (S.sprintKeys) S.sprintKeys(e);
   if (e.key === 'Escape') { closeMenus(); if (S.closeMax && !e.defaultPrevented) S.closeMax(); }
+  if (e.key === 'Enter' && !e.defaultPrevented && $('#q-next') && !e.target.closest('input, textarea, .CodeMirror, button, a')) { e.preventDefault(); $('#q-next').click(); }
   if (e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && location.hash.startsWith('#/p/')) {
     const b = e.key === 'ArrowRight' ? $('#next') : $('#prev');
     if (b && !b.disabled) { e.preventDefault(); b.click(); }

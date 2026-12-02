@@ -344,8 +344,18 @@ textarea.code-fallback { width: 100%; min-height: 400px; font: 13.5px/1.6 var(--
 .bars-x { display: flex; gap: 4px; font: 500 .62rem var(--f-mono); color: var(--muted); }
 .bars-x span { flex: 1; text-align: center; }
 
+/* quest clear bar */
+.questbar { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 66; display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 32px); background: var(--fg); color: var(--bg); border: 2px solid var(--amber); box-shadow: 6px 6px var(--amber); padding: 10px 10px 10px 18px; animation: qin .3s steps(4); }
+.questbar .q-k { font: 400 1rem var(--f-pixel); color: var(--amber); white-space: nowrap; }
+.questbar .q-t { font: 500 .82rem var(--f-mono); opacity: .85; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.questbar .btn { background: var(--amber); color: #1c1003; border-color: var(--amber); box-shadow: 3px 3px color-mix(in srgb, var(--bg) 60%, #000); }
+.questbar .q-x { background: none; border: 0; color: var(--bg); opacity: .6; cursor: pointer; font: 700 .9rem var(--f-mono); padding: 4px 6px; }
+.questbar .q-x:hover { opacity: 1; }
+@keyframes qin { from { transform: translate(-50%, 40px); opacity: 0; } }
+@media (max-width: 640px) { .questbar .q-t { display: none; } }
+
 /* toasts + level up */
-#toasts { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; z-index: 60; pointer-events: none; justify-items: end; }
+#toasts { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(86px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; z-index: 60; pointer-events: none; justify-items: end; }
 .toast { background: var(--surface); color: var(--fg); border: 2px solid var(--ink); box-shadow: 4px 4px var(--sh); padding: 9px 14px; font: 500 .84rem var(--f-mono); animation: tin .2s steps(3); max-width: 340px; }
 .toast.xp { background: var(--amber); color: #1c1003; font: 400 .95rem var(--f-pixel); }
 .toast.combo { background: var(--fg); color: var(--bg); font: 400 .9rem var(--f-pixel); }

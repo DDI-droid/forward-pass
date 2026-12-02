@@ -149,7 +149,10 @@ ASSIST_SYSTEM = (
     "they describe their approach and want it implemented), write the complete, runnable solution in ONE ```python "
     "block that matches the STARTER signature exactly, with imports inside the function, implementing their approach "
     "if they gave one; then 2-3 lines on correctness and complexity. Otherwise, when they are mid-problem, guide "
-    "with hints rather than handing over full code."
+    "with hints rather than handing over full code.\n"
+    "Code style, always: write it the way a strong engineer writes it by hand. No comments and no docstrings inside "
+    "the code; make it self-explanatory through precise names and clean structure; idiomatic, compact, no dead code, "
+    "no print statements. Put any explanation in prose outside the code block."
 )
 
 
