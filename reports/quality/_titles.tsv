@@ -1,0 +1,810 @@
+id	track	concept	type	title
+bay-blr-posterior	bayes	Bayesian linear models & GPs	code	Bayesian linear regression: posterior and predictive
+bay-gp-posterior	bayes	Bayesian linear models & GPs	code	GP regression posterior with an RBF kernel (Cholesky)
+bay-gp-log-marginal	bayes	Bayesian linear models & GPs	code	GP log marginal likelihood
+bay-mh-random-walk	bayes	MCMC	code	Random-walk Metropolis–Hastings with given randomness
+bay-gibbs-bivariate	bayes	MCMC	code	Gibbs sampler for a correlated bivariate Gaussian
+bay-hmc-leapfrog	bayes	MCMC	code	One HMC step: leapfrog plus Metropolis correction
+bay-elbo-gaussian	bayes	Variational inference	code	Closed-form ELBO for a Gaussian–Gaussian model
+bay-cavi-normal-gamma	bayes	Variational inference	code	CAVI for a Normal with unknown mean and precision
+bay-laplace-logistic	bayes	Laplace & model evidence	code	Laplace approximation for 1-D Bayesian logistic regression
+bay-ensemble-variance	bayes	Uncertainty in deep learning	code	Deep-ensemble regression: aleatoric vs epistemic variance
+bay-bald-entropy	bayes	Uncertainty in deep learning	code	Entropy decomposition and the BALD score
+bay-temperature-scaling	bayes	Calibration & conformal	code	Fit temperature scaling by grid search
+bay-split-conformal	bayes	Calibration & conformal	code	Split conformal prediction intervals
+bay-posterior-vs-predictive	bayes	Posteriors & predictives	recall	Posterior vs posterior predictive vs plug-in
+bay-vi-mean-field-underdispersion	bayes	Variational inference	math	Reverse KL, ELBO, and mean-field under-dispersion
+bay-reparam-vs-score-variance	bayes	Variational inference	math	Variance of reparameterization vs score-function gradients
+bay-invent-amortized-inference	bayes	Variational inference	intuition	Invent amortized inference
+bay-mh-detailed-balance	bayes	MCMC	math	Derive the Metropolis–Hastings acceptance rule
+bay-gibbs-as-mh	bayes	MCMC	math	Gibbs sampling is MH with acceptance 1
+bay-invent-hmc	bayes	MCMC	intuition	Invent Hamiltonian Monte Carlo
+bay-langevin-sgld	bayes	MCMC	recall	Langevin dynamics, MALA and SGLD
+bay-mcmc-diagnostics	bayes	MCMC	recall	MCMC diagnostics: R-hat, ESS, divergences
+bay-gp-kernels	bayes	Bayesian linear models & GPs	recall	GPs as priors over functions: choosing kernels
+bay-gp-scaling-sparse	bayes	Bayesian linear models & GPs	recall	Scaling GPs: inducing points and beyond
+bay-bnn-practical	bayes	Uncertainty in deep learning	recall	Bayesian neural nets: why hard, what works
+bay-epistemic-aleatoric	bayes	Uncertainty in deep learning	recall	Epistemic vs aleatoric uncertainty
+bay-conformal-guarantee	bayes	Calibration & conformal	math	Prove the split conformal coverage guarantee
+bay-conformal-puzzle	bayes	Calibration & conformal	puzzle	Exact coverage of split conformal
+cau-backdoor-adjust	causal	Adjustment	code	Backdoor adjustment from a discrete joint table
+cau-frontdoor-adjust	causal	Adjustment	code	Front-door adjustment with a hidden confounder
+cau-ipw-ate-att	causal	Propensity methods	code	IPW estimators: Horvitz-Thompson, Hajek, clipping, ATT
+cau-did	causal	Quasi-experiments	code	Difference-in-differences (2x2)
+cau-2sls	causal	Quasi-experiments	code	Two-stage least squares IV estimate
+cau-d-separation	causal	Graphs & d-separation	code	d-separation via the moralized ancestral graph
+cau-ate-att-decomposition	causal	Potential outcomes	code	ATE, ATT, ATC and the selection-bias decomposition
+cau-scm-counterfactual	causal	Counterfactuals	code	Counterfactuals in a linear SCM (abduction, action, prediction)
+cau-ladder	causal	Causal hierarchy	recall	Pearl's ladder of causation
+cau-do-vs-conditioning	causal	Identification	math	do(x) vs conditioning on x
+cau-backdoor-frontdoor-criteria	causal	Identification	recall	Backdoor and front-door criteria
+cau-confounder-mediator-collider	causal	Graphs & d-separation	recall	Confounder vs mediator vs collider (and collider bias)
+cau-identification-assumptions	causal	Potential outcomes	recall	Identification assumptions: unconfoundedness, positivity, consistency/SUTVA
+cau-counterfactual-three-steps	causal	Counterfactuals	math	Abduction, action, prediction on a worked example
+cau-dowhy-four-steps	causal	DoWhy	recall	DoWhy's four steps: model, identify, estimate, refute
+cau-dowhy-refuters	causal	DoWhy	recall	What each DoWhy refuter tests and what a pass looks like
+cau-pc-algorithm	causal	Causal discovery	recall	The PC algorithm
+cau-iv-late	causal	Quasi-experiments	recall	Instrumental variables: assumptions and LATE
+cau-propensity-balancing	causal	Propensity methods	math	Prove the propensity score is a balancing score
+cau-llm-forecaster-consistency	causal	Causality for LLM forecasting	intuition	Why LLM forecasters are incoherent, and how a causal model could constrain them
+cau-simpson-kidney	causal	Adjustment	puzzle	Simpson's paradox: adjusted effect in the kidney-stone data
+dl-linear-fwd-bwd	dl	Backprop	code	Linear layer forward + backward
+dl-relu-gelu-fwd-bwd	dl	Activations	code	ReLU and GELU (tanh) forward + backward
+dl-softmax-ce-fused	dl	Losses	code	Fused softmax cross-entropy: loss and gradient
+dl-mlp-backward	dl	Backprop	code	2-layer MLP: loss and all gradients
+dl-grad-check	dl	Backprop	code	Gradient checker with relative error
+dl-conv2d-forward	dl	Convolutions	code	conv2d forward (NCHW, stride, padding)
+dl-maxpool-fwd-bwd	dl	Convolutions	code	Max-pool forward + backward
+dl-im2col	dl	Convolutions	code	im2col (convolution as one GEMM)
+dl-batchnorm-forward	dl	Normalization	code	BatchNorm forward: train vs eval, running stats
+dl-batchnorm-backward	dl	Normalization	code	BatchNorm backward (train mode)
+dl-layernorm-fwd-bwd	dl	Normalization	code	LayerNorm forward + backward
+dl-rmsnorm-fwd-bwd	dl	Normalization	code	RMSNorm forward + backward
+dl-inverted-dropout	dl	Regularization	code	Inverted dropout forward + backward
+dl-sgd-momentum-nesterov	dl	Optimizers	code	SGD with momentum and Nesterov (PyTorch semantics)
+dl-adam-step	dl	Optimizers	code	Adam step with bias correction
+dl-adamw-step	dl	Optimizers	code	AdamW (decoupled) vs Adam + L2
+dl-warmup-cosine-lr	dl	Schedules & batch size	code	Linear warmup + cosine decay LR
+dl-clip-grad-norm	dl	Optimizers	code	Global-norm gradient clipping
+dl-init-scale	dl	Init & parametrization	code	Xavier / He init scale from a weight shape
+dl-rnn-bptt	dl	Recurrent nets	code	Vanilla RNN forward + BPTT
+dl-lstm-step	dl	Recurrent nets	code	LSTM cell step
+dl-embedding-backward	dl	Backprop	code	Embedding backward with repeated ids
+dl-label-smoothing-ce	dl	Losses	code	Label-smoothed cross-entropy + gradient
+dl-focal-loss	dl	Losses	code	Binary focal loss (stable, from logits)
+dl-infonce	dl	Losses	code	Symmetric InfoNCE (CLIP-style) loss
+dl-newton-schulz-muon	dl	Optimizers	code	Newton-Schulz orthogonalization (Muon-style)
+dl-vanishing-exploding	dl	Backprop	recall	Vanishing and exploding gradients
+dl-residual-jacobian	dl	Backprop	math	Residual stack Jacobian and signal growth
+dl-bn-vs-ln	dl	Normalization	recall	BatchNorm vs LayerNorm vs RMSNorm
+dl-why-bn-works	dl	Normalization	recall	Why does BatchNorm help optimization?
+dl-he-init-derivation	dl	Init & parametrization	math	Derive He initialization
+dl-adam-vs-sgd	dl	Optimizers	recall	Adam vs SGD: what Adam does, when each wins
+dl-adamw-vs-l2	dl	Optimizers	recall	AdamW vs L2 regularization
+dl-adam-bias-correction	dl	Optimizers	math	Derive Adam's bias correction
+dl-why-warmup	dl	Schedules & batch size	recall	Why does learning-rate warmup help?
+dl-batch-size-lr	dl	Schedules & batch size	recall	Batch size vs LR: linear scaling, noise scale, critical batch
+dl-lr-schedules-wsd	dl	Schedules & batch size	recall	Cosine vs WSD schedules; why the cooldown drop
+dl-bf16-vs-fp16	dl	Precision & memory	recall	fp16 vs bf16 for training
+dl-bf16-swamping-math	dl	Precision & memory	math	Numbers: bf16 update swamping, fp16 underflow
+dl-invent-grad-checkpointing	dl	Precision & memory	intuition	Invent gradient checkpointing
+dl-grokking	dl	Training dynamics	recall	Grokking
+dl-double-descent	dl	Training dynamics	recall	Double descent
+dl-lottery-ticket	dl	Training dynamics	recall	Lottery ticket hypothesis and rewinding
+dl-dropout-ensemble	dl	Regularization	recall	Dropout as an implicit ensemble
+dl-label-smoothing-optimum	dl	Regularization	math	Label smoothing: optimal logits and consequences
+dl-wd-effective-lr	dl	Regularization	math	Weight decay with normalization: effective LR and equilibrium
+dl-invent-sam	dl	Training dynamics	intuition	Invent sharpness-aware minimization
+dl-edge-of-stability	dl	Training dynamics	recall	Edge of stability and progressive sharpening
+dl-muon-steepest-descent	dl	Optimizers	math	Muon as steepest descent under the spectral norm
+dl-muon-which-params	dl	Optimizers	recall	Muon: which parameters, why it helps, scaling issues
+dl-invent-mup	dl	Init & parametrization	intuition	Invent muP (hyperparameter transfer across width)
+dl-loss-of-plasticity	dl	Training dynamics	recall	Loss of plasticity
+dl-dead-relu	dl	Activations	recall	Dead ReLUs: cause, detection, fixes
+dl-receptive-field	dl	Convolutions	puzzle	Receptive field of a conv stack
+dl-depthwise-separable	dl	Convolutions	math	Depthwise-separable conv: params, FLOPs, real speed
+dl-attention-vs-conv	dl	Convolutions	recall	Inductive bias: convolution vs self-attention
+dl-invent-lstm-gating	dl	Recurrent nets	intuition	Invent LSTM gating
+dsa-a-two-sum	dsa	Arrays & hashing	code	Two sum (return indices)
+dsa-a-group-anagrams	dsa	Arrays & hashing	code	Group anagrams
+dsa-a-top-k-frequent	dsa	Arrays & hashing	code	Top k frequent elements
+dsa-a-product-except-self	dsa	Arrays & hashing	code	Product of array except self (no division)
+dsa-a-longest-consecutive	dsa	Arrays & hashing	code	Longest consecutive sequence in O(n)
+dsa-a-three-sum	dsa	Two pointers	code	3Sum: all unique zero-sum triplets
+dsa-a-container-water	dsa	Two pointers	code	Container with most water
+dsa-a-trapping-rain-water	dsa	Two pointers	code	Trapping rain water
+dsa-a-longest-substring-no-repeat	dsa	Sliding window	code	Longest substring without repeating characters
+dsa-a-min-window-substring	dsa	Sliding window	code	Minimum window substring
+dsa-a-sliding-window-max	dsa	Sliding window	code	Sliding window maximum (monotonic deque)
+dsa-a-valid-parentheses	dsa	Stack	code	Valid parentheses
+dsa-a-daily-temperatures	dsa	Stack	code	Daily temperatures (next greater element)
+dsa-a-largest-rectangle	dsa	Stack	code	Largest rectangle in a histogram
+dsa-a-min-stack	dsa	Stack	code	Min stack (simulate operations)
+dsa-a-search-rotated	dsa	Binary search	code	Search in a rotated sorted array
+dsa-a-koko-bananas	dsa	Binary search	code	Koko eating bananas (binary search on the answer)
+dsa-a-median-two-sorted	dsa	Binary search	code	Median of two sorted arrays in O(log(min(m, n)))
+dsa-a-reverse-list	dsa	Linked list	code	Reverse a singly linked list
+dsa-a-merge-k-lists	dsa	Linked list	code	Merge k sorted linked lists
+dsa-a-lru-cache	dsa	Linked list	code	LRU cache (simulate operations)
+dsa-a-cycle-start	dsa	Linked list	code	Linked list cycle: find where it starts
+dsa-a-max-depth	dsa	Trees	code	Maximum depth of a binary tree
+dsa-a-invert-tree	dsa	Trees	code	Invert (mirror) a binary tree
+dsa-a-level-order	dsa	Trees	code	Binary tree level-order traversal
+dsa-a-validate-bst	dsa	Trees	code	Validate a binary search tree
+dsa-a-lca	dsa	Trees	code	Lowest common ancestor in a binary tree
+dsa-a-diameter	dsa	Trees	code	Diameter of a binary tree
+dsa-a-max-path-sum	dsa	Trees	code	Binary tree maximum path sum
+dsa-a-serialize-tree	dsa	Trees	code	Serialize and deserialize a binary tree
+dsa-a-trie	dsa	Tries	code	Implement a trie (simulate operations)
+dsa-a-word-search-ii	dsa	Tries	code	Word search II (trie + DFS on a grid)
+dsa-a-word-dictionary	dsa	Tries	code	Add and search words with '.' wildcards
+dsa-a-kth-largest	dsa	Heaps	code	Kth largest element in an array
+dsa-a-median-stream	dsa	Heaps	code	Median from a data stream (simulate operations)
+dsa-a-task-scheduler	dsa	Heaps	code	Task scheduler with cooldown
+dsa-a-merge-intervals	dsa	Intervals	code	Merge overlapping intervals
+dsa-a-insert-interval	dsa	Intervals	code	Insert an interval into a sorted disjoint list
+dsa-a-non-overlapping	dsa	Intervals	code	Non-overlapping intervals (minimum removals)
+dsa-a-meeting-rooms-ii	dsa	Intervals	code	Meeting rooms II (minimum rooms)
+dsa-a-jump-game	dsa	Greedy	code	Jump game (can you reach the end?)
+dsa-a-jump-game-ii	dsa	Greedy	code	Jump game II (minimum jumps)
+dsa-a-gas-station	dsa	Greedy	code	Gas station (circular tour start)
+dsa-a-single-number	dsa	Bit manipulation	code	Single number (every other appears twice)
+dsa-a-counting-bits	dsa	Bit manipulation	code	Counting bits for 0..n
+dsa-a-single-number-ii	dsa	Bit manipulation	code	Single number II (every other appears three times)
+dsa-a-rotate-image	dsa	Math & matrix	code	Rotate a square matrix 90° clockwise in place
+dsa-a-spiral-matrix	dsa	Math & matrix	code	Spiral order of a matrix
+dsa-a-pow	dsa	Math & matrix	code	Pow(x, n) by fast exponentiation
+dsa-b-subsets	dsa	Backtracking	code	All subsets (power set)
+dsa-b-permutations-unique	dsa	Backtracking	code	Unique permutations of a multiset
+dsa-b-combination-sum	dsa	Backtracking	code	Combination sum (unlimited reuse)
+dsa-b-n-queens-count	dsa	Backtracking	code	Count N-queens placements
+dsa-b-word-search	dsa	Backtracking	code	Word search in a letter grid
+dsa-b-palindrome-partitioning	dsa	Backtracking	code	All palindrome partitions
+dsa-b-number-of-islands	dsa	Graphs: BFS/DFS	code	Number of islands
+dsa-b-rotting-oranges	dsa	Graphs: BFS/DFS	code	Rotting oranges (multi-source BFS)
+dsa-b-pacific-atlantic	dsa	Graphs: BFS/DFS	code	Pacific-Atlantic water flow
+dsa-b-surrounded-regions	dsa	Graphs: BFS/DFS	code	Capture surrounded regions
+dsa-b-word-ladder	dsa	Graphs: BFS/DFS	code	Word ladder length
+dsa-b-clone-graph	dsa	Graphs: BFS/DFS	code	Deep-copy an undirected graph
+dsa-b-is-bipartite	dsa	Graphs: BFS/DFS	code	Is the graph bipartite?
+dsa-b-course-schedule	dsa	Graphs: topological sort	code	Course schedule (cycle detection)
+dsa-b-course-schedule-ii	dsa	Graphs: topological sort	code	Course schedule II (produce an order)
+dsa-b-alien-dictionary	dsa	Graphs: topological sort	code	Alien dictionary
+dsa-b-network-delay-time	dsa	Graphs: shortest paths	code	Network delay time (Dijkstra)
+dsa-b-cheapest-flights-k-stops	dsa	Graphs: shortest paths	code	Cheapest flights within K stops
+dsa-b-path-minimum-effort	dsa	Graphs: shortest paths	code	Path with minimum effort (bottleneck path)
+dsa-b-swim-in-rising-water	dsa	Graphs: shortest paths	code	Swim in rising water
+dsa-b-redundant-connection	dsa	Graphs: union-find & MST	code	Redundant connection
+dsa-b-number-of-provinces	dsa	Graphs: union-find & MST	code	Number of provinces (connected components)
+dsa-b-min-cost-connect-points	dsa	Graphs: union-find & MST	code	Min cost to connect all points (MST)
+dsa-b-accounts-merge	dsa	Graphs: union-find & MST	code	Accounts merge
+dsa-b-climbing-stairs	dsa	DP: 1-D	code	Climbing stairs
+dsa-b-house-robber	dsa	DP: 1-D	code	House robber
+dsa-b-house-robber-ii	dsa	DP: 1-D	code	House robber on a circle
+dsa-b-coin-change	dsa	DP: 1-D	code	Coin change (fewest coins)
+dsa-b-coin-change-ii	dsa	DP: 1-D	code	Coin change II (count combinations)
+dsa-b-longest-increasing-subsequence	dsa	DP: 1-D	code	Longest increasing subsequence in O(n log n)
+dsa-b-word-break	dsa	DP: 1-D	code	Word break
+dsa-b-decode-ways	dsa	DP: 1-D	code	Decode ways
+dsa-b-partition-equal-subset-sum	dsa	DP: 1-D	code	Partition into two equal-sum subsets
+dsa-b-maximum-product-subarray	dsa	DP: 1-D	code	Maximum product subarray
+dsa-b-longest-palindromic-substring	dsa	DP: 2-D	code	Longest palindromic substring
+dsa-b-unique-paths	dsa	DP: 2-D	code	Unique grid paths
+dsa-b-longest-common-subsequence	dsa	DP: 2-D	code	Longest common subsequence
+dsa-b-edit-distance	dsa	DP: 2-D	code	Edit distance (Levenshtein)
+dsa-b-knapsack-01	dsa	DP: 2-D	code	0/1 knapsack
+dsa-b-interleaving-string	dsa	DP: 2-D	code	Interleaving string
+dsa-b-distinct-subsequences	dsa	DP: 2-D	code	Distinct subsequences
+dsa-b-regex-matching	dsa	DP: 2-D	code	Regular expression matching ('.' and '*')
+dsa-b-burst-balloons	dsa	DP: intervals & advanced	code	Burst balloons
+dsa-b-min-cost-cut-stick	dsa	DP: intervals & advanced	code	Minimum cost to cut a stick
+dsa-b-longest-increasing-path-matrix	dsa	DP: intervals & advanced	code	Longest increasing path in a matrix
+dsa-b-stock-cooldown	dsa	DP: intervals & advanced	code	Stock trading with cooldown (state machine DP)
+dsa-b-tsp-bitmask	dsa	DP: intervals & advanced	code	Travelling salesman via bitmask DP (Held-Karp)
+gen-vae-reparam-kl	generative	VAEs	code	VAE reparameterized sample and Gaussian KL
+gen-vae-elbo-bernoulli	generative	VAEs	code	ELBO with a Bernoulli decoder (stable, with beta)
+gen-gan-losses	generative	GANs	code	GAN losses: minimax vs non-saturating generator
+gen-noise-schedules	generative	Diffusion	code	Linear and cosine noise schedules (alpha-bar)
+gen-ddpm-forward-targets	generative	Diffusion	code	DDPM forward noising and eps / x0 / v targets
+gen-ddim-step	generative	Diffusion	code	DDIM update (deterministic and eta > 0)
+gen-cfg-combine	generative	Guidance	code	Classifier-free guidance with batched passes and rescale
+gen-flow-matching	generative	Flow matching	code	Rectified-flow target and Euler sampler
+gen-family-tradeoffs	generative	Model families	recall	Diffusion vs VAE vs GAN trade-offs
+gen-eps-is-score	generative	Diffusion	math	Show that eps-prediction is a scaled score
+gen-why-predict-noise	generative	Diffusion	recall	Why predict the noise (and when not to)
+gen-latent-diffusion	generative	Diffusion	recall	Latent diffusion: what and why
+gen-score-distillation	generative	Guidance	recall	Score distillation sampling for 3-D
+gen-mode-collapse	generative	GANs	recall	Mode collapse: cause and fixes
+gen-cfg-tradeoff	generative	Guidance	math	What distribution does CFG sample, and why it trades diversity
+gen-flow-vs-diffusion	generative	Flow matching	recall	Flow matching vs diffusion
+gen-elbo-derivation	generative	VAEs	math	Derive the ELBO two ways
+gen-invent-reparam	generative	VAEs	intuition	Invent the reparameterization trick
+gnn-sym-norm-adj	graphs	Spectral view	code	Symmetric normalized adjacency with self-loops
+gnn-gcn-layer	graphs	Message passing	code	GCN layer forward pass
+gnn-sage-mean	graphs	Message passing	code	GraphSAGE mean aggregator layer
+gnn-gat-coefficients	graphs	Message passing	code	GAT attention coefficients for one node
+gnn-pagerank	graphs	Graph algorithms	code	PageRank by power iteration with dangling nodes
+gnn-laplacian-energy	graphs	Spectral view	code	Graph Laplacian and its quadratic form
+gnn-label-propagation	graphs	Graph algorithms	code	Label propagation with clamping
+gnn-wl-test	graphs	Expressivity	code	1-WL color refinement test
+gnn-spectral-vs-spatial	graphs	Spectral view	recall	Spectral vs spatial GNNs
+gnn-gcn-from-chebyshev	graphs	Spectral view	math	Derive the GCN rule from a first-order spectral filter
+gnn-oversmoothing	graphs	Depth pathologies	recall	Over-smoothing: mechanism and fixes
+gnn-oversquashing	graphs	Depth pathologies	recall	Over-squashing vs over-smoothing
+gnn-wl-gin-expressivity	graphs	Expressivity	recall	WL test, GIN, and why sum aggregation
+gnn-link-prediction	graphs	Link prediction	recall	Link prediction with negative sampling, done right
+gnn-graph-transformers	graphs	Graph transformers	recall	Graph transformers and positional encodings
+gnn-trace-a3-triangles	graphs	Spectral view	puzzle	Closed walks in the diamond graph
+gnn2-walk-skipgram	graphs	Node embeddings	code	DeepWalk random walk and skip-gram pairs
+gnn2-node2vec-probs	graphs	Node embeddings	code	node2vec second-order transition probabilities
+gnn2-transe-margin	graphs	Knowledge graphs	code	TransE distances and margin ranking loss
+gnn2-rgcn-layer	graphs	Heterogeneous graphs	code	R-GCN relation-specific aggregation
+gnn2-gin-readout	graphs	Expressivity	code	GIN layer on a batch of graphs with sum/mean/max readout
+gnn2-edge-mp	graphs	Message passing	code	Message passing with edge features (scatter-add)
+gnn2-neighbor-sampling	graphs	Scalability	code	Neighbor-sampling frontier sizes for a mini-batch
+gnn2-shallow-vs-gnn	graphs	Node embeddings	recall	Shallow node embeddings vs GNN encoders
+gnn2-node2vec-pq	graphs	Node embeddings	recall	node2vec: what p and q do
+gnn2-kg-embeddings	graphs	Knowledge graphs	recall	TransE vs DistMult vs ComplEx vs RotatE: relation patterns
+gnn2-heterogeneous	graphs	Heterogeneous graphs	recall	Heterogeneous graphs: metapaths, R-GCN, HAN, HGT
+gnn2-invent-basis-decomp	graphs	Heterogeneous graphs	intuition	Invent R-GCN basis decomposition
+gnn2-scalability	graphs	Scalability	recall	Scaling GNN training: sampling, clustering, precomputation
+gnn2-equivariance	graphs	Message passing	math	Prove permutation equivariance and invariance
+gnn2-algorithmic-reasoning	graphs	Algorithmic reasoning	recall	GNNs for algorithmic reasoning and combinatorial optimization
+gnn2-fanout-puzzle	graphs	Scalability	puzzle	Worst-case nodes in a 2-hop sampled mini-batch
+inf-kv-cache-bytes	inference	KV cache	code	KV-cache size calculator (GQA, window, dtype)
+inf-kv-math	inference	KV cache	math	KV cache for a 70B GQA model at 32k context
+inf-puzzle-kv-per-token	inference	KV cache	puzzle	KV KiB per token (Llama-3-70B shape)
+inf-kv-compression	inference	KV cache	recall	Ways to shrink the KV cache
+inf-attention-sinks	inference	KV cache	recall	StreamingLLM and attention sinks
+inf-prefill-vs-decode	inference	Roofline & latency	recall	Prefill is compute-bound, decode is memory-bound
+inf-decode-roofline	inference	Roofline & latency	code	Decode step-time roofline bound
+inf-roofline-math	inference	Roofline & latency	math	Ridge point and decode speed for a 70B model
+inf-latency-throughput	inference	Roofline & latency	recall	Latency vs throughput when choosing batch size
+inf-flashattention	inference	Attention kernels	recall	What FlashAttention actually changes
+inf-online-softmax-attention	inference	Attention kernels	code	Blockwise attention with online softmax
+inf-sampling-filters	inference	Decoding & sampling	code	Temperature, top-k, top-p and min-p (exact tie rules)
+inf-repetition-penalty	inference	Decoding & sampling	code	Repetition, frequency and presence penalties
+inf-beam-search	inference	Decoding & sampling	code	Beam search over a next-token log-prob oracle
+inf-spec-verify	inference	Speculative decoding	code	Speculative decoding verification step
+inf-spec-exactness	inference	Speculative decoding	math	Prove speculative sampling is exact; acceptance rate
+inf-spec-stats	inference	Speculative decoding	code	Expected accepted tokens, speedup and best draft length
+inf-puzzle-spec-tokens	inference	Speculative decoding	puzzle	Tokens per verification pass
+inf-spec-variants	inference	Speculative decoding	recall	Medusa, EAGLE, lookahead and self-speculative decoding
+inf-int8-absmax	inference	Quantization	code	Per-row absmax int8 quantization
+inf-uint8-zeropoint	inference	Quantization	code	Asymmetric uint8 quantization with a zero-point
+inf-int4-group	inference	Quantization	code	Group-wise int4 fake-quantization
+inf-quant-methods	inference	Quantization	recall	GPTQ vs AWQ vs SmoothQuant vs FP8; weight-only vs W8A8
+inf-invent-smoothquant	inference	Quantization	intuition	Invent SmoothQuant
+inf-invent-paged-attention	inference	Serving systems	intuition	Invent PagedAttention
+inf-paged-allocator	inference	Serving systems	code	Paged KV-cache block allocator
+inf-continuous-batching-sim	inference	Serving systems	code	Continuous vs static batching simulator
+inf-continuous-batching	inference	Serving systems	recall	Continuous batching, chunked prefill and preemption
+inf-prefix-cache-hits	inference	Serving systems	code	Prefix caching with chained block hashes
+inf-prefix-caching	inference	Serving systems	recall	Prefix caching and cache-aware routing for agents
+inf-disaggregation	inference	Serving systems	recall	Disaggregated prefill and decode
+inf-distillation-serving	inference	Serving systems	recall	Distillation as a serving optimization
+int-logit-lens	interp	Logit lens & probing	code	Logit lens: decode every layer's residual stream
+int-probe-selectivity	interp	Logit lens & probing	code	Ridge probe with a control task (selectivity)
+int-activation-patching	interp	Causal interventions	code	Activation patching: logit-difference recovery per component
+int-sae-forward	interp	Superposition & SAEs	code	Sparse autoencoder forward pass, loss and dead latents
+int-integrated-gradients	interp	Attribution	code	Integrated gradients with a completeness check
+int-grad-times-input	interp	Attribution	code	Gradient x input for a ReLU network (and when it is complete)
+int-steering-vector	interp	Steering & latent knowledge	code	Difference-of-means steering and directional ablation
+int-head-scores	interp	Transformer circuits	code	Previous-token and induction (prefix-matching) scores of a head
+int-superposition-toy	interp	Superposition & SAEs	code	Toy model of superposition: loss, interference, feature dimensionality
+int-mia-tpr-low-fpr	interp	Privacy & fairness	code	Membership inference: TPR at low FPR and membership advantage
+int-asr-cluster-bootstrap	interp	Red-teaming	code	Jailbreak success rate with a prompt-level bootstrap CI
+int-mech-vs-posthoc	interp	Foundations	recall	Mechanistic vs post-hoc interpretability
+int-residual-stream	interp	Transformer circuits	recall	The residual-stream view: QK/OV circuits, DLA, privileged basis
+int-ioi-circuit	interp	Transformer circuits	recall	The indirect object identification (IOI) circuit
+int-superposition	interp	Superposition & SAEs	recall	Superposition and polysemanticity
+int-sae-failure-modes	interp	Superposition & SAEs	recall	Evaluating SAEs and their failure modes
+int-probing-pitfalls	interp	Logit lens & probing	recall	What a probe can and cannot tell you
+int-patching-practice	interp	Causal interventions	recall	Activation patching: design choices and pitfalls
+int-attribution-patching	interp	Causal interventions	math	Derive attribution patching (and when it fails)
+int-causal-abstraction	interp	Causal interventions	recall	Causal abstraction, interchange interventions and DAS
+int-attribution-axioms	interp	Attribution	recall	Attribution axioms and saliency sanity checks
+int-ig-product	interp	Attribution	math	IG vs gradient x input on f = x1 x2, and on ReLU nets
+int-steering-repe	interp	Steering & latent knowledge	recall	Activation steering and representation engineering
+int-ccs-elk	interp	Steering & latent knowledge	recall	Eliciting latent knowledge and contrast-consistent search
+int-spec-gaming	interp	Alignment & oversight	recall	Specification gaming, reward tampering, goal misgeneralization
+int-scalable-oversight-w2s	interp	Alignment & oversight	recall	Scalable oversight and weak-to-strong generalization
+int-redteam-taxonomy	interp	Red-teaming	recall	Jailbreak taxonomy, why safety training fails, and defenses
+int-privacy-memorization	interp	Privacy & fairness	recall	Memorization, extraction, membership inference and DP-SGD
+int-fairness-impossibility	interp	Privacy & fairness	math	Fairness criteria and why they conflict
+int-invent-sae	interp	Superposition & SAEs	intuition	Invent sparse dictionary learning for activations
+int-invent-tuned-lens	interp	Logit lens & probing	intuition	Invent the logit lens, then fix it
+int-canary-exposure	interp	Privacy & fairness	puzzle	Exposure of a memorized canary
+int-w2s-pgr	interp	Alignment & oversight	puzzle	Performance gap recovered (weak-to-strong)
+math-matmul-loops	math	Matrix basics	code	Matrix multiply by hand
+math-det-elimination	math	Linear systems	code	Determinant by Gaussian elimination
+math-inverse-gauss-jordan	math	Linear systems	code	Gauss-Jordan inverse with singularity detection
+math-lu-solve	math	Linear systems	code	Solve Ax = b with PA = LU
+math-cholesky-pd	math	Decompositions	code	Cholesky factorization as a PD test
+math-power-iteration	math	Eigen & SVD	code	Power iteration for the dominant eigenpair
+math-qr-mgs	math	Decompositions	code	QR via modified Gram-Schmidt
+math-low-rank-svd	math	Eigen & SVD	code	Best rank-k approximation (Eckart-Young)
+math-projection-colspace	math	Least squares & projections	code	Orthogonal projection onto a column space
+math-finite-diff-grad	math	Matrix calculus	code	Gradient check with central differences
+math-softmax-jacobian	math	Matrix calculus	code	Softmax Jacobian
+math-newton-1d	math	Optimization	code	Newton's method in 1-D
+math-svd-vs-eig	math	Eigen & SVD	recall	SVD vs eigendecomposition
+math-rank-nullity	math	Matrix basics	math	Four subspaces of a 5x8 rank-3 matrix
+math-matrix-calculus-identities	math	Matrix calculus	math	Core matrix-calculus identities
+math-ridge-closed-form	math	Least squares & projections	math	Least-squares and ridge gradients, primal and dual
+math-vjp-jacobian-transpose	math	Matrix calculus	recall	Backprop multiplies by the Jacobian transpose
+math-maxent-lagrange	math	Optimization	math	Max entropy with a mean constraint gives softmax
+math-kkt-conditions	math	Optimization	recall	KKT conditions and complementary slackness
+math-convexity-jensen	math	Optimization	recall	Convexity, Jensen, KL >= 0 and the ELBO
+math-gd-conditioning	math	Optimization	math	Gradient descent rate on a quadratic
+math-min-norm-implicit-bias	math	Least squares & projections	math	GD on underdetermined least squares finds the min-norm solution
+ml-linreg-normal-equation	ml	Linear models	code	Linear regression via the normal equations
+ml-linreg-gradient-descent	ml	Linear models	code	Linear regression by batch gradient descent
+ml-ridge-closed-form	ml	Regularization	code	Ridge regression with an unpenalized intercept
+ml-lasso-coordinate-descent	ml	Regularization	code	Lasso by cyclic coordinate descent
+ml-logistic-regression-gd	ml	Linear models	code	Logistic regression: GD fit and stable predict_proba
+ml-softmax-regression-step	ml	Linear models	code	Softmax regression: loss and one gradient step
+ml-knn-classify	ml	Nearest neighbors & Bayes	code	k-NN classification with explicit tie rules
+ml-gaussian-naive-bayes	ml	Nearest neighbors & Bayes	code	Gaussian naive Bayes fit and predict
+ml-kmeans-lloyd	ml	Clustering & EM	code	k-means (Lloyd) from given centroids
+ml-gmm-em-step	ml	Clustering & EM	code	One EM step for a 1-D Gaussian mixture
+ml-pca-svd	ml	PCA	code	PCA via SVD with a sign convention
+ml-decision-stump-split	ml	Trees & ensembles	code	Best split threshold with Gini or entropy
+ml-adaboost-round	ml	Trees & ensembles	code	One round of AdaBoost
+ml-gradient-boosting-stumps	ml	Trees & ensembles	code	Gradient boosting with regression stumps
+ml-pegasos-svm	ml	Kernels & SVMs	code	Pegasos: SGD for the linear SVM
+ml-rbf-kernel-matrix	ml	Kernels & SVMs	code	Vectorized RBF kernel matrix
+ml-precision-recall-f1	ml	Metrics & calibration	code	Precision, recall, F1 (binary and macro)
+ml-roc-auc-mann-whitney	ml	Metrics & calibration	code	ROC-AUC via ranks (Mann-Whitney) with ties
+ml-log-loss-clipping	ml	Metrics & calibration	code	Log loss with clipping (binary and multiclass)
+ml-stratified-kfold	ml	Validation & data	code	Deterministic stratified k-fold split
+ml-standardize-train-stats	ml	Validation & data	code	Standardize with training statistics only
+ml-least-squares-gaussian-mle	ml	Linear models	math	Least squares as Gaussian MLE, ridge as MAP
+ml-logistic-loss-convexity	ml	Linear models	math	Logistic loss: gradient, Hessian, convexity, separability
+ml-lda-vs-logistic	ml	Nearest neighbors & Bayes	recall	LDA vs logistic regression
+ml-ridge-svd-shrinkage	ml	Regularization	math	Ridge in the SVD basis and effective degrees of freedom
+ml-l1-vs-l2	ml	Regularization	recall	L1 vs L2: sparsity, priors, correlated features
+ml-invent-elastic-net	ml	Regularization	intuition	Invent the elastic net
+ml-bias-variance-derivation	ml	Generalization	math	Derive the bias-variance decomposition
+ml-curse-of-dimensionality	ml	Generalization	recall	Curse of dimensionality, concretely
+ml-double-descent	ml	Generalization	recall	Double descent
+ml-vc-dimension-generalization	ml	Generalization	recall	VC dimension and why it fails for deep nets
+ml-svm-margin-dual	ml	Kernels & SVMs	math	Hard-margin SVM: margin, dual, support vectors
+ml-invent-kernel-trick	ml	Kernels & SVMs	intuition	Invent the kernel trick
+ml-kernel-ridge-vs-gp	ml	Kernels & SVMs	recall	Kernel ridge regression vs Gaussian process regression
+ml-bagging-vs-boosting	ml	Trees & ensembles	recall	Bagging vs boosting
+ml-invent-random-forest	ml	Trees & ensembles	intuition	Invent random-forest feature subsampling
+ml-invent-gradient-boosting	ml	Trees & ensembles	intuition	Invent gradient boosting
+ml-adaboost-exponential-loss	ml	Trees & ensembles	math	AdaBoost's alpha from exponential loss
+ml-em-elbo-coordinate-ascent	ml	Clustering & EM	math	EM as coordinate ascent on the ELBO
+ml-kmeans-objective-plusplus	ml	Clustering & EM	recall	k-means objective, convergence, and k-means++
+ml-pca-variance-reconstruction	ml	PCA	math	PCA: max variance = min reconstruction error
+ml-auc-meaning	ml	Metrics & calibration	recall	What ROC-AUC actually measures
+ml-pr-vs-roc-imbalance	ml	Metrics & calibration	recall	PR vs ROC curves under class imbalance
+ml-calibration-platt-isotonic	ml	Metrics & calibration	recall	Calibration: measuring and fixing it
+ml-class-imbalance	ml	Validation & data	recall	Handling class imbalance properly
+ml-leakage-cv-pitfalls	ml	Validation & data	recall	Data leakage and cross-validation pitfalls
+ml-puzzle-auc-by-hand	ml	Metrics & calibration	puzzle	Compute an AUC with ties by hand
+ml-puzzle-oob-fraction	ml	Trees & ensembles	puzzle	Out-of-bag fraction of a bootstrap sample
+ml-puzzle-hypercube-neighborhood	ml	Generalization	puzzle	How big is a 1% neighborhood in 10-D?
+ml-puzzle-vc-rectangles	ml	Generalization	puzzle	VC dimension of axis-aligned rectangles
+opt-gd-quadratic-iters	optimization	Gradient descent & rates	code	GD with step 1/L on a quadratic: iterations to tolerance
+opt-armijo-backtracking	optimization	Gradient descent & rates	code	Backtracking line search (Armijo condition)
+opt-heavy-ball-vs-nesterov	optimization	Momentum & acceleration	code	Heavy-ball vs Nesterov iterates on an ill-conditioned quadratic
+opt-project-simplex	optimization	Projection & constraints	code	Exact Euclidean projection onto the simplex
+opt-project-norm-balls	optimization	Projection & constraints	code	Projection onto L2, L-infinity and L1 balls
+opt-ista-fista-lasso	optimization	Nonsmooth & proximal	code	Soft-thresholding, ISTA and FISTA for the lasso
+opt-frank-wolfe-simplex	optimization	Projection & constraints	code	Frank-Wolfe on the simplex with the duality-gap certificate
+opt-conjugate-gradient	optimization	Newton, quasi-Newton & CG	code	Conjugate gradient for SPD systems
+opt-bfgs-inverse-update	optimization	Newton, quasi-Newton & CG	code	One BFGS update of the inverse Hessian
+opt-lbfgs-two-loop	optimization	Newton, quasi-Newton & CG	code	L-BFGS two-loop recursion
+opt-newton-logistic	optimization	Newton, quasi-Newton & CG	code	Newton's method (IRLS) for regularized logistic regression
+opt-coordinate-descent-quadratic	optimization	Gradient descent & rates	code	Cyclic coordinate descent on a quadratic (Gauss-Seidel)
+opt-exponentiated-gradient	optimization	Online learning & mirror descent	code	Exponentiated gradient (Hedge) on the simplex, stable
+opt-adagrad-rmsprop	optimization	Stochastic & adaptive methods	code	AdaGrad and RMSProp steps
+opt-sgd-decaying-step	optimization	Stochastic & adaptive methods	code	SGD with 1/(mu t) steps vs constant steps
+opt-hinge-l1-subgradient	optimization	Nonsmooth & proximal	code	Subgradient of hinge loss + L1 penalty
+opt-qp-dual-ascent	optimization	Duality, KKT & LP	code	Dual function of a QP and projected dual ascent
+opt-lp-kkt-certificate	optimization	Duality, KKT & LP	code	Certify LP optimality from a primal-dual pair (KKT check)
+opt-smooth-strongly-convex	optimization	Convexity & smoothness	recall	L-smoothness, mu-strong convexity and the condition number
+opt-which-convex	optimization	Convexity & smoothness	math	Which of these functions are convex?
+opt-gd-rate-proof	optimization	Gradient descent & rates	math	Prove the O(1/k) rate of GD on smooth convex functions
+opt-acceleration-lower-bounds	optimization	Momentum & acceleration	recall	First-order lower bounds and Nesterov acceleration
+opt-sgd-rates-step-decay	optimization	Stochastic & adaptive methods	math	SGD rates and why noise forces decaying steps
+opt-invent-variance-reduction	optimization	Stochastic & adaptive methods	intuition	Invent variance reduction (SVRG / SAGA)
+opt-adaptive-preconditioning	optimization	Stochastic & adaptive methods	recall	AdaGrad/Adam as preconditioning: what matrix, why the square root
+opt-adam-nonconvergence	optimization	Stochastic & adaptive methods	recall	Adam's non-convergence counterexample and AMSGrad
+opt-lagrange-duality	optimization	Duality, KKT & LP	recall	Lagrangian duality: weak, strong, Slater
+opt-lp-qp-duals	optimization	Duality, KKT & LP	math	Derive the duals of a standard-form LP and an inequality QP
+opt-simplex-vs-interior-point	optimization	Duality, KKT & LP	recall	Simplex method vs interior-point methods
+opt-penalty-barrier-auglag	optimization	Projection & constraints	recall	Penalty vs barrier vs augmented Lagrangian
+opt-invent-frank-wolfe	optimization	Projection & constraints	intuition	Invent a projection-free method (Frank-Wolfe)
+opt-invent-proximal-gradient	optimization	Nonsmooth & proximal	intuition	Invent proximal gradient for smooth + nonsmooth objectives
+opt-newton-quasi-natural	optimization	Newton, quasi-Newton & CG	recall	Newton vs quasi-Newton vs natural gradient
+opt-kfac-shampoo	optimization	Newton, quasi-Newton & CG	recall	K-FAC and Shampoo: Kronecker-factored preconditioning
+opt-cg-krylov	optimization	Newton, quasi-Newton & CG	recall	Conjugate gradient: what it minimizes and how fast
+opt-nonconvex-stationary-rates	optimization	Non-convex landscapes	math	Finding stationary points: GD O(1/eps^2), SGD O(1/eps^4)
+opt-saddle-points	optimization	Non-convex landscapes	recall	Saddle points in high dimension and how to escape them
+opt-pl-condition	optimization	Non-convex landscapes	math	PL condition: linear convergence without convexity
+opt-mirror-descent	optimization	Online learning & mirror descent	recall	Mirror descent, Bregman divergences and the simplex
+opt-ogd-regret	optimization	Online learning & mirror descent	math	Online gradient descent: O(sqrt T) regret and online-to-batch
+opt-puzzle-gd-iterations	optimization	Gradient descent & rates	puzzle	GD iterations for kappa = 100 and a 1e-6 reduction
+opt-puzzle-optimal-step-rate	optimization	Gradient descent & rates	puzzle	Best constant step on eigenvalues {2, 18}: contraction factor
+opt-puzzle-heavy-ball-rate	optimization	Momentum & acceleration	puzzle	Polyak heavy-ball rate on eigenvalues {2, 18}
+opt-puzzle-agd-iterations	optimization	Momentum & acceleration	puzzle	Iterations for Nesterov's bound to reach 0.01
+opt-puzzle-barrier-centering	optimization	Projection & constraints	puzzle	Barrier method: how many outer updates for a 1e-6 gap?
+opt-puzzle-sgd-noise-floor	optimization	Stochastic & adaptive methods	puzzle	Stationary variance of constant-step SGD
+opt-puzzle-cg-low-rank	optimization	Newton, quasi-Newton & CG	puzzle	CG iterations for identity plus rank-3
+post-sft-masked-loss	posttraining	SFT	code	SFT loss with prompt and padding masking
+post-seq-logprob	posttraining	SFT	code	Sequence log-probabilities (sum and length-normalized)
+post-bt-reward-loss	posttraining	Reward modeling	code	Bradley-Terry reward-model loss and pairwise accuracy
+post-dpo-loss	posttraining	DPO & variants	code	DPO loss from policy and reference log-probs
+post-ipo-loss	posttraining	DPO & variants	code	IPO loss
+post-simpo-loss	posttraining	DPO & variants	code	SimPO loss (reference-free, length-normalized, margin)
+post-grpo-advantages	posttraining	GRPO & RLVR	code	GRPO group-normalized advantages
+post-grpo-loss	posttraining	GRPO & RLVR	code	GRPO clipped token-level objective with k3 KL
+post-kl-estimators	posttraining	KL control	code	Per-token KL estimators k1, k2, k3
+post-kl-shaped-rewards	posttraining	RLHF with PPO	code	RLHF per-token rewards with KL shaping
+post-rejection-filter	posttraining	Self-improvement & AI feedback	code	Rejection-sampling data filter (top-k per prompt)
+post-lora-forward-merge	posttraining	PEFT	code	LoRA forward pass and weight merge
+post-instructgpt-pipeline	posttraining	RLHF with PPO	recall	The InstructGPT pipeline (SFT -> RM -> PPO)
+post-ppo-rlhf-components	posttraining	RLHF with PPO	recall	PPO-RLHF moving parts and data flow
+post-dpo-derivation	posttraining	DPO & variants	math	Derive DPO from the KL-regularized objective
+post-dpo-gradient	posttraining	DPO & variants	math	The DPO gradient and its weighting
+post-dpo-failure-modes	posttraining	DPO & variants	recall	DPO failure modes and mitigations
+post-ipo-why	posttraining	DPO & variants	recall	Why IPO? DPO under deterministic preferences
+post-reward-overoptimization	posttraining	Reward modeling	recall	Reward over-optimization (Gao, Schulman & Hilton 2022)
+post-process-vs-outcome	posttraining	Reward modeling	recall	Outcome vs process rewards vs rule-based verifiers
+post-grpo-vs-ppo	posttraining	GRPO & RLVR	recall	GRPO vs PPO for LLMs
+post-grpo-normalization-biases	posttraining	GRPO & RLVR	recall	GRPO's built-in biases (Dr. GRPO, DAPO)
+post-r1-zero	posttraining	Reasoning RL recipes	recall	The DeepSeek-R1-Zero recipe
+post-r1-pipeline	posttraining	Reasoning RL recipes	recall	The multi-stage DeepSeek-R1 pipeline and distillation
+post-star-expert-iteration	posttraining	Self-improvement & AI feedback	math	STaR / rejection-sampling fine-tuning as policy gradient
+post-constitutional-ai	posttraining	Self-improvement & AI feedback	recall	Constitutional AI and RLAIF
+post-invent-lora	posttraining	PEFT	intuition	Invent LoRA
+post-qlora	posttraining	PEFT	recall	QLoRA: NF4, double quantization, paged optimizers
+post-reverse-kl-mode-seeking	posttraining	KL control	math	RLHF minimizes reverse KL: mode seeking
+post-kl-estimator-unbiased	posttraining	KL control	math	Why k3 is unbiased and non-negative (and its gradient pitfall)
+post-forgetting-kl-anchor	posttraining	KL control	recall	Catastrophic forgetting and anchoring in post-training
+post-puzzle-dpo-init-loss	posttraining	DPO & variants	puzzle	DPO loss at initialization
+post-puzzle-lora-params	posttraining	PEFT	puzzle	Count LoRA parameters
+post-puzzle-grpo-signal	posttraining	GRPO & RLVR	puzzle	How often does a GRPO group carry signal?
+pt-bpe-train	pretraining	Tokenization	code	Train BPE merges on a toy corpus
+pt-bpe-encode	pretraining	Tokenization	code	BPE encode a word with a ranked merge list
+pt-lm-loss-shift	pretraining	LM objective & eval	code	Next-token loss: shift, ignore_index, perplexity
+pt-packing-mask	pretraining	LM objective & eval	code	Sequence packing with a document-boundary mask
+pt-chinchilla-optimal	pretraining	Scaling laws	code	Chinchilla-optimal N and D for a compute budget
+pt-training-days	pretraining	Compute accounting	code	Training wall-clock from FLOPs, GPUs and MFU
+pt-mfu	pretraining	Compute accounting	code	Model FLOPs utilization from throughput
+pt-zero-memory	pretraining	Memory & parallelism	code	Adam mixed-precision memory and ZeRO stages
+pt-activation-memory	pretraining	Memory & parallelism	code	Activation memory with and without recomputation
+pt-wsd-schedule	pretraining	Optimization & stability	code	Warmup-stable-decay learning-rate schedule
+pt-grad-accum	pretraining	Optimization & stability	code	Gradient accumulation that matches the full batch
+pt-mixture-temperature	pretraining	Data	code	Temperature-based data mixture sampling
+pt-minhash-jaccard	pretraining	Data	code	MinHash signatures and Jaccard estimation
+pt-tokenizer-algorithms	pretraining	Tokenization	recall	BPE vs WordPiece vs Unigram LM
+pt-tokenizer-artifacts	pretraining	Tokenization	recall	Tokenizer-induced failure modes
+pt-bits-per-byte	pretraining	LM objective & eval	puzzle	Convert loss per token to bits per byte
+pt-contamination	pretraining	LM objective & eval	recall	Benchmark contamination: detection and mitigation
+pt-emergence-debate	pretraining	LM objective & eval	recall	Emergent abilities: real or a metric artifact?
+pt-kaplan-vs-chinchilla	pretraining	Scaling laws	recall	Kaplan vs Chinchilla scaling laws
+pt-chinchilla-derivation	pretraining	Scaling laws	math	Derive compute-optimal N and D from L(N, D)
+pt-chinchilla-puzzle	pretraining	Scaling laws	puzzle	Compute-optimal model size for 1e24 FLOPs
+pt-overtraining-inference	pretraining	Scaling laws	recall	Why train past Chinchilla-optimal?
+pt-critical-batch-size	pretraining	Scaling laws	recall	Critical batch size and the gradient noise scale
+pt-6nd-derivation	pretraining	Compute accounting	math	Derive C ≈ 6ND
+pt-training-days-puzzle	pretraining	Compute accounting	puzzle	How long does a 7B / 2T-token run take?
+pt-mfu-hfu	pretraining	Compute accounting	recall	MFU vs HFU, and where utilization goes
+pt-3d-parallelism	pretraining	Memory & parallelism	recall	Data, tensor, pipeline and sequence parallelism
+pt-pipeline-bubble	pretraining	Memory & parallelism	math	Pipeline bubble fraction
+pt-mixed-precision	pretraining	Memory & parallelism	recall	Mixed-precision training: fp16, bf16, fp8
+pt-zero-fsdp-comm	pretraining	Memory & parallelism	recall	FSDP / ZeRO-3: what moves when
+pt-loss-spikes	pretraining	Optimization & stability	recall	Loss spikes and stability fixes
+pt-mup	pretraining	Optimization & stability	intuition	Invent μP for hyperparameter transfer
+pt-wsd-annealing	pretraining	Optimization & stability	intuition	Invent WSD schedules and data annealing
+pt-data-quality-dedup	pretraining	Data	recall	Web data filtering and deduplication
+pt-minhash-lsh-math	pretraining	Data	math	MinHash LSH banding probabilities
+pt-data-mixture	pretraining	Data	recall	Choosing pretraining data mixture weights
+prob-categorical-inverse-cdf	probability	Sampling	code	Categorical sampling by inverse CDF
+prob-reservoir-sampling	probability	Sampling	code	Reservoir sampling (Algorithm R)
+prob-welford-online-variance	probability	Estimation	code	Welford's online mean and variance
+prob-chan-merge-stats	probability	Estimation	code	Merging running statistics across shards
+prob-gaussian-mle	probability	Gaussians	code	Multivariate Gaussian MLE and its log-likelihood
+prob-beta-binomial-update	probability	Bayesian inference	code	Beta-Binomial posterior and predictive
+prob-entropy-ce-kl	probability	Information theory	code	Entropy, cross-entropy and KL for discrete distributions
+prob-bootstrap-ci	probability	Estimation	code	Percentile bootstrap CI for a mean
+prob-mc-integration	probability	Monte Carlo	code	Monte Carlo integration with a standard error
+prob-importance-sampling	probability	Monte Carlo	code	Importance sampling with effective sample size
+prob-gumbel-max	probability	Sampling	code	Gumbel-max sampling from logits
+prob-mle-vs-map	probability	Estimation	recall	MLE vs MAP, and weight decay as a Gaussian prior
+prob-variance-estimator-bias	probability	Estimation	math	Why n-1? Bias and MSE of variance estimators
+prob-clt-error-bars	probability	Limit theorems & moments	recall	CLT: statement, rate, failure modes, eval error bars
+prob-total-variance	probability	Limit theorems & moments	math	Laws of total expectation and variance: random sums
+prob-forward-vs-reverse-kl	probability	Information theory	recall	Forward vs reverse KL
+prob-bayes-base-rate	probability	Bayesian inference	math	Base rates: a jailbreak detector's precision
+prob-conjugate-priors	probability	Bayesian inference	recall	Conjugate priors and why they exist
+prob-is-variance-blowup	probability	Monte Carlo	math	Importance sampling variance and light-tailed proposals
+prob-gaussian-kl	probability	Information theory	math	KL between Gaussians and the VAE KL term
+prob-conditional-gaussian	probability	Gaussians	math	Conditioning a bivariate Gaussian
+prob-hth-flips	probability	Expectation	puzzle	Expected tosses until HTH
+prob-coupon-die	probability	Expectation	puzzle	Rolls until every face appears
+prob-reroll-die-game	probability	Expectation	puzzle	Die game with one optional reroll
+prob-max-two-uniforms	probability	Geometric probability	puzzle	Expected maximum of two uniforms
+prob-broken-stick-triangle	probability	Geometric probability	puzzle	Broken stick forms a triangle
+prob-broken-stick-longest	probability	Geometric probability	puzzle	Expected longest piece of a broken stick
+prob-airplane-seat	probability	Conditional probability	puzzle	Last passenger gets their seat
+prob-fixed-points	probability	Expectation	puzzle	Expected fixed points of a random permutation
+prob-derangement-limit	probability	Combinatorics	puzzle	Probability of no fixed point as n grows
+prob-monty-hall	probability	Conditional probability	puzzle	Monty Hall: probability of winning by switching
+prob-bertrand-box	probability	Conditional probability	puzzle	Bertrand's box
+prob-birthday-23	probability	Combinatorics	puzzle	Birthday problem with 23 people
+prob-acute-triangle-circle	probability	Geometric probability	puzzle	Random triangle on a circle is acute
+prob-gamblers-ruin	probability	Markov chains & martingales	puzzle	Gambler's ruin with a fair coin
+prob-ants-triangle	probability	Combinatorics	puzzle	Ants on a triangle
+prob-two-sixes-in-a-row	probability	Expectation	puzzle	Expected rolls until two sixes in a row
+prob-six-given-all-even	probability	Conditional probability	puzzle	Rolls until a six, given every roll was even
+prob-at-least-one-six	probability	Combinatorics	puzzle	At least one six in four rolls (de Méré)
+prob-polya-urn	probability	Markov chains & martingales	puzzle	Polya urn: colour of the tenth draw
+prob-expected-runs	probability	Expectation	puzzle	Expected number of runs in coin flips
+prob-uniform-sum-exceeds-one	probability	Expectation	puzzle	Uniform draws until the sum exceeds 1
+prob-first-ace	probability	Expectation	puzzle	Position of the first ace
+prob-penney-hhh-thh	probability	Markov chains & martingales	puzzle	Which comes first, HHH or THH?
+rsn-self-consistency-vote	reasoning	Sampling & voting	code	Self-consistency vote with answer normalization
+rsn-pass-at-k	reasoning	Evaluation	code	Unbiased pass@k, computed stably
+rsn-pass-hat-k	reasoning	Evaluation	code	pass^k reliability metric (tau-bench)
+rsn-verifier-select	reasoning	Sampling & voting	code	Best-of-N vs verifier-weighted vote vs majority
+rsn-math-majority	reasoning	Sampling & voting	math	When does majority voting help?
+rsn-math-pass-estimators	reasoning	Evaluation	math	Why C(c,k)/C(n,k) is unbiased for p^k
+rsn-puzzle-pass-hat-k	reasoning	Evaluation	puzzle	pass^4 from 8 trials
+rsn-puzzle-pass-at-k	reasoning	Evaluation	puzzle	pass@5 from 10 samples
+rsn-compositionality-gap	reasoning	Multi-hop QA & RAG	code	Compositionality gap (Self-Ask)
+rsn-prm-beam	reasoning	Search & verifiers	code	Step-level beam search with PRM scores (min vs product)
+rsn-game24-solver	reasoning	Search & verifiers	code	Game of 24 by exhaustive tree search
+rsn-react-parser	reasoning	Agents & tool use	code	Parse a ReAct trace into structured steps
+rsn-bm25	reasoning	Multi-hop QA & RAG	code	BM25 scoring
+rsn-rrf	reasoning	Multi-hop QA & RAG	code	Reciprocal rank fusion
+rsn-mmr	reasoning	Multi-hop QA & RAG	code	Maximal marginal relevance re-ranking
+rsn-qa-em-f1	reasoning	Evaluation	code	SQuAD/HotpotQA exact match and token F1
+rsn-prm-vs-orm	reasoning	Search & verifiers	recall	Process vs outcome reward models
+rsn-sc-tot-bon	reasoning	Test-time compute	recall	Self-consistency vs best-of-N vs Tree of Thoughts
+rsn-test-time-compute	reasoning	Test-time compute	recall	Test-time compute scaling: axes and trade-offs
+rsn-self-correction-works	reasoning	Self-correction & feedback	recall	When does self-correction actually work?
+rsn-cot-faithfulness	reasoning	Self-correction & feedback	recall	Chain-of-thought faithfulness
+rsn-multihop-rag	reasoning	Multi-hop QA & RAG	recall	Single-hop vs multi-hop RAG and interleaved retrieval
+rsn-agent-benchmark-design	reasoning	Agents & tool use	recall	Designing agent benchmarks: tau-bench lessons
+rsn-invent-process-verification	reasoning	Search & verifiers	intuition	Invent single-trajectory process verification
+rsn-r1-no-prm-mcts	reasoning	Search & verifiers	recall	Why DeepSeek-R1 used rule rewards, not PRMs or MCTS
+rsn-memorization-vs-reasoning	reasoning	Evaluation	recall	Separating reasoning from memorization in evaluations
+rsn-paper-llm-modulo	reasoning	Papers: read first	recall	LLM-Modulo (Kambhampati et al., ICML 2024)
+rsn-paper-interwhen	reasoning	Papers: read first	recall	interwhen / LLM-Process-Modulo (Bhat et al., 2026)
+rsn-paper-frugalrag	reasoning	Papers: read first	recall	FrugalRAG (Java et al., ICLR 2026)
+rsn-paper-deduce	reasoning	Papers: read first	recall	DeduCE: deductive consistency (Pandey et al., 2025)
+rsn-paper-reimagine	reasoning	Papers: read first	recall	RE-IMAGINE (Xu et al., ICML 2025)
+rsn-paper-self-correct	reasoning	Papers: reasoning & verification	recall	LLMs Cannot Self-Correct Reasoning Yet (Huang et al., ICLR 2024)
+rsn-paper-tot	reasoning	Papers: reasoning & verification	recall	Tree of Thoughts (Yao et al., NeurIPS 2023)
+rsn-paper-prm800k	reasoning	Papers: reasoning & verification	recall	Let's Verify Step by Step (Lightman et al., 2023)
+rsn-paper-deepseek-r1	reasoning	Papers: reasoning & verification	recall	DeepSeek-R1 (DeepSeek-AI, 2025)
+rsn-paper-tau-bench	reasoning	Papers: agents & benchmarks	recall	tau-bench (Yao et al., 2024)
+rsn-paper-tau2-bench	reasoning	Papers: agents & benchmarks	recall	tau2-bench: dual control (Barres et al., 2025)
+rsn-paper-hotpotqa	reasoning	Papers: multi-hop QA	recall	HotpotQA (Yang et al., EMNLP 2018)
+rsn-paper-musique	reasoning	Papers: multi-hop QA	recall	MuSiQue (Trivedi et al., TACL 2022)
+rsn-paper-self-ask	reasoning	Papers: multi-hop QA	recall	Compositionality gap & Self-Ask (Press et al., 2023)
+rsn-paper-ircot	reasoning	Papers: multi-hop QA	recall	IRCoT (Trivedi et al., ACL 2023)
+rsn-paper-search-r1	reasoning	Papers: multi-hop QA	recall	Search-R1 (Jin et al., COLM 2025)
+rl-discounted-returns	rl	MDPs & Bellman	code	Discounted returns with episode boundaries
+rl-policy-evaluation	rl	Dynamic programming	code	Policy evaluation on a tabular MDP
+rl-value-iteration	rl	Dynamic programming	code	Value iteration with a greedy policy
+rl-policy-iteration	rl	Dynamic programming	code	Policy iteration
+rl-td0-update	rl	TD learning	code	TD(0) prediction updates
+rl-q-learning-updates	rl	TD learning	code	Tabular Q-learning updates
+rl-sarsa-updates	rl	TD learning	code	SARSA updates (on-policy TD control)
+rl-n-step-returns	rl	TD learning	code	n-step bootstrapped returns
+rl-gae	rl	Actor-critic & GAE	code	Generalized Advantage Estimation
+rl-reinforce-softmax-grad	rl	Policy gradients	code	REINFORCE gradient for a linear-softmax policy
+rl-ppo-clip-objective	rl	Trust regions & PPO	code	PPO clipped surrogate and its dead-gradient fraction
+rl-categorical-entropy	rl	Policy gradients	code	Entropy of categorical policies from logits
+rl-eps-greedy-probs	rl	Exploration & bandits	code	Epsilon-greedy action probabilities with ties
+rl-ucb1-select	rl	Exploration & bandits	code	UCB1 arm selection
+rl-beta-posterior	rl	Exploration & bandits	code	Thompson sampling: Beta-Bernoulli posterior update
+rl-puct-select	rl	MCTS & planning	code	PUCT child selection (AlphaZero-style)
+rl-bellman-equations	rl	MDPs & Bellman	recall	Bellman expectation vs optimality equations
+rl-vi-contraction	rl	Dynamic programming	math	Why value iteration converges (contraction)
+rl-on-vs-off-policy	rl	TD learning	recall	On-policy vs off-policy learning
+rl-double-q	rl	Value-based deep RL	recall	Maximization bias and Double Q-learning
+rl-dqn-stabilizers	rl	Value-based deep RL	recall	DQN: experience replay, target networks, deadly triad
+rl-pg-theorem	rl	Policy gradients	math	Derive the policy gradient (REINFORCE) and the baseline
+rl-actor-critic-advantage	rl	Actor-critic & GAE	math	TD error as an advantage estimate
+rl-gae-bias-variance	rl	Actor-critic & GAE	math	GAE: derivation and bias-variance via lambda
+rl-trpo-natural-gradient	rl	Trust regions & PPO	recall	TRPO and the natural gradient
+rl-invent-ppo-clip	rl	Trust regions & PPO	intuition	Invent PPO's clipped objective
+rl-ppo-failure-modes	rl	Trust regions & PPO	recall	PPO failure modes in practice (control and LLMs)
+rl-exploration-methods	rl	Exploration & bandits	recall	Exploration: epsilon-greedy, UCB, Thompson, intrinsic motivation
+rl-alphazero-muzero	rl	MCTS & planning	recall	AlphaZero and MuZero: search with learned priors and values
+rl-offline-cql	rl	Offline RL & reward design	intuition	Offline RL: why Q-learning breaks, and conservative Q
+rl-potential-shaping	rl	Offline RL & reward design	math	Potential-based reward shaping preserves optimal policies
+rl-sparse-reward-curriculum	rl	Offline RL & reward design	intuition	Learning from near-zero success rates
+rl-puzzle-two-state-value	rl	MDPs & Bellman	puzzle	Value of a two-state cycle
+rl-puzzle-ppo-dead-gradient	rl	Trust regions & PPO	puzzle	Does this PPO sample get a gradient?
+rl-puzzle-max-bias	rl	Value-based deep RL	puzzle	Size of the maximization bias
+sys-ivf-recall	systems	Vector search	code	IVF probing vs exact cosine k-NN: recall@k
+sys-pq-adc	systems	Vector search	code	Product quantization: encode, decode, asymmetric distance
+sys-hnsw-search	systems	Vector search	code	Best-first beam search on a proximity graph (HNSW layer)
+sys-retrieval-metrics	systems	Retrieval & recommenders	code	Dual-encoder retrieval eval: recall@k, MRR@k, nDCG@k
+sys-als-step	systems	Retrieval & recommenders	code	ALS user update: explicit and implicit feedback
+sys-two-tower-logq	systems	Retrieval & recommenders	code	Two-tower in-batch softmax with logQ correction
+sys-allreduce-time	systems	Distributed training comms	code	Ring vs tree all-reduce: alpha-beta time model
+sys-ddp-buckets	systems	Distributed training comms	code	DDP gradient bucketing: overlapping backward with all-reduce
+sys-ab-ztest	systems	Experiment statistics	code	A/B test: two-proportion z-test and sample size
+sys-paired-bootstrap	systems	Experiment statistics	code	Paired bootstrap test for two models on one eval set
+sys-mcnemar	systems	Experiment statistics	code	McNemar's test on paired classifier outcomes
+sys-benjamini-hochberg	systems	Experiment statistics	code	Benjamini-Hochberg FDR control with adjusted p-values
+sys-p2c-routing	systems	Load balancing & reliability	code	Power-of-d-choices routing with finishing jobs
+sys-token-bucket	systems	Load balancing & reliability	code	Token-bucket rate limiter
+sys-circuit-breaker	systems	Load balancing & reliability	code	Circuit breaker with exponential open-state backoff
+sys-consistent-hash	systems	Load balancing & reliability	code	Consistent hashing ring with virtual nodes
+sys-design-llm-eval	systems	System design	recall	Design an LLM evaluation pipeline robust to contamination and variance
+sys-design-enterprise-rag	systems	System design	recall	Design a RAG assistant over enterprise documents
+sys-design-code-assistant	systems	System design	recall	Design a code-assistant serving stack
+sys-design-recsys	systems	System design	recall	Design a large-scale recommendation system
+sys-design-agent-platform	systems	System design	recall	Design a platform for long-running LLM agents
+sys-online-offline-goodhart	systems	Production ML	recall	Offline wins, online flat: metric mismatch and Goodhart
+sys-data-flywheel	systems	Production ML	recall	Data flywheel and human feedback for a deployed LLM
+sys-train-serve-skew	systems	Production ML	recall	Training-serving skew: causes, prevention, detection
+sys-shift-monitoring	systems	Production ML	recall	Detecting distribution shift without labels
+sys-invent-cascade-router	systems	Production ML	intuition	Invent model cascades and routers
+sys-feature-store	systems	Production ML	recall	Feature stores and point-in-time correctness
+sys-reproducibility	systems	Production ML	recall	Sources of non-determinism and reproducible experiments
+sys-ann-tradeoffs	systems	Vector search	recall	Flat vs HNSW vs IVF-PQ vs ScaNN vs DiskANN
+sys-invent-pq	systems	Vector search	intuition	Invent product quantization
+sys-peeking	systems	Experiment statistics	recall	Peeking at A/B tests and sequential testing
+sys-multiple-comparisons-seeds	systems	Experiment statistics	recall	Multiple comparisons and seed variance in ML claims
+sys-invent-cuped	systems	Experiment statistics	intuition	Invent CUPED variance reduction
+sys-invent-p2c	systems	Load balancing & reliability	intuition	Invent power-of-two-choices load balancing
+sys-tail-latency	systems	Load balancing & reliability	recall	Tail latency at fan-out and how to cut it
+sys-retries-backoff	systems	Load balancing & reliability	recall	Retry storms, backoff with jitter, retry budgets
+sys-puzzle-allreduce	systems	Distributed training comms	puzzle	Ring all-reduce time for a 7B model
+sys-puzzle-ab-sample-size	systems	Experiment statistics	puzzle	A/B sample size for a 0.5-point conversion lift
+sys-puzzle-pq-memory	systems	Vector search	puzzle	IVF-PQ index size for a billion vectors
+sys-puzzle-tail-fanout	systems	Load balancing & reliability	puzzle	Slow requests at fan-out 100
+sys-puzzle-mcnemar	systems	Experiment statistics	puzzle	McNemar statistic for two models
+thy-rademacher-finite	theory	Rademacher & uniform convergence	code	Empirical Rademacher complexity of a finite class
+thy-vc-dichotomies	theory	VC dimension	code	Count dichotomies: thresholds and intervals
+thy-pac-sample-sizes	theory	PAC learning	code	PAC sample sizes for a finite class
+thy-mi-joint-table	theory	Entropy & mutual information	code	Entropies and mutual information from a joint table
+thy-conditional-mi-xor	theory	Entropy & mutual information	code	Mutual vs conditional mutual information (XOR)
+thy-dpi-markov-chain	theory	Data processing & bottlenecks	code	Data-processing inequality on a channel cascade
+thy-huffman-vs-entropy	theory	Coding & compression	code	Huffman code lengths vs entropy
+thy-mdl-markov-order	theory	Coding & compression	code	Two-part MDL: choose a Markov order
+thy-pac-realizable-bound	theory	PAC learning	math	Derive the realizable finite-class PAC bound
+thy-agnostic-bound	theory	PAC learning	math	Agnostic finite-class bound and the 1/ε² rate
+thy-fundamental-theorem	theory	VC dimension	recall	Fundamental theorem of PAC learning and symmetrization
+thy-rademacher-bound	theory	Rademacher & uniform convergence	math	Rademacher bound and norm-bounded linear classes
+thy-invent-rademacher	theory	Rademacher & uniform convergence	intuition	Invent a data-dependent capacity measure
+thy-invent-occam-bound	theory	PAC learning	intuition	Invent the Occam (description-length) bound
+thy-no-free-lunch	theory	PAC learning	recall	No free lunch and the need for inductive bias
+thy-rethinking-generalization	theory	Generalization in deep learning	recall	Random labels and the failure of uniform convergence
+thy-implicit-bias-max-margin	theory	Generalization in deep learning	math	Implicit bias: GD on separable logistic regression
+thy-ntk-lazy-regime	theory	Generalization in deep learning	recall	NTK, lazy training, and feature learning
+thy-pac-bayes-flat-minima	theory	Generalization in deep learning	recall	PAC-Bayes bounds and flat minima
+thy-statistical-vs-computational	theory	Lower bounds	recall	Sample complexity vs computational hardness
+thy-fano-inequality	theory	Lower bounds	math	Fano's inequality and minimax lower bounds
+thy-fano-puzzle	theory	Lower bounds	puzzle	Fano lower bound on a 5-way classifier
+thy-entropy-mi-properties	theory	Entropy & mutual information	recall	Entropy and mutual information: definitions and properties
+thy-bsc-capacity-puzzle	theory	Entropy & mutual information	puzzle	Capacity of a binary symmetric channel
+thy-data-processing-inequality	theory	Data processing & bottlenecks	math	Prove the data-processing inequality
+thy-information-bottleneck	theory	Data processing & bottlenecks	recall	Information bottleneck and its critiques
+thy-compression-prediction	theory	Coding & compression	recall	Prediction is compression: LMs as compressors
+thy-ce-kl-perplexity	theory	Coding & compression	math	Cross-entropy, KL and perplexity
+ts-point-metrics	timeseries	Point metrics	code	MAE, RMSE, MAPE, sMAPE
+ts-seasonal-naive-mase	timeseries	Point metrics	code	Seasonal-naive forecast and MASE
+ts-pinball-wql	timeseries	Probabilistic forecasting	code	Pinball loss and weighted quantile loss
+ts-crps-ensemble	timeseries	Probabilistic forecasting	code	Sample-based CRPS (energy form, standard and fair)
+ts-exp-smoothing	timeseries	Classical models	code	Simple exponential smoothing and Holt's (damped) trend
+ts-acf	timeseries	Classical models	code	Sample autocorrelation function
+ts-ar-fit	timeseries	Classical models	code	Fit AR(p) by least squares and forecast recursively
+ts-rolling-origin	timeseries	Evaluation	code	Rolling-origin backtest splits
+ts-chronos-tokenize	timeseries	Foundation models	code	Chronos-style mean scaling and uniform bin tokenization
+ts-brier-ece	timeseries	Binary forecasts	code	Brier score and expected calibration error
+ts-stationarity-differencing	timeseries	Classical models	recall	Stationarity, unit roots, and differencing
+ts-arima-components	timeseries	Classical models	recall	ARIMA components and identification
+ts-calibration-pit	timeseries	Probabilistic forecasting	recall	Probabilistic calibration and PIT histograms
+ts-global-vs-local	timeseries	Foundation models	recall	Global vs local forecasting models
+ts-foundation-models	timeseries	Foundation models	recall	Chronos vs TimesFM vs Moirai: design choices
+ts-evaluation-pitfalls	timeseries	Evaluation	recall	Forecast evaluation pitfalls: leakage, horizon, aggregation
+ts-proper-scoring-rules	timeseries	Binary forecasts	recall	Proper scoring rules: Brier, log score, CRPS
+ts-brier-proper-proof	timeseries	Binary forecasts	math	Prove Brier and log score are proper; absolute score is not
+ts-invent-chronos	timeseries	Foundation models	intuition	Invent a language-model tokenizer for time series
+tf-sdpa-mask	transformers	Attention	code	Scaled dot-product attention with a boolean mask
+tf-causal-mask	transformers	Attention	code	Causal and sliding-window masks with a KV offset
+tf-attention-backward	transformers	Attention	code	Backward pass of softmax attention (dQ, dK, dV)
+tf-mha-forward	transformers	Multi-head & KV sharing	code	Multi-head attention forward with given weights
+tf-gqa-attention	transformers	Multi-head & KV sharing	code	Grouped-query attention (MQA as a special case)
+tf-rope-apply	transformers	Positional encoding	code	Apply rotary position embeddings (RoPE)
+tf-sinusoidal-pe	transformers	Positional encoding	code	Sinusoidal positional encoding
+tf-alibi-bias	transformers	Positional encoding	code	ALiBi attention bias
+tf-preln-block	transformers	Transformer block	code	Pre-LN GPT block forward
+tf-swiglu-ffn	transformers	Transformer block	code	SwiGLU feed-forward layer
+tf-gpt-param-count	transformers	Transformer block	code	GPT-2 parameter count from config
+tf-moe-topk-router	transformers	Mixture of Experts	code	Top-k MoE router with renormalized gates
+tf-switch-aux-loss	transformers	Mixture of Experts	code	Switch Transformer load-balancing loss
+tf-moe-aux-free-bias	transformers	Mixture of Experts	code	Auxiliary-loss-free load balancing (DeepSeek-V3 bias routing)
+tf-kv-cache-step	transformers	Efficient attention	code	KV-cache decoding step equals full causal attention
+tf-flash-online-softmax	transformers	Efficient attention	code	FlashAttention-style tiled forward with online softmax
+tf-causal-linear-attention	transformers	Linear attention	code	Causal linear attention as an RNN
+tf-deltanet-recurrence	transformers	Linear attention	code	DeltaNet delta-rule recurrence
+tf-selective-scan	transformers	SSMs & hybrids	code	Mamba selective scan (discretized diagonal SSM)
+tf-why-multihead	transformers	Attention	recall	Why multiple attention heads?
+tf-attention-flops	transformers	Attention	math	When does attention dominate a layer's FLOPs?
+tf-scale-variance	transformers	Attention	math	Why sqrt(d_k)? Derive the variance of q·k
+tf-flashattention-io	transformers	Efficient attention	recall	Why FlashAttention is faster with the same FLOPs
+tf-sparse-attention	transformers	Efficient attention	recall	Sparse, sliding-window and local/global attention
+tf-local-global-kv-puzzle	transformers	Efficient attention	puzzle	KV cache of a 5:1 local/global stack
+tf-mqa-gqa-tradeoffs	transformers	Multi-head & KV sharing	recall	MHA vs MQA vs GQA
+tf-mla-latent-kv	transformers	Multi-head & KV sharing	recall	DeepSeek Multi-head Latent Attention (MLA)
+tf-rope-properties	transformers	Positional encoding	recall	RoPE: why relative, and its practical properties
+tf-rope-context-extension	transformers	Positional encoding	recall	Extending RoPE context: PI, NTK-aware, YaRN
+tf-positional-schemes-compare	transformers	Positional encoding	recall	Learned, sinusoidal, RoPE, ALiBi, NoPE compared
+tf-permutation-equivariance	transformers	Positional encoding	math	Self-attention without positions is permutation-equivariant
+tf-preln-vs-postln	transformers	Transformer block	recall	Pre-LN vs Post-LN stability
+tf-qknorm-softcap	transformers	Transformer block	recall	QK-norm and logit soft-capping
+tf-tied-embeddings	transformers	Transformer block	recall	Tied input/output embeddings
+tf-swiglu-why	transformers	Transformer block	recall	Why SwiGLU FFNs?
+tf-modern-block	transformers	Transformer block	recall	From the GPT-2 block to a modern LLM block
+tf-moe-collapse-capacity	transformers	Mixture of Experts	recall	MoE expert collapse, capacity factor, routing stability
+tf-mixtral-active-params	transformers	Mixture of Experts	puzzle	Active parameters of a Mixtral-style MoE
+tf-moe-vs-dense	transformers	Mixture of Experts	recall	Total vs active parameters: when MoE beats dense
+tf-invent-linear-attention	transformers	Linear attention	intuition	Invent linear attention
+tf-invent-gla-gating	transformers	Linear attention	intuition	Invent gated linear attention
+tf-invent-delta-rule	transformers	Linear attention	intuition	Invent the delta rule for linear attention
+tf-mamba-vs-linear-vs-ttt	transformers	SSMs & hybrids	recall	Mamba vs gated linear attention vs TTT
+tf-chunkwise-parallel	transformers	Linear attention	recall	Chunkwise-parallel training of linear attention
+tf-ssd-duality	transformers	SSMs & hybrids	math	State-space duality: a scalar-decay SSM is masked attention
+tf-recall-state-bottleneck	transformers	SSMs & hybrids	recall	Why recurrent models lag on associative recall
+tf-induction-heads	transformers	Mechanisms & ICL	recall	Induction heads and in-context learning
+tf-attention-sinks	transformers	Mechanisms & ICL	recall	Attention sinks
+tf-icl-gradient-descent	transformers	Mechanisms & ICL	math	In-context learning as one step of gradient descent
+tf-ffn-kv-memory	transformers	Mechanisms & ICL	recall	What the FFN does: key-value memories
+tf-enc-dec-tradeoffs	transformers	Architecture families	recall	Encoder-only vs decoder-only vs encoder-decoder
+tf-rnn-cnn-attention	transformers	Architecture families	recall	Self-attention vs recurrence vs convolution
+tf-mlm-objectives	transformers	Architecture families	recall	BERT's 80/10/10 masking, ELECTRA and span corruption
+vis-conv-layer-stats	vision	CNNs & ResNets	code	Conv layer: output size, params, MACs (stride, dilation, groups)
+vis-receptive-field-calc	vision	CNNs & ResNets	code	Receptive field, jump and center of a conv stack (with dilation)
+vis-resnet-basic-block	vision	CNNs & ResNets	code	ResNet basic block forward (eval BN, projection shortcut)
+vis-shift-equivariance	vision	CNNs & ResNets	code	Check shift equivariance of a strided conv
+vis-cnn-equivariance-invariance	vision	CNNs & ResNets	recall	Are CNNs translation invariant? Equivariance, aliasing, padding
+vis-resnet-design	vision	CNNs & ResNets	recall	What made depth work: ResNet design details
+vis-vit-patch-embed	vision	Vision Transformers	code	ViT patchify + linear embed + [CLS] + positions
+vis-vit-deit-swin	vision	Vision Transformers	recall	ViT design, DeiT's data-efficient recipe, Swin
+vis-vit-resolution-flops	vision	Vision Transformers	puzzle	ViT-B/16 compute at 224 vs 448
+vis-simclr-nt-xent	vision	Self-supervised learning	code	SimCLR NT-Xent loss over 2N views
+vis-mae-masking-loss	vision	Self-supervised learning	code	MAE random masking + masked-only reconstruction loss
+vis-dino-loss-centering	vision	Self-supervised learning	code	DINO loss: centered + sharpened teacher, multi-crop pairs
+vis-simclr-findings	vision	Self-supervised learning	recall	SimCLR's findings and the projection head
+vis-invent-moco	vision	Self-supervised learning	intuition	Invent MoCo: many negatives on a small batch
+vis-byol-collapse	vision	Self-supervised learning	intuition	No negatives: why BYOL/SimSiam don't collapse
+vis-dino-dinov2	vision	Self-supervised learning	recall	DINO self-distillation and what DINOv2 added
+vis-mae-beit	vision	Self-supervised learning	recall	Masked image modeling: MAE vs BEiT, and why 75%
+vis-clip-zero-shot	vision	CLIP & VLMs	code	CLIP zero-shot classification with prompt ensembling
+vis-clip-training-failures	vision	CLIP & VLMs	recall	CLIP: training, zero-shot transfer, failure modes
+vis-siglip-loss	vision	CLIP & VLMs	math	SigLIP's sigmoid loss vs CLIP's softmax loss
+vis-vlm-architectures	vision	CLIP & VLMs	recall	VLM connectors: LLaVA vs BLIP-2 Q-Former vs Flamingo
+vis-visual-tokenization	vision	CLIP & VLMs	recall	Patch embeddings vs VQ tokens for multimodal models
+vis-box-iou-giou	vision	Detection	code	Pairwise IoU and GIoU of boxes
+vis-nms	vision	Detection	code	Greedy non-maximum suppression (exact tie rules)
+vis-average-precision	vision	Detection	code	Average precision at IoU 0.5 (VOC matching, all-point and 11-point)
+vis-detection-families	vision	Detection	recall	Two-stage vs one-stage vs DETR detectors
+vis-detr-hungarian-loss	vision	Detection	math	DETR matching cost and set loss
+vis-invent-fpn	vision	Detection	intuition	Invent the feature pyramid network
+vis-bilinear-sample	vision	Segmentation	code	Bilinear sampling with zero padding (RoIAlign / grid_sample core)
+vis-segmentation-unet-maskrcnn-sam	vision	Segmentation	recall	Segmentation: U-Net, Mask R-CNN, SAM
+vis-pinhole-projection	vision	Multi-view geometry	code	Pinhole camera projection (world to pixel)
+vis-triangulation-dlt	vision	Multi-view geometry	code	Triangulate points from two views (linear DLT)
+vis-homography-dlt	vision	Multi-view geometry	code	Homography from point correspondences (normalized DLT)
+vis-epipolar-geometry	vision	Multi-view geometry	math	Epipolar constraint, essential and fundamental matrices
+vis-homography-panorama	vision	Multi-view geometry	math	When is a homography exact? Rotation, planes, panoramas
+vis-sfm-pipeline	vision	Multi-view geometry	recall	Structure-from-motion pipeline and bundle adjustment
+vis-ransac-iterations	vision	Multi-view geometry	puzzle	RANSAC iterations for the 8-point algorithm
+vis-nerf-volume-rendering	vision	Neural rendering	math	NeRF: derive the discrete volume rendering weights
+vis-gaussian-splatting	vision	Neural rendering	recall	3D Gaussian Splatting: representation, rasterization, densification
+vis-pose-heatmaps-smpl	vision	Pose & video	recall	Human pose: heatmaps vs regression, SMPL, HMR
+vis-video-models	vision	Pose & video	recall	Video models: 3-D conv, factorized space-time attention, VideoMAE

@@ -149,7 +149,7 @@ $D = m^2$ gives the exact CRPS of the empirical distribution of the samples, whi
         "id": "ts-exp-smoothing",
         "type": "code",
         "track": "timeseries",
-        "concept": "Classical models",
+        "concept": "Decomposition & state space",
         "title": "Simple exponential smoothing and Holt's (damped) trend",
         "difficulty": "medium",
         "priority": 2,
@@ -285,7 +285,7 @@ Choices to justify in an interview: `step` (overlapping test windows give correl
         "id": "ts-chronos-tokenize",
         "type": "code",
         "track": "timeseries",
-        "concept": "Foundation models",
+        "concept": "Deep & foundation models",
         "title": "Chronos-style mean scaling and uniform bin tokenization",
         "difficulty": "medium",
         "priority": 3,
@@ -349,6 +349,186 @@ brier_ece(np.array([0.9, 0.9, 0.1, 0.1]), np.array([1, 0, 0, 0]))  -> (0.21, 0.2
         "answer": r"""Brier is the mean squared error of probabilities: strictly proper, bounded in $[0,1]$, and 0.25 for an uninformative 50% forecaster. Murphy decomposition (with forecasts grouped by value): $\mathrm{BS} = \text{reliability} - \text{resolution} + \text{uncertainty}$, where reliability is a squared calibration gap, resolution rewards forecasts that separate events from non-events, and uncertainty $=\bar y(1-\bar y)$ depends only on the outcomes.
 
 ECE measures only the calibration part (with absolute rather than squared gaps): a forecaster that always predicts the base rate has ECE $\approx 0$ and zero resolution. So use ECE as a diagnostic, never as the objective. It also depends on the binning (bin count, equal-width vs equal-mass), is biased upward for small $n$ per bin, and is not a proper score. For LLM forecasters, report Brier (or log score) for ranking, plus a reliability diagram/ECE to show over- or under-confidence; small question sets make ECE noisy, so add bootstrap intervals.""",
+    },
+    {
+        "id": "ts-kalman-local-level",
+        "type": "code",
+        "track": "timeseries",
+        "concept": "Decomposition & state space",
+        "title": "Kalman filter for the local level model (with missing data)",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Local level model: $y_t = \mu_t + \varepsilon_t$, $\varepsilon_t\sim\mathcal N(0, \sigma^2_\varepsilon)$, and $\mu_t = \mu_{t-1} + \eta_t$, $\eta_t\sim\mathcal N(0,\sigma^2_\eta)$, with prior $\mu_0\sim\mathcal N(m_0, P_0)$.
+
+Implement `kalman_local_level(y, var_eps, var_eta, m0=0.0, P0=1e7)` returning `(m, P)`: float arrays of length $n$ with the filtered mean $\mathbb E[\mu_t\mid y_{0..t}]$ and variance $\mathrm{Var}[\mu_t\mid y_{0..t}]$.
+
+- Predict: for $t\ge1$, $a_t = m_{t-1}$, $P^-_t = P_{t-1} + \sigma^2_\eta$. For $t=0$ use the prior: $a_0 = m_0$, $P^-_0 = P_0$ (no $\sigma^2_\eta$ added).
+- Update: $K_t = P^-_t/(P^-_t + \sigma^2_\varepsilon)$, $m_t = a_t + K_t(y_t - a_t)$, $P_t = (1-K_t)P^-_t$.
+- If `y[t]` is `np.nan` (missing), skip the update: $m_t = a_t$, $P_t = P^-_t$.
+
+**Example**
+```
+kalman_local_level(np.array([1., 3.]), 1.0, 1.0, m0=0.0, P0=1.0)   ->  (array([0.5, 2. ]), array([0.5, 0.6]))
+```""",
+        "starter": "def kalman_local_level(y, var_eps, var_eta, m0=0.0, P0=1e7):\n    import numpy as np\n    pass\n",
+        "solution": """def kalman_local_level(y, var_eps, var_eta, m0=0.0, P0=1e7):
+    import numpy as np
+    y = np.asarray(y, dtype=float)
+    n = y.size
+    m_out, P_out = np.empty(n), np.empty(n)
+    m, P = float(m0), float(P0)
+    for t in range(n):
+        if t > 0:
+            P = P + var_eta                      # predict: random-walk state, mean unchanged
+        if not np.isnan(y[t]):
+            K = P / (P + var_eps)
+            m = m + K * (y[t] - m)
+            P = (1.0 - K) * P
+        m_out[t], P_out[t] = m, P
+    return m_out, P_out
+""",
+        "tests": [
+            {"call": "kalman_local_level(np.array([1., 3.]), 1.0, 1.0, m0=0.0, P0=1.0)", "expect": "(np.array([0.5, 2.0]), np.array([0.5, 0.6]))"},
+            {"call": "kalman_local_level(np.array([1., np.nan, 3.]), 1.0, 0.5, m0=0.0, P0=1.0)", "expect": "(np.array([0.5, 0.5, 2.0]), np.array([0.5, 1.0, 0.6]))"},
+            {"call": "kalman_local_level(np.array([2.0, 1.5, np.nan, 3.0, 2.5, 4.0, np.nan, np.nan, 3.5]), 0.8, 0.3, m0=1.0, P0=2.0)",
+             "expect": "(np.array([1.714285714286, 1.602564102564, 1.602564102564, 2.384760112888, 2.440436394578, 3.160682817132, 3.160682817132, 3.160682817132, 3.368828737126]), np.array([0.571428571429, 0.417094017094, 0.717094017094, 0.447789275635, 0.386507019996, 0.369460492691, 0.669460492691, 0.969460492691, 0.490740653296]))",
+             "tol": 1e-9, "hidden": True},
+            {"call": "kalman_local_level(np.random.randn(300).cumsum(), 2.0, 0.5)[1][-1]", "expect": "0.780776406404415", "tol": 1e-9, "hidden": True},
+            {"call": "kalman_local_level(np.array([7.3, 8.1]), 1.0, 0.1)[0][0]", "expect": "7.3", "tol": 1e-5, "hidden": True},
+        ],
+        "answer": r"""Two steps per time point: predict (the random walk keeps the mean and adds $\sigma^2_\eta$ of uncertainty) and update (a precision-weighted average of the prediction and the observation, with gain $K_t$). A missing observation is simply a prediction step, which is how state-space models handle gaps and irregular sampling natively. $O(n)$.
+
+Facts to state: (1) $P_t$ does not depend on the data, and it converges to a steady state. With $q = \sigma^2_\eta/\sigma^2_\varepsilon$ the steady predicted variance is $\bar P = \sigma^2_\varepsilon\,(q+\sqrt{q^2+4q})/2$, the gain $K = \bar P/(\bar P+\sigma^2_\varepsilon)$, and the filtered variance $K\sigma^2_\varepsilon$ (the hidden test checks this). (2) In steady state the update is $m_t = m_{t-1} + K(y_t - m_{t-1})$: **simple exponential smoothing with $\alpha = K$**, which is why SES is optimal for this model (equivalently ARIMA(0,1,1)). (3) A huge $P_0$ is a diffuse prior: the first filtered mean is essentially $y_0$. (4) The innovations $y_t - a_t$ with variance $P^-_t+\sigma^2_\varepsilon$ give the exact Gaussian likelihood (prediction-error decomposition), which is how $\sigma^2_\varepsilon$ and $\sigma^2_\eta$ are estimated by MLE. ARIMA likelihoods are usually computed the same way (R's `arima` and statsmodels use a Kalman filter), and ETS uses the closely related single-source-of-error state-space form. (5) Smoothing ($\mathbb E[\mu_t\mid y_{0..n}]$) needs a backward pass (RTS smoother). Nonlinear or non-Gaussian versions need the extended or unscented filter, or particle filters.""",
+        "source": "https://otexts.com/fpp3/ets.html",
+        "links": [
+            {"label": "FPP3 ch. 8 Exponential smoothing (state space)", "url": "https://otexts.com/fpp3/ets.html"},
+            {"label": "Kalman filter (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Kalman_filter"},
+        ],
+    },
+    {
+        "id": "ts-classical-decomposition",
+        "type": "code",
+        "track": "timeseries",
+        "concept": "Decomposition & state space",
+        "title": "Classical additive decomposition (2xm-MA trend, seasonal indices)",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Implement `classical_decompose(y, m)` returning `(trend, seasonal, remainder)`, three float arrays of length $n$ = `len(y)`, for an additive series $y_t = T_t + S_t + R_t$ with seasonal period $m$ (assume $n\ge 2m$, $m\ge2$).
+
+1. **Trend**: odd $m$: centered $m$-term moving average. Even $m$: the centered $2\times m$-MA, weights $[\tfrac12, 1, \dots, 1, \tfrac12]/m$ over $m+1$ points. Both use $k=\lfloor m/2\rfloor$ points on each side of $t$; the first and last $k$ values are `np.nan`.
+2. **Seasonal**: for each position $s = t \bmod m$ ($t$ counted from 0), average the detrended values $y_t - T_t$ over the times where the trend exists; then subtract the mean of the $m$ averages so the indices sum to zero. `seasonal[t]` is the index of position $t \bmod m$ (defined for every $t$).
+3. **Remainder**: $y - T - S$ (`nan` where the trend is `nan`).
+
+**Example** ($y_t = t + [1,-2,1]_{t \bmod 3}$, $m=3$)
+```
+trend     -> [nan, 1, 2, 3, 4, 5, 6, 7, nan]
+seasonal  -> [1, -2, 1, 1, -2, 1, 1, -2, 1]
+remainder -> [nan, 0, 0, 0, 0, 0, 0, 0, nan]
+```""",
+        "starter": "def classical_decompose(y, m):\n    import numpy as np\n    pass\n",
+        "solution": """def classical_decompose(y, m):
+    import numpy as np
+    y = np.asarray(y, dtype=float)
+    n = y.size
+    k = m // 2
+    if m % 2 == 1:
+        w = np.ones(m) / m
+    else:
+        w = np.r_[0.5, np.ones(m - 1), 0.5] / m
+    trend = np.full(n, np.nan)
+    for t in range(k, n - k):
+        trend[t] = w @ y[t - k:t + k + 1]
+    detr = y - trend
+    idx = np.array([np.nanmean(detr[s::m]) for s in range(m)])
+    idx = idx - idx.mean()
+    seasonal = idx[np.arange(n) % m]
+    return trend, seasonal, y - trend - seasonal
+""",
+        "tests": [
+            {"call": "classical_decompose(np.arange(9.) + np.tile([1., -2., 1.], 3), 3)",
+             "expect": "(np.array([np.nan, 1, 2, 3, 4, 5, 6, 7, np.nan]), np.tile([1., -2., 1.], 3), np.array([np.nan, 0, 0, 0, 0, 0, 0, 0, np.nan]))"},
+            {"call": "(lambda t: classical_decompose(10 + 0.5 * t + np.array([2., -1., 0.5, -1.5])[t % 4], 4))(np.arange(12))",
+             "check": "np.all(np.isnan(out[0][[0, 1, 10, 11]])) and np.allclose(out[0][2:10], 10 + 0.5 * np.arange(2, 10)) and np.allclose(out[1], np.tile([2., -1., 0.5, -1.5], 3)) and np.allclose(out[2][2:10], 0)"},
+            {"call": "classical_decompose(np.array([1., 2., 3., 4., 10., 2., 3., 4., 1., 2., 3., 4., 6.]), 4)",
+             "expect": "(np.array([np.nan, np.nan, 3.625, 4.75, 4.75, 4.75, 3.625, 2.5, 2.5, 2.5, 3.125, np.nan, np.nan]), np.array([11/6, -5/3, -0.5, 1/3])[np.arange(13) % 4], np.array([np.nan, np.nan, -0.125, -13/12, 41/12, -13/12, -0.125, 7/6, -10/3, 7/6, 0.375, np.nan, np.nan]))",
+             "tol": 1e-9, "hidden": True},
+            {"call": "classical_decompose(np.array([2., 8., 1., 4., 9., 0., 3., 12., 2., 7., 5.]), 3)[1]",
+             "expect": "np.array([-11/27, 130/27, -119/27])[np.arange(11) % 3]", "tol": 1e-9, "hidden": True},
+            {"call": "(lambda t: classical_decompose(50 + 0.2 * t + 3 * np.sin(2 * np.pi * t / 12) + 2 * np.cos(4 * np.pi * t / 12), 12))(np.arange(48))",
+             "check": "np.sum(np.isnan(out[0])) == 12 and np.allclose(out[0][6:42], 50 + 0.2 * np.arange(6, 42)) and np.allclose(out[1][:12], 3 * np.sin(2 * np.pi * np.arange(12) / 12) + 2 * np.cos(4 * np.pi * np.arange(12) / 12))", "hidden": True},
+        ],
+        "answer": r"""Why $2\times m$ for even $m$: an $m$-term average of an even number of points is centred between two time steps; averaging two consecutive $m$-MAs re-centres it, which gives the end weights of $\tfrac12$. Either filter gives weight exactly $1/m$ to each season, so a fixed seasonal pattern that sums to zero is removed completely and a linear trend passes through unchanged (the visible tests are exact for that reason). The zero-sum normalization makes the split between trend and seasonal identifiable: without it a constant could move between the two components. $O(nm)$; a cumulative sum gives $O(n)$.
+
+Known weaknesses (the reason FPP recommends STL or X-13 instead): no trend estimate for the first and last $k$ points, which are exactly the points that matter for forecasting; rapid rises and falls get over-smoothed; the seasonal pattern is assumed identical every year; and one outlier contaminates both the moving average and its season's index. **STL** iterates LOESS smoothers of the seasonal subseries and the trend, lets the seasonal pattern evolve (seasonal window), and has a robust option that downweights outliers. For multiplicative seasonality, decompose $\log y$ or use ratios instead of differences.
+
+Uses: seasonal adjustment, the seasonal strength measure $\max\big(0, 1-\mathrm{Var}(R)/\mathrm{Var}(S+R)\big)$, and decomposition-based forecasting (forecast the seasonally adjusted series, add back the last seasonal indices), which is also the idea behind DLinear's trend/remainder split.""",
+        "source": "https://otexts.com/fpp3/classical-decomposition.html",
+        "links": [{"label": "FPP3 3.4 Classical decomposition", "url": "https://otexts.com/fpp3/classical-decomposition.html"}],
+    },
+    {
+        "id": "ts-hierarchical-reconcile",
+        "type": "code",
+        "track": "timeseries",
+        "concept": "Forecasting at scale",
+        "title": "Hierarchical forecast reconciliation: bottom-up, OLS, WLS, MinT",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Forecasts for a hierarchy (e.g. Total = A + B) made independently are not **coherent**: they do not add up. Reconciliation maps base forecasts $\hat y$ (length $n$, all series) to coherent ones $\tilde y = SG\hat y$.
+
+Implement `reconcile(S, yhat, method="ols", W=None)` returning $\tilde y$ (shape `(n,)`).
+
+- `S`: summing matrix `(n, m)`; its **last $m$ rows are the identity** (bottom-level series). `yhat`: `(n,)`.
+- `"bottom_up"`: $G$ selects the bottom-level base forecasts.
+- `"ols"`: $G = (S^\top S)^{-1}S^\top$.
+- `"wls_struct"`: $\Lambda = \mathrm{diag}(S\mathbf 1)$ (number of bottom series under each node), $G = (S^\top\Lambda^{-1}S)^{-1}S^\top\Lambda^{-1}$.
+- `"mint"`: given an `(n, n)` error covariance `W`, $G = (S^\top W^{-1}S)^{-1}S^\top W^{-1}$.
+
+**Example**
+```
+S = np.array([[1, 1], [1, 0], [0, 1.]]);  yhat = np.array([10., 4., 5.])
+reconcile(S, yhat, "bottom_up")  -> [9., 4., 5.]
+reconcile(S, yhat, "ols")        -> [9.6667, 4.3333, 5.3333]
+```""",
+        "starter": "def reconcile(S, yhat, method=\"ols\", W=None):\n    import numpy as np\n    pass\n",
+        "solution": """def reconcile(S, yhat, method="ols", W=None):
+    import numpy as np
+    S = np.asarray(S, dtype=float); yhat = np.asarray(yhat, dtype=float)
+    n, m = S.shape
+    if method == "bottom_up":
+        return S @ yhat[n - m:]
+    if method == "ols":
+        Winv = np.eye(n)
+    elif method == "wls_struct":
+        Winv = np.diag(1.0 / S.sum(axis=1))
+    elif method == "mint":
+        Winv = np.linalg.inv(np.asarray(W, dtype=float))
+    else:
+        raise ValueError(method)
+    G = np.linalg.solve(S.T @ Winv @ S, S.T @ Winv)
+    return S @ (G @ yhat)
+""",
+        "setup": "_S7 = np.array([[1, 1, 1, 1], [1, 1, 0, 0], [0, 0, 1, 1], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.]])\n_y7 = np.array([100., 48., 55., 20., 30., 26., 27.])\n_W7 = np.array([[9, 2, 2, 1, 1, 1, 1], [2, 5, 0, 1, 1, 0, 0], [2, 0, 5, 0, 0, 1, 1], [1, 1, 0, 2, 0.5, 0, 0], [1, 1, 0, 0.5, 2, 0, 0], [1, 0, 1, 0, 0, 2, 0.3], [1, 0, 1, 0, 0, 0.3, 2.]])\n",
+        "tests": [
+            {"call": "reconcile(np.array([[1, 1], [1, 0], [0, 1.]]), np.array([10., 4., 5.]), 'bottom_up')", "expect": "np.array([9., 4., 5.])"},
+            {"call": "reconcile(np.array([[1, 1], [1, 0], [0, 1.]]), np.array([10., 4., 5.]), 'ols')", "expect": "np.array([29/3, 13/3, 16/3])"},
+            {"call": "reconcile(np.array([[1, 1], [1, 0], [0, 1.]]), np.array([10., 4., 5.]), 'wls_struct')", "expect": "np.array([9.5, 4.25, 5.25])", "hidden": True},
+            {"call": "[reconcile(_S7, _y7, 'ols'), reconcile(_S7, _y7, 'wls_struct'), reconcile(_S7, _y7, 'mint', _W7)]",
+             "expect": "[np.array([101.285714285714, 47.809523809524, 53.476190476191, 18.904761904762, 28.904761904762, 26.238095238095, 27.238095238095]), np.array([102., 48.5, 53.5, 19.25, 29.25, 26.25, 27.25]), np.array([101.855203619909, 48.443438914027, 53.411764705882, 19.221719457014, 29.221719457014, 26.205882352941, 27.205882352941])]",
+             "tol": 1e-8, "hidden": True},
+            {"call": "(lambda c: [reconcile(_S7, c, meth, _W7) for meth in ('bottom_up', 'ols', 'wls_struct', 'mint')] + [c])(_S7 @ np.array([3., -1., 2.5, 4.]))",
+             "check": "all(np.allclose(o, out[-1]) for o in out[:-1])", "hidden": True},
+            {"call": "reconcile(_S7, _y7, 'mint', np.diag(_S7.sum(axis=1)))", "expect": "np.array([102., 48.5, 53.5, 19.25, 29.25, 26.25, 27.25])", "tol": 1e-9, "hidden": True},
+        ],
+        "answer": r"""Every method finds bottom-level values $\tilde b = G\hat y$ and aggregates them with $S$, so the output is coherent by construction. OLS, WLS and MinT are generalized least squares: $\tilde y$ is the projection of $\hat y$ onto the coherent subspace (the column space of $S$) in the $W^{-1}$ metric. Hence already-coherent forecasts come back unchanged ($SGS = S$, the unbiasedness condition), which a hidden test checks for every method.
+
+- **Bottom-up** ignores the upper-level forecasts, which are often more accurate because aggregates are smoother.
+- **OLS** treats all errors as equal and uncorrelated.
+- **WLS structural** scales variance by the number of bottom series under each node, using structure only, no data.
+- **MinT** (Wickramasuriya, Athanasopoulos, Hyndman) uses the base-forecast error covariance and minimizes the trace of the coherent forecast error variance among unbiased reconciliations. In practice $W$ is the in-sample one-step residual covariance with shrinkage, because the full sample covariance is noisy for large hierarchies.
+
+Solve the $m\times m$ system rather than inverting, and never form an $n\times n$ inverse when $W$ is diagonal. Reconciliation is common at M5 scale (product, store and region hierarchies), and it improves accuracy because it pools information across levels. Probabilistic reconciliation reconciles sample paths, or applies $SG$ to the base forecast covariance.""",
+        "source": "https://otexts.com/fpp3/reconciliation.html",
+        "links": [{"label": "FPP3 11.3 Forecast reconciliation", "url": "https://otexts.com/fpp3/reconciliation.html"}],
     },
     # ------------------------------------------------------------------ recall / math / intuition
     {
@@ -429,7 +609,7 @@ ECE measures only the calibration part (with absolute rather than squared gaps):
         "id": "ts-global-vs-local",
         "type": "recall",
         "track": "timeseries",
-        "concept": "Foundation models",
+        "concept": "Forecasting at scale",
         "title": "Global vs local forecasting models",
         "difficulty": "medium",
         "priority": 3,
@@ -453,7 +633,7 @@ ECE measures only the calibration part (with absolute rather than squared gaps):
         "id": "ts-foundation-models",
         "type": "recall",
         "track": "timeseries",
-        "concept": "Foundation models",
+        "concept": "Deep & foundation models",
         "title": "Chronos vs TimesFM vs Moirai: design choices",
         "difficulty": "hard",
         "priority": 3,
@@ -562,7 +742,7 @@ Both proper penalties are Bregman divergences; every proper score for binary eve
         "id": "ts-invent-chronos",
         "type": "intuition",
         "track": "timeseries",
-        "concept": "Foundation models",
+        "concept": "Deep & foundation models",
         "title": "Invent a language-model tokenizer for time series",
         "difficulty": "medium",
         "priority": 2,
@@ -589,5 +769,80 @@ This is essentially Chronos; patch-based decoders (TimesFM) and mixture-likeliho
             "loses precision (bin width), clips beyond the range, ignores ordinal distance between bins",
             "token-per-step decoding is slow for long horizons; patching / direct multi-step outputs address it",
         ],
+    },
+    {
+        "id": "ts-hstep-variance",
+        "type": "math",
+        "track": "timeseries",
+        "concept": "Classical models",
+        "title": "h-step forecast error variance: AR(1), random walk, seasonal naive",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""For a stationary AR(1), $y_t = c + \phi y_{t-1} + \varepsilon_t$ with $\varepsilon_t\sim\mathcal N(0,\sigma^2)$ and $|\phi|<1$, derive the $h$-step point forecast and its error variance. What happens as $h\to\infty$, and as $\phi\to1$? Give the $h$-step standard deviations for the naive (random-walk) and seasonal-naive methods, and explain why intervals built this way are usually too narrow.""",
+        "answer": r"""Let $\mu = c/(1-\phi)$. Iterating, $y_{T+h} - \mu = \phi^h(y_T-\mu) + \sum_{j=0}^{h-1}\phi^j\varepsilon_{T+h-j}$. So
+$$\hat y_{T+h\mid T} = \mu + \phi^h(y_T - \mu),\qquad \mathrm{Var}(e_{T+h}) = \sigma^2\sum_{j=0}^{h-1}\phi^{2j} = \sigma^2\,\frac{1-\phi^{2h}}{1-\phi^2}.$$
+As $h\to\infty$ the forecast reverts to the mean and the variance tends to the unconditional variance $\sigma^2/(1-\phi^2)$: intervals stop widening. In general, with MA($\infty$) weights $\psi_j$, $\mathrm{Var}(e_{T+h}) = \sigma^2\sum_{j<h}\psi_j^2$.
+
+At $\phi=1$ (random walk) every $\psi_j = 1$ and the variance is $h\sigma^2$: the naive method's $\sigma_h = \sigma\sqrt h$, so intervals widen without bound. Seasonal naive repeats the value from one season back, so its error accumulates once per completed season: $\sigma_h = \sigma\sqrt{k+1}$ with $k = \lfloor (h-1)/m\rfloor$. The drift method adds slope uncertainty, $\sigma\sqrt{h(1+h/(T-1))}$. A 95% interval is $\hat y\pm1.96\,\sigma_h$.
+
+Too narrow in practice because these formulas ignore parameter-estimation error, model-selection uncertainty, non-Gaussian or heteroskedastic errors, and structural breaks. Remedies: simulate future paths by bootstrapping residuals (allows asymmetric intervals), check empirical coverage per horizon on a rolling-origin backtest, and recalibrate if needed.""",
+        "key_points": [
+            "AR(1) h-step forecast mu + phi^h (y_T - mu): exponential reversion to the mean",
+            "error variance sigma^2 (1 - phi^{2h}) / (1 - phi^2), tending to the unconditional variance sigma^2/(1 - phi^2)",
+            "random walk (phi = 1): variance h sigma^2, naive sigma_h = sigma sqrt(h); seasonal naive sigma sqrt(k+1), k = floor((h-1)/m)",
+            "general form: sigma^2 times the sum of squared MA(infinity) weights up to h-1",
+            "intervals too narrow: ignore parameter/model uncertainty and non-Gaussian errors; bootstrap paths and check coverage per horizon",
+        ],
+        "source": "https://otexts.com/fpp3/prediction-intervals.html",
+        "links": [{"label": "FPP3 5.5 Distributional forecasts and prediction intervals", "url": "https://otexts.com/fpp3/prediction-intervals.html"}],
+    },
+    {
+        "id": "ts-deep-forecasters",
+        "type": "recall",
+        "track": "timeseries",
+        "concept": "Deep & foundation models",
+        "title": "Why a linear model beat forecasting transformers (DLinear, PatchTST)",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""In 2022 a one-layer linear model (DLinear) beat Informer, Autoformer and FEDformer on the standard long-horizon forecasting benchmarks. Why could that happen? What did PatchTST change to make transformers competitive again, and what lessons should you apply when someone shows you a new deep forecaster?""",
+        "answer": r"""**DLinear** (Zeng et al.) splits the look-back window into a moving-average trend and a remainder, and maps each to the whole horizon with one linear layer (direct multi-step), shared across variables by default.
+
+**Why it won**: (1) the benchmark datasets (ETT, Electricity, Traffic, Weather, Exchange, ILI) are dominated by trend and seasonality, which a linear map of the recent window captures; (2) self-attention is permutation-invariant, and positional encodings only partly restore temporal order, while a single time step carries little meaning, so point-wise attention mostly fits noise; (3) the transformers overfit and did not improve with longer look-back windows, while the linear models did; (4) earlier papers compared against weak baselines, so much of the reported gain came from direct multi-step output rather than attention.
+
+**PatchTST** (Nie et al.): tokens are patches (e.g. 16 steps with stride 8), so a token carries local shape, the sequence is shorter, and long look-backs become affordable. Channel independence (each variable processed separately with shared weights) cuts overfitting, instance normalization (RevIN-style) handles level shifts, and masked-patch pretraining helps transfer. iTransformer goes the other way and uses each variable's whole series as one token, with attention across variables. Patching carried over to foundation models (TimesFM, Moirai).
+
+**Lessons**: always include strong simple baselines (seasonal naive, ETS, a linear/DLinear model, gradient-boosted trees on lags); tune the look-back for every model; report scaled metrics per dataset and horizon; use several seeds and rolling origins; check normalization and split leakage. A few standard benchmarks with strong periodicity do not show that an architecture forecasts well in general.""",
+        "key_points": [
+            "DLinear: trend/remainder decomposition plus one linear layer from look-back to horizon (direct multi-step)",
+            "benchmarks are trend/seasonality dominated; point-wise attention is permutation-invariant and overfits",
+            "transformers did not benefit from longer look-backs; gains came from direct multi-step output and weak baselines",
+            "PatchTST: patch tokens, channel independence, instance normalization, masked pretraining",
+            "evaluate with strong simple baselines, tuned look-backs, scaled per-dataset/horizon metrics, multiple seeds",
+        ],
+        "source": "https://arxiv.org/abs/2205.13504",
+        "links": [
+            {"label": "DLinear (arXiv 2205.13504)", "url": "https://arxiv.org/abs/2205.13504"},
+            {"label": "PatchTST (arXiv 2211.14730)", "url": "https://arxiv.org/abs/2211.14730"},
+        ],
+    },
+    {
+        "id": "ts-backtransform-bias",
+        "type": "puzzle",
+        "track": "timeseries",
+        "concept": "Probabilistic forecasting",
+        "title": "Back-transforming a log forecast: median vs mean",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""You model log sales. For next month the forecast distribution of **log** sales is normal with mean 4.0 and variance 0.5. Exponentiating the mean gives $e^{4}\approx 54.60$. What is the **mean** of the forecast distribution of sales itself? (2 decimals)""",
+        "final_answer": "70.11",
+        "accept": ["exp(4.25)", "e^4.25", "70.1"],
+        "answer_tol": 0.02,
+        "answer": r"""If $\log Y\sim\mathcal N(\mu,\sigma^2)$ then $\mathbb E[Y] = e^{\mu+\sigma^2/2} = e^{4.25}\approx 70.11$.
+
+$e^{\mu} = 54.60$ is the **median**: $\exp$ is monotone, so it maps quantiles to quantiles but not means to means (Jensen: $\mathbb E[e^W] > e^{\mathbb E W}$). The gap here is 28%. FPP3's bias adjustment uses the second-order approximation $e^{\mu}(1+\sigma^2/2) = 68.25$, which is close for small $\sigma^2$ and for general Box-Cox transformations.
+
+When it matters: (1) forecasts that will be **summed** (stores to region, days to month) must be means, because medians do not add; (2) the right functional depends on the metric: the median minimizes MAE, the mean minimizes RMSE; (3) prediction intervals need no adjustment: back-transform the endpoints, and the interval becomes asymmetric on the original scale. The adjustment grows with forecast variance, so it is largest at long horizons.""",
+        "source": "https://otexts.com/fpp3/ftransformations.html",
+        "links": [{"label": "FPP3 5.6 Forecasting using transformations", "url": "https://otexts.com/fpp3/ftransformations.html"}],
     },
 ]

@@ -1,5 +1,50 @@
 # Forward Pass content: Pretraining & Scaling track (id prefix pt-).
 
+ISOFLOP_SETUP = r'''
+def _ols_slope_intercept(xs, ys):
+    # independent reference: numpy polyfit on log10 values
+    a, b = np.polyfit(np.log10(np.asarray(xs, float)), np.log10(np.asarray(ys, float)), 1)
+    return a, b
+RUNS_EX = [(1e18, 5e7, 3.10), (1e18, 1e8, 3.02), (1e18, 2e8, 3.05),
+           (1e20, 5e8, 2.71), (1e20, 1e9, 2.65), (1e20, 2e9, 2.69)]
+RUNS_3 = [(1e18, 2e7, 3.40), (1e18, 5e7, 3.20), (1e18, 1e8, 3.25),
+          (1e19, 1e8, 2.95), (1e19, 2e8, 2.90), (1e19, 4e8, 2.93),
+          (1e20, 4e8, 2.70), (1e20, 8e8, 2.66), (1e20, 1.6e9, 2.68)]
+# shuffled, with a tie at 1e19 (smaller N must win) and the global-min run at the largest budget
+RUNS_TIE = [(1e19, 2 * 10 ** 8.5, 2.90), (1e20, 1e9, 2.60), (1e18, 1e8, 3.25), (1e19, 10 ** 8.5, 2.90),
+            (1e18, 5e7, 3.30), (1e20, 2e9, 2.64), (1e19, 0.5 * 10 ** 8.5, 2.97), (1e18, 2e8, 3.31),
+            (1e20, 5e8, 2.63)]
+# non-collinear optima: least squares matters
+RUNS_NC = []
+for _C, _Nopt in [(1e17, 1e7), (1e18, 4e7), (1e19, 1e8), (1e20, 5e8)]:
+    for _f, _dl in [(0.5, 0.04), (1.0, 0.0), (2.0, 0.03)]:
+        RUNS_NC.append((_C, _Nopt * _f, 4.0 - 0.3 * np.log10(_C / 1e17) + _dl))
+_aNC, _bNC = _ols_slope_intercept([1e17, 1e18, 1e19, 1e20], [1e7, 4e7, 1e8, 5e8])
+NC_N = 10 ** (_bNC + _aNC * np.log10(3e23))
+'''
+
+TP_SETUP = r'''
+def _tp_ref(x, W1, W2, n):
+    # loop reference over hidden units, contiguous shards
+    B, D = x.shape; F = W1.shape[1]; w = F // n
+    parts = []
+    for i in range(n):
+        P = np.zeros((B, D))
+        for f in range(i * w, (i + 1) * w):
+            for b in range(B):
+                h = sum(x[b, d] * W1[d, f] for d in range(D))
+                if h > 0:
+                    P[b] += h * W2[f]
+        parts.append(P)
+    return parts
+_g = np.random.RandomState(5)
+XT = _g.randn(3, 4); W1T = _g.randn(4, 8); W2T = _g.randn(8, 4)
+REF4 = _tp_ref(XT, W1T, W2T, 4)
+XE = np.array([[1., -1.]])
+W1E = np.array([[1., 0., 2., -1.], [0., 1., 1., 1.]])
+W2E = np.array([[1., 0.], [0., 1.], [1., 1.], [2., -1.]])
+'''
+
 ITEMS = [
     # ------------------------------------------------------------------ Tokenization (code)
     {
@@ -292,8 +337,69 @@ chinchilla_optimal(5.88e23)  ->  (7.0e10, 1.4e12)     # Chinchilla: 70B params, 
 
 **Context:** $r\approx 20$ is a rule of thumb from Chinchilla's fits (their three methods give exponents 0.46-0.50 for $N$, so the optimal ratio drifts slowly with scale). It minimizes training compute for a target loss and ignores inference. Llama-style models deliberately go far beyond (Llama 3 8B: ~1900 tokens/param). Over a wide band around the optimum the loss is flat, so modest deviations cost little.
 
-Sanity numbers: GPT-3 (175B, 300B tokens, $r\approx1.7$) was heavily undertrained by this standard; Chinchilla 70B/1.4T ($5.9\times10^{23}$ FLOPs) beat Gopher 280B at the same compute.""",
+Sanity numbers: GPT-3 (175B, 300B tokens, $r\approx1.7$) was heavily undertrained by this standard; Chinchilla 70B/1.4T ($5.9\times10^{23}$ FLOPs) beat Gopher 280B at the same compute. Mental check for $C=10^{24}$: $N=\sqrt{10^{24}/120}\approx91$B on $\approx1.8$T tokens; at 40% MFU on H100s (989 TFLOP/s dense BF16) that is roughly 700k GPU-hours.""",
         "links": [{"label": "Chinchilla (Hoffmann et al.)", "url": "https://arxiv.org/abs/2203.15556"}],
+    },
+    {
+        "id": "pt-isoflop-fit",
+        "type": "code",
+        "track": "pretraining",
+        "concept": "Scaling laws",
+        "title": "Fit a compute-optimal scaling law from IsoFLOP profiles",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://github.com/stanford-cs336/assignment3-scaling",
+        "prompt": r"""You trained many models at a few compute budgets (Chinchilla's IsoFLOP method). Implement `isoflop_fit(runs, target_C)`.
+
+- `runs`: list of `(C, N, loss)` tuples: training FLOPs, parameter count, final loss. Runs with the same `C` form one IsoFLOP profile. There are at least 2 distinct budgets, and runs may come in any order.
+- For each budget, $N_{opt}(C)$ is the `N` of the run with the **lowest loss** at that budget (tie: the smaller `N`).
+- Fit $N_{opt} = k\,C^{a}$ by ordinary least squares of $\log N_{opt}$ on $\log C$ (one point per budget).
+- Return `(a, N_pred, D_pred)` as floats: the exponent, the predicted $N_{opt}$ at `target_C`, and $D_{pred} = \texttt{target\_C} / (6 N_{pred})$.
+
+**Example**
+```
+runs = [(1e18, 5e7, 3.10), (1e18, 1e8, 3.02), (1e18, 2e8, 3.05),
+        (1e20, 5e8, 2.71), (1e20, 1e9, 2.65), (1e20, 2e9, 2.69)]
+isoflop_fit(runs, 1e22)  ->  (0.5, 1e10, 1.6667e11)     # optima 1e8 @ 1e18 and 1e9 @ 1e20
+```""",
+        "setup": ISOFLOP_SETUP,
+        "starter": "def isoflop_fit(runs, target_C):\n    import numpy as np\n    pass\n",
+        "solution": r"""def isoflop_fit(runs, target_C):
+    import numpy as np
+    best = {}
+    for C, N, loss in runs:
+        key = (loss, N)
+        if C not in best or key < best[C]:
+            best[C] = key
+    Cs = np.array(sorted(best), dtype=float)
+    Ns = np.array([best[c][1] for c in sorted(best)], dtype=float)
+    x, y = np.log(Cs), np.log(Ns)
+    a = ((x - x.mean()) * (y - y.mean())).sum() / ((x - x.mean()) ** 2).sum()
+    b = y.mean() - a * x.mean()
+    N_pred = float(np.exp(b + a * np.log(target_C)))
+    return float(a), N_pred, float(target_C / (6.0 * N_pred))
+""",
+        "tests": [
+            {"call": "isoflop_fit(RUNS_EX, 1e22)", "expect": "(0.5, 1e10, 1e22 / 6e10)"},
+            {"call": "isoflop_fit(RUNS_3, 1e23)", "expect": "(np.log10(16) / 2, 5.12e10, 1e23 / (6 * 5.12e10))"},
+            {"call": "isoflop_fit(RUNS_TIE, 1e22)", "expect": "(0.5, 1e10, 1e22 / 6e10)", "hidden": True},
+            {"call": "isoflop_fit(RUNS_NC, 3e23)", "expect": "(_aNC, NC_N, 3e23 / (6 * NC_N))", "hidden": True},
+            {"call": "isoflop_fit(RUNS_3, 1e19)", "expect": "(np.log10(16) / 2, 2e8, 1e19 / 1.2e9)", "hidden": True},
+            {"call": "isoflop_fit(list(reversed(RUNS_NC)), 1e21)[0]", "expect": "_aNC", "hidden": True},
+        ],
+        "answer": r"""Group runs by budget, keep the lowest-loss run in each profile, then fit a line in log-log space (slope $a$, intercept $\log k$) and extrapolate. $D_{opt}=C/(6N_{opt})$, so its exponent is automatically $1-a$. Cost $O(R)$ for $R$ runs.
+
+**How Chinchilla did it (Approach 2):** 9 compute budgets, many sizes each. Loss vs $\log N$ along one IsoFLOP profile is close to a parabola; fitting a parabola and taking its vertex gives $N_{opt}$ more precisely than the best grid point (the CS336 handout suggests the simpler argmin). They found $a\approx0.49$, i.e. scale $N$ and $D$ about equally, while Approach 1 gave 0.50 and the parametric Approach 3 gave 0.46.
+
+**What makes or breaks the fit**
+- Each run's LR schedule must be tuned to its own length (cosine cycle = its token count). Reading losses off intermediate checkpoints of a longer run biases $N_{opt}$ upward (the Kaplan mistake).
+- Budgets should span several decades. The extrapolation then goes 2-4 decades past the data, so small slope errors become large: bootstrap the fit for error bars.
+- Grid resolution: with sizes spaced 2x apart, each optimum is only known to within ~$\sqrt2$.
+- Count $N$ consistently (with or without embeddings) and keep the data, tokenizer and $C=6ND$ convention fixed across runs.
+
+Common bugs: taking the argmin over all runs instead of per budget, fitting in natural log but exponentiating with base 10, and forgetting the 6 in $D=C/(6N)$.""",
+        "links": [{"label": "Chinchilla (Hoffmann et al.)", "url": "https://arxiv.org/abs/2203.15556"},
+                  {"label": "CS336 assignment 3 (scaling)", "url": "https://github.com/stanford-cs336/assignment3-scaling"}],
     },
     # ------------------------------------------------------------------ Compute accounting (code)
     {
@@ -322,7 +428,7 @@ training_days(1e9, 1e10, 1, 1e15, 0.6)   -> 1.1574     # 6e19 / 6e14 s = 1e5 s
             {"call": "training_days(70e9, 1.4e12, 4096, 312e12, 0.4)", "expect": "6 * 70e9 * 1.4e12 / (4096 * 312e12 * 0.4) / 86400", "hidden": True},
             {"call": "(training_days(1e9, 1e11, 8, 1e15, 0.4), training_days(1e9, 1e11, 16, 1e15, 0.4))", "check": "abs(out[0] / out[1] - 2) < 1e-9", "hidden": True},
         ],
-        "answer": r"""$t = 6ND / (G\cdot\text{peak}\cdot\text{MFU})$ seconds, divided by 86400. Example: 7B on 2T tokens is $8.4\times10^{22}$ FLOPs; 1024 A100s (312 TFLOP/s dense BF16) at 50% MFU deliver $1.6\times10^{17}$ FLOP/s, so ~6.1 days.
+        "answer": r"""$t = 6ND / (G\cdot\text{peak}\cdot\text{MFU})$ seconds, divided by 86400. Example: 7B on 2T tokens is $8.4\times10^{22}$ FLOPs; 1024 A100s (312 TFLOP/s dense BF16) at 50% MFU deliver $1.6\times10^{17}$ FLOP/s, so ~6.1 days (~150k GPU-hours). For comparison, Meta reported ~184k A100 GPU-hours for Llama 2 7B on 2T tokens, i.e. ~40% effective utilization once the omissions below are included.
 
 **What the estimate leaves out**
 - Attention FLOPs ($+12 L\,n_{ctx}\,d$ per token, about $+n_{ctx}/(6d)$ relative).
@@ -370,12 +476,12 @@ mfu(1e9, 24, 2048, 2048, 1e5, 8, 1e15, include_attn=False)  -> 6e9 * 1e5 / 8e15 
 **MFU vs HFU:** hardware FLOPs utilization counts executed FLOPs including activation recomputation, so HFU $\ge$ MFU. MFU is the honest cross-implementation metric because recomputation is overhead, not useful work. Typical large runs reach 35-55% MFU (PaLM 46.2%; Llama 3 405B 38-43% on H100).""",
         "links": [{"label": "PaLM (MFU definition)", "url": "https://arxiv.org/abs/2204.02311"}],
     },
-    # ------------------------------------------------------------------ Memory & parallelism (code)
+    # ------------------------------------------------------------------ Memory & precision, parallelism (code)
     {
         "id": "pt-zero-memory",
         "type": "code",
         "track": "pretraining",
-        "concept": "Memory & parallelism",
+        "concept": "Memory & precision",
         "title": "Adam mixed-precision memory and ZeRO stages",
         "difficulty": "medium",
         "priority": 3,
@@ -425,7 +531,7 @@ Implement `zero_bytes_per_gpu(n_params, n_gpus, stage)` returning per-GPU bytes 
         "id": "pt-activation-memory",
         "type": "code",
         "track": "pretraining",
-        "concept": "Memory & parallelism",
+        "concept": "Memory & precision",
         "title": "Activation memory with and without recomputation",
         "difficulty": "medium",
         "priority": 2,
@@ -466,53 +572,60 @@ GPT-3-scale example ($s = 2048$, $h = 12288$, $a = 96$, 96 layers, $b = 1$): ~27
 **Trade-offs:** full recomputation costs one extra forward (~33% more compute: $8N$ vs $6N$ per token). Selective recomputes only the cheap-to-recompute, memory-heavy attention core (FlashAttention does this implicitly). With tensor parallelism $t$ plus sequence parallelism the per-GPU figure becomes $sbh(34/t + 5as/(ht))$. Pipeline stage 1 must hold activations for up to $p$ in-flight micro-batches under 1F1B.""",
         "links": [{"label": "Reducing Activation Recomputation (Korthikanti et al.)", "url": "https://arxiv.org/abs/2205.05198"}],
     },
-    # ------------------------------------------------------------------ Optimization & stability (code)
     {
-        "id": "pt-wsd-schedule",
+        "id": "pt-tp-mlp-shards",
         "type": "code",
         "track": "pretraining",
-        "concept": "Optimization & stability",
-        "title": "Warmup-stable-decay learning-rate schedule",
-        "difficulty": "easy",
+        "concept": "Parallelism",
+        "title": "Tensor-parallel MLP: column- then row-parallel shards",
+        "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""Implement `wsd_lr(step, total_steps, peak_lr, warmup_steps, decay_steps, min_lr=0.0, shape="linear")` for 0-indexed `step` in `[0, total_steps)`; assume `warmup_steps + decay_steps <= total_steps`.
+        "source": "https://github.com/stanford-cs336/assignment2-systems",
+        "prompt": r"""Megatron-style tensor parallelism for the MLP $y = \mathrm{relu}(xW_1)\,W_2$ with `x` `(B, D)`, `W1` `(D, F)`, `W2` `(F, D)`, split over `n` ranks (`n` divides `F`).
 
-- Warmup, `step < warmup_steps`: `peak_lr * (step + 1) / warmup_steps`.
-- Stable, `step < total_steps - decay_steps`: `peak_lr`.
-- Decay: with `p = (step - (total_steps - decay_steps) + 1) / decay_steps` (so the last step has `p = 1`), let `g = p` for `shape="linear"` or `g = sqrt(p)` for `shape="sqrt"`; return `peak_lr - (peak_lr - min_lr) * g`.
+Rank `i` owns the contiguous hidden slice $s_i = [\,iF/n,\ (i+1)F/n\,)$: **columns** $s_i$ of $W_1$ (column-parallel) and the same **rows** $s_i$ of $W_2$ (row-parallel).
 
-**Example** (`total=100, warmup=10, decay=20, peak=1.0, min=0.1`)
+Implement `tp_mlp(x, W1, W2, n)` returning `(partials, y)`:
+- `partials`: list of `n` arrays `(B, D)`; `partials[i]` $=\mathrm{relu}(x\,W_1[:, s_i])\,W_2[s_i, :]$, what rank `i` computes with no communication.
+- `y`: the sum of the partials (the single all-reduce), which must equal the unsharded output.
+
+**Example**
 ```
-steps 0, 4, 9, 10, 79  -> 0.1, 0.5, 1.0, 1.0, 1.0
-step 80                -> 1 - 0.9 * (1/20) = 0.955
-step 99                -> 0.1
+x  = [[1, -1]]
+W1 = [[1, 0, 2, -1], [0, 1, 1, 1]]
+W2 = [[1, 0], [0, 1], [1, 1], [2, -1]]
+tp_mlp(x, W1, W2, 2)  ->  partials [[[1, 0]], [[1, 1]]],  y [[2, 1]]
 ```""",
-        "starter": "def wsd_lr(step, total_steps, peak_lr, warmup_steps, decay_steps, min_lr=0.0, shape=\"linear\"):\n    pass\n",
-        "solution": r"""def wsd_lr(step, total_steps, peak_lr, warmup_steps, decay_steps, min_lr=0.0, shape="linear"):
-    import math
-    if step < warmup_steps:
-        return peak_lr * (step + 1) / warmup_steps
-    decay_start = total_steps - decay_steps
-    if step < decay_start:
-        return peak_lr
-    p = (step - decay_start + 1) / decay_steps
-    g = p if shape == "linear" else math.sqrt(p)
-    return peak_lr - (peak_lr - min_lr) * g
+        "setup": TP_SETUP,
+        "starter": "def tp_mlp(x, W1, W2, n):\n    import numpy as np\n    pass\n",
+        "solution": r"""def tp_mlp(x, W1, W2, n):
+    import numpy as np
+    x, W1, W2 = (np.asarray(a, dtype=float) for a in (x, W1, W2))
+    w = W1.shape[1] // n
+    partials = []
+    for i in range(n):
+        s = slice(i * w, (i + 1) * w)
+        h = np.maximum(x @ W1[:, s], 0.0)      # local: relu is elementwise over hidden units
+        partials.append(h @ W2[s, :])          # partial sum over this rank's hidden units
+    return partials, sum(partials)             # the all-reduce
 """,
         "tests": [
-            {"call": "[wsd_lr(s, 100, 1.0, 10, 20, 0.1) for s in (0, 4, 9, 10, 79)]", "expect": "[0.1, 0.5, 1.0, 1.0, 1.0]"},
-            {"call": "[wsd_lr(s, 100, 1.0, 10, 20, 0.1) for s in (80, 89, 99)]", "expect": "[0.955, 0.55, 0.1]"},
-            {"call": "wsd_lr(84, 100, 1.0, 10, 20, 0.1, shape='sqrt')", "expect": "0.55", "hidden": True},
-            {"call": "wsd_lr(0, 10, 2.0, 0, 5)", "expect": "2.0", "hidden": True},
-            {"call": "[wsd_lr(s, 50, 3e-4, 5, 10) for s in range(50)]", "check": "abs(out[-1]) < 1e-12 and max(out) == 3e-4 and all(out[i] >= out[i + 1] for i in range(5, 49))", "hidden": True},
+            {"call": "tp_mlp(XE, W1E, W2E, 2)", "expect": "([np.array([[1., 0.]]), np.array([[1., 1.]])], np.array([[2., 1.]]))"},
+            {"call": "tp_mlp(XE, W1E, W2E, 1)", "expect": "([np.array([[2., 1.]])], np.array([[2., 1.]]))"},
+            {"call": "tp_mlp(XT, W1T, W2T, 4)[1]", "expect": "sum(REF4)", "hidden": True},
+            {"call": "tp_mlp(XT, W1T, W2T, 4)[0]", "expect": "REF4", "hidden": True},
+            {"call": "tp_mlp(XT, W1T, W2T, 2)[1]", "expect": "np.maximum(XT @ W1T, 0) @ W2T", "hidden": True},
+            {"call": "tp_mlp(XT, W1T, W2T, 8)[0][3]", "expect": "np.outer(np.maximum(XT @ W1T[:, 3], 0), W2T[3])", "hidden": True},
         ],
-        "answer": r"""Three branches; $O(1)$ per step.
+        "answer": r"""Slice, apply the nonlinearity locally, multiply by the matching rows of $W_2$, and sum. Per rank: $2BDF/n$ FLOPs per matmul and $DF/n$ parameters per matrix.
 
-**Why WSD:** cosine needs the total length fixed in advance, and a mid-run cosine checkpoint is worse than a run decayed at that length. With WSD the long constant phase can be extended indefinitely; any stable checkpoint can be "cooled down" in ~10-20% extra steps to produce a finished model, and training continues from the pre-decay checkpoint. Loss sits above cosine during the stable phase and drops sharply during the decay, ending on par with or better than cosine (MiniCPM; Hägele et al. 2024, who found $1-\sqrt{p}$ cooldowns work better than linear). One stable run plus several cooldowns gives cheap scaling-law points at many token budgets.
+**Why column-then-row:** with $W_1$ split by columns, each rank holds complete pre-activations for its own hidden units, so the elementwise nonlinearity needs no communication. Splitting $W_1$ by rows instead would leave partial sums of the pre-activations, and $\mathrm{relu}(a+b)\ne\mathrm{relu}(a)+\mathrm{relu}(b)$, forcing an all-reduce *before* the activation. Row-parallel $W_2$ then produces partial outputs that sum to $y$, so the whole MLP costs **one all-reduce in forward** (of $B\times D$ activations) and one in backward (for $dx$). Attention is split the same way: heads are column-parallel for $Q,K,V$, and the output projection is row-parallel.
 
-**Pitfalls:** off-by-one at the boundaries (does the last step hit `min_lr`?), warmup starting at exactly 0 (a wasted step), and forgetting to scale the schedule when resuming with a different batch size.""",
-        "links": [{"label": "Hägele et al. 2024 (WSD / cooldowns)", "url": "https://arxiv.org/abs/2405.18392"}],
+**Costs:** the all-reduce volume scales with $BD$ and does not shrink with $n$, while compute shrinks as $1/n$. So TP becomes communication-bound at small $n$ unless links are fast; that is why TP stays inside an NVLink domain (typically $n\le8$). With sequence parallelism the all-reduce becomes a reduce-scatter plus all-gather, and LayerNorm/dropout work is sharded along the sequence. A GeLU or SwiGLU works the same way: SwiGLU's gate and up projections are both column-parallel.""",
+        "links": [{"label": "Megatron-LM", "url": "https://arxiv.org/abs/1909.08053"},
+                  {"label": "CS336 assignment 2 (systems)", "url": "https://github.com/stanford-cs336/assignment2-systems"}],
     },
+    # ------------------------------------------------------------------ Optimization & stability (code)
     {
         "id": "pt-grad-accum",
         "type": "code",
@@ -768,7 +881,7 @@ Related: bits per character for character-level text; word-level perplexity $= \
 - Membership inference: Min-K% Prob (the average log-prob of the least likely tokens is unusually high for seen text).
 - Exchangeability tests (Oren et al. 2023): the model prefers the canonical ordering of a benchmark's examples over shuffled orderings.
 - Ask the model to complete a held-out portion of a test item verbatim, or guess masked answer options.
-- Compare against a fresh, equivalent test set. GSM1k, a freshly written GSM8K-style set, showed accuracy drops of up to ~13% for some model families and little or none for frontier models.
+- Compare against a fresh, equivalent test set. GSM1k, a freshly written GSM8K-style set, showed accuracy drops of up to 8% (current version of the paper) with systematic overfitting in several model families, and little or none for frontier models.
 
 **Mitigation:** decontaminate training data against all eval sets before training; embed canary strings in benchmarks (BIG-bench) and filter them; keep private held-out sets; use time-based or dynamically refreshed benchmarks with problems published after the training cutoff (LiveCodeBench); report clean-subset numbers. Beware fine-tuning data, which is a common contamination path.""",
         "key_points": [
@@ -860,7 +973,9 @@ $$N^{\alpha+\beta} = \frac{\alpha A}{\beta B}\Big(\frac{C}{6}\Big)^{\beta} \Righ
 
 With $\alpha = 0.34$, $\beta = 0.28$: $a = 0.28/0.62 \approx 0.45$ and $b = 0.34/0.62 \approx 0.55$, matching Chinchilla's third approach (0.46/0.54).
 
-**Intuition:** the exponents are equal (0.5/0.5) only when $\alpha = \beta$. The term that decays *more slowly* is the bottleneck. Here the data term ($\beta < \alpha$) decays more slowly, so data gets the larger share of extra compute. $E$ (irreducible entropy) does not affect the allocation. The fitted constants were $E = 1.69$, $A = 406.4$, $B = 410.7$.""",
+**Intuition:** the exponents are equal (0.5/0.5) only when $\alpha = \beta$. The term that decays *more slowly* is the bottleneck. Here the data term ($\beta < \alpha$) decays more slowly, so data gets the larger share of extra compute. $E$ (irreducible entropy) does not affect the allocation. The fitted constants were $E = 1.69$, $A = 406.4$, $B = 410.7$.
+
+**Caveat:** Besiroglu et al. (2024) re-fit this parametric approach on data recovered from the paper. They found the published estimates inconsistent with Chinchilla's other two methods, a poor fit to that data, and implausibly narrow confidence intervals. Their re-fit agrees with Approaches 1-2 (exponents near 0.5, ~20 tokens/parameter). Quote the derivation, but not the 0.45/0.55 split as settled.""",
         "key_points": [
             "substitute D = C/(6N) and minimize A N^-alpha + B (C/6N)^-beta over N",
             "first-order condition alpha A N^-alpha = beta B D^-beta (marginal returns balance)",
@@ -868,22 +983,31 @@ With $\alpha = 0.34$, $\beta = 0.28$: $a = 0.28/0.62 \approx 0.45$ and $b = 0.34
             "with alpha=0.34, beta=0.28: N ~ C^0.45, D ~ C^0.55",
             "exponents are 0.5/0.5 only if alpha = beta; the slower-decaying term (data here) gets more of the budget",
         ],
+        "links": [{"label": "Chinchilla", "url": "https://arxiv.org/abs/2203.15556"},
+                  {"label": "Chinchilla replication (Besiroglu et al.)", "url": "https://arxiv.org/abs/2404.10102"}],
     },
     {
-        "id": "pt-chinchilla-puzzle",
+        "id": "pt-chinchilla-loss-puzzle",
         "type": "puzzle",
         "track": "pretraining",
         "concept": "Scaling laws",
-        "title": "Compute-optimal model size for 1e24 FLOPs",
-        "difficulty": "easy",
-        "priority": 3,
-        "prompt": r"""Using $C \approx 6ND$ and the Chinchilla rule $D \approx 20N$, what is the compute-optimal parameter count for a budget of $C = 10^{24}$ FLOPs? Answer in **billions**, to the nearest whole number.""",
-        "final_answer": "91",
-        "accept": ["91", "91.3", "91.29"],
-        "answer_tol": 1,
-        "answer": r"""$C = 6N\cdot 20N = 120N^2 \Rightarrow N = \sqrt{10^{24}/120} = \sqrt{8.33\times10^{21}} \approx 9.13\times10^{10}$, i.e. about **91B** parameters, trained on $D = 20N \approx 1.83$T tokens.
+        "title": "Gopher vs Chinchilla under the parametric loss fit",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/2404.10102",
+        "prompt": r"""Chinchilla's parametric fit is $L(N,D) = 1.69 + \dfrac{406.4}{N^{0.34}} + \dfrac{410.7}{D^{0.28}}$. At a fixed budget $C = 5.76\times10^{23}$ FLOPs with $C=6ND$, compare a 280B-parameter model (Gopher's size) with a 70B one (Chinchilla's). How much higher, in nats, is the predicted loss of the 280B model? Three decimals.""",
+        "final_answer": "0.046",
+        "accept": ["0.0465", "0.04645"],
+        "answer_tol": 0.002,
+        "answer": r"""$D = C/(6N)$: 70B gets $1.371\times10^{12}$ tokens and 280B gets $3.43\times10^{11}$.
 
-Sanity check: Chinchilla itself (70B, 1.4T) used $6\cdot 7\times10^{10}\cdot 1.4\times10^{12} = 5.9\times10^{23}$ FLOPs. At 40% MFU on H100s (989 TFLOP/s dense BF16), $10^{24}$ FLOPs is about $2.5\times10^{9}$ GPU-seconds, roughly 700k GPU-hours.""",
+- 70B: $406.4/(7\times10^{10})^{0.34} = 0.0835$ and $410.7/(1.371\times10^{12})^{0.28} = 0.1641$, so $L = 1.938$.
+- 280B: $406.4/(2.8\times10^{11})^{0.34} = 0.0521$ and $410.7/(3.43\times10^{11})^{0.28} = 0.2420$, so $L = 1.984$.
+
+Gap $\approx$ **0.046 nats**. The bigger model wins on the parameter term but loses more on the data term.
+
+**Caveat worth knowing:** plugging this fit into the compute-optimal formula gives $N_{opt}\approx32$B on $\approx3$T tokens here, about 93 tokens per parameter. That is far from the ~20 tokens/parameter of Chinchilla's other two methods. Besiroglu et al. (2024) re-fit Approach 3 on data recovered from the paper and found the published constants did not fit it and had implausibly narrow confidence intervals; their re-fit agrees with Approaches 1-2. Use the fit for intuition, not for exact allocations.""",
+        "links": [{"label": "Chinchilla replication (Besiroglu et al.)", "url": "https://arxiv.org/abs/2404.10102"}],
     },
     {
         "id": "pt-overtraining-inference",
@@ -920,29 +1044,29 @@ When a model will serve trillions of tokens, a smaller $N$ trained on more token
         "type": "recall",
         "track": "pretraining",
         "concept": "Scaling laws",
-        "title": "Critical batch size and the gradient noise scale",
+        "title": "Batch size and learning rate at scale: critical batch and hyperparameter laws",
         "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""What is the critical batch size? How does the gradient noise scale predict it, how does it change during training, and what does that imply for batch-size schedules and learning-rate scaling?""",
-        "answer": r"""**Phenomenon:** below a critical batch size $B_{crit}$, doubling the batch roughly halves the number of optimizer steps to reach a given loss (near-perfect data-parallel scaling, so the same total examples). Above it, larger batches mostly reduce gradient noise that was no longer the bottleneck: steps barely decrease and total compute is wasted.
+        "priority": 3,
+        "prompt": r"""You are scaling a pretraining run 100x in compute. How do you choose the global batch size and the peak learning rate? Cover the critical batch size (what sets it in pretraining and how it changes during a run), hyperparameter scaling laws fitted on small runs, and how the batch size constrains the parallel layout. (The general LR-batch rules and the noise-scale definition are in the dl track.)""",
+        "answer": r"""**Critical batch size.** Below $B_{crit}$, doubling the batch roughly halves the steps to a target loss, so it is free speed. Above it, extra examples per step are wasted compute. The gradient noise scale $\mathrm{tr}(\Sigma)/|G|^2$ predicts it (McCandlish et al. 2018). In pretraining:
+- **It grows as the loss falls.** Kaplan et al. fit $B_{crit}$ as a power law in the loss. Hence batch ramps: GPT-3 grew its batch from 32k tokens to the full size over the first 4-12B tokens.
+- **It scales mainly with data, not model size.** Zhang et al. (2024; 85M-1.2B models on C4) found the critical batch size depends mostly on the training-data size, with support from infinite-width and least-squares theory. Longer runs can use bigger batches; bigger models alone do not buy that.
 
-**Gradient noise scale** (McCandlish et al. 2018): with per-example gradient covariance $\Sigma$ and true gradient $G$, $B_{simple} = \mathrm{tr}(\Sigma)/|G|^2$. It is the batch at which the noise in the gradient estimate is comparable to the signal, and it predicts $B_{crit}$. Steps and examples trade off as
+**Hyperparameter scaling laws.** DeepSeek LLM grid-searched batch size and LR at small compute ($10^{17}$-$2\times10^{19}$ FLOPs) and fitted power laws in compute: $B_{opt}\propto C^{0.327}$ (grows) and $\eta_{opt}\propto C^{-0.125}$ (shrinks). They validated the fit at $10^{20}$ and used it for their 7B and 67B models. Near-optimal settings form a broad band, so the fit only needs to land inside it. Width transfer of the LR is the job of $\mu$P (dl track). Duration, batch size and data still need their own rules.
 
-$$\Big(\frac{S}{S_{min}} - 1\Big)\Big(\frac{E}{E_{min}} - 1\Big) = 1,$$
+**Recipe:** fit $B_{opt}(C)$ and $\eta_{opt}(C)$, or tune on $\mu$P proxies. Ramp the batch early, warm up the LR, and re-tune the LR whenever the batch changes: roughly square-root scaling for Adam below $B_{crit}$.
 
-so $B_{crit} = E_{min}/S_{min}$ is the knee of that hyperbola.
-
-**Dynamics:** as the loss falls, $|G|$ shrinks relative to the noise, so $B_{crit}$ grows during training. Kaplan et al. fit $B_{crit}$ as a power law in the loss. Hence batch-size warmup or ramp: GPT-3 ramped from 32k tokens to its full batch over the first 4-12B tokens. Early training wastes nothing with small batches; late training can use huge ones. Larger models reach lower loss and so tolerate bigger batches.
-
-**Learning rate:** when changing the batch, retune the LR. For SGD in the small-batch regime the linear scaling rule ($\eta\propto B$) holds; for Adam, square-root scaling is closer (Malladi et al. 2022). Both break above $B_{crit}$.""",
+**Why it matters for systems:** the global batch is micro-batch x accumulation x data-parallel degree, and every data-parallel rank needs enough tokens per step to hide its gradient all-reduce. Once the critical batch caps the global batch, adding GPUs requires tensor, pipeline or context parallelism instead. That cap is what forces 3D layouts on large clusters.""",
         "key_points": [
-            "below the critical batch size, doubling the batch roughly halves the steps needed (perfect data-parallel scaling); above it, returns diminish and compute is wasted",
-            "gradient noise scale B_simple = tr(Sigma)/|G|^2 (McCandlish et al. 2018) predicts the critical batch size",
-            "steps/examples trade-off (S/S_min - 1)(E/E_min - 1) = 1",
-            "critical batch size grows as loss decreases, motivating batch-size ramps (GPT-3)",
-            "LR must be rescaled with batch: roughly linear for SGD, closer to square root for Adam",
+            "below B_crit doubling the batch halves steps; above it compute is wasted; predicted by the gradient noise scale (McCandlish et al. 2018)",
+            "B_crit grows as loss falls (Kaplan: power law in loss), motivating batch ramps (GPT-3: 32k tokens up to full batch over the first 4-12B tokens)",
+            "Zhang et al. 2024: critical batch size scales mainly with data size (training duration), not model size",
+            "hyperparameter scaling laws: DeepSeek LLM fitted B_opt ~ C^0.327 and lr_opt ~ C^-0.125 on small runs; near-optimal region is broad",
+            "global batch is capped by B_crit, which limits data-parallel degree and forces tensor/pipeline/context parallelism at scale",
         ],
-        "links": [{"label": "An Empirical Model of Large-Batch Training", "url": "https://arxiv.org/abs/1812.06162"}],
+        "links": [{"label": "How does critical batch size scale? (Zhang et al.)", "url": "https://arxiv.org/abs/2410.21676"},
+                  {"label": "DeepSeek LLM (hyperparameter scaling)", "url": "https://arxiv.org/abs/2401.02954"},
+                  {"label": "An Empirical Model of Large-Batch Training", "url": "https://arxiv.org/abs/1812.06162"}],
     },
     # ------------------------------------------------------------------ Compute accounting (concept)
     {
@@ -975,26 +1099,6 @@ Kaplan used non-embedding $N$; Chinchilla included embeddings, one of the small 
             "omits attention QK^T/PV FLOPs (~12 L n_ctx d per token), elementwise ops, optimizer, and recomputation (+2N)",
             "attention term relative size ~ n_ctx/(6d): negligible at short context, significant at long context",
         ],
-    },
-    {
-        "id": "pt-training-days-puzzle",
-        "type": "puzzle",
-        "track": "pretraining",
-        "concept": "Compute accounting",
-        "title": "How long does a 7B / 2T-token run take?",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Train a 7B-parameter model on 2T tokens using 1024 A100 GPUs (312 TFLOP/s dense BF16 peak each) at 50% MFU. Using $C = 6ND$, how many **days** does it take? One decimal.""",
-        "final_answer": "6.1",
-        "accept": ["6.1", "6.09"],
-        "answer_tol": 0.05,
-        "answer": r"""$C = 6\cdot 7\times10^9\cdot 2\times10^{12} = 8.4\times10^{22}$ FLOPs.
-
-Throughput $= 1024\cdot 312\times10^{12}\cdot 0.5 = 1.597\times10^{17}$ FLOP/s.
-
-Time $= 8.4\times10^{22}/1.597\times10^{17} = 5.26\times10^5$ s $\approx$ **6.1 days** (~150k GPU-hours).
-
-For comparison, Meta reported ~184k A100 GPU-hours for Llama 2 7B (2T tokens), consistent with ~40% effective utilization once attention FLOPs, restarts and other overheads are included.""",
     },
     {
         "id": "pt-mfu-hfu",
@@ -1030,12 +1134,12 @@ For comparison, Meta reported ~184k A100 GPU-hours for Llama 2 7B (2T tokens), c
             "levers: fused kernels (FlashAttention), larger micro-batches, TP within NVLink, comm/compute overlap, FP8",
         ],
     },
-    # ------------------------------------------------------------------ Memory & parallelism (concept)
+    # ------------------------------------------------------------------ Parallelism and precision (concept)
     {
         "id": "pt-3d-parallelism",
         "type": "recall",
         "track": "pretraining",
-        "concept": "Memory & parallelism",
+        "concept": "Parallelism",
         "title": "Data, tensor, pipeline and sequence parallelism",
         "difficulty": "hard",
         "priority": 3,
@@ -1065,7 +1169,7 @@ For comparison, Meta reported ~184k A100 GPU-hours for Llama 2 7B (2T tokens), c
         "id": "pt-pipeline-bubble",
         "type": "math",
         "track": "pretraining",
-        "concept": "Memory & parallelism",
+        "concept": "Parallelism",
         "title": "Pipeline bubble fraction",
         "difficulty": "medium",
         "priority": 2,
@@ -1092,10 +1196,45 @@ $$(m + p - 1)(t_f + t_b).$$
                   {"label": "Efficient Large-Scale Training (PTD-P)", "url": "https://arxiv.org/abs/2104.04473"}],
     },
     {
+        "id": "pt-comm-bound-dp-tp",
+        "type": "math",
+        "track": "pretraining",
+        "concept": "Parallelism",
+        "title": "When do data and tensor parallelism become communication-bound?",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://github.com/stanford-cs336/assignment2-systems",
+        "prompt": r"""$N$ devices in a ring; each has compute $C$ FLOP/s and egress bandwidth $W$ bytes/s, and communication overlaps with compute. Model one MLP layer: $x$ is $(B, D)$, $W_1$ is $(D, F)$, $W_2$ is $(F, D)$, everything in bf16 (2 bytes); count only matmuls ($2mnk$ FLOPs).
+
+(a) Derive the time of a ring all-gather, a ring reduce-scatter and a ring all-reduce of an $S$-byte tensor.
+(b) **Data parallelism:** compare per-device backward compute with the gradient all-reduce time. When is training compute-bound?
+(c) **Tensor parallelism** ($W_1$ column-, $W_2$ row-parallel): compare forward compute with the activation all-reduce. What limits $N$?
+(d) Plug in an H100 ($C\approx10^{15}$ FLOP/s bf16; $W\approx450$ GB/s over NVLink, $\approx50$ GB/s over 400 Gb/s InfiniBand).""",
+        "answer": r"""**(a)** Split the tensor into $N$ chunks of $S/N$ bytes. A ring all-gather takes $N-1$ steps, and in each step every device forwards one chunk to its neighbour: $\frac{N-1}{N}\frac{S}{W}$. A reduce-scatter is the same pattern with an add before forwarding, so the same time. All-reduce = reduce-scatter + all-gather $=2\frac{N-1}{N}\frac{S}{W}\approx\frac{2S}{W}$. This is bandwidth-optimal and almost independent of $N$ (latency terms ignored).
+
+**(b) DP.** Per device the batch is $B/N$. Backward runs two matmuls per weight matrix ($dX$ and $dW$), each $2\frac BN DF$, so $8BDF/N$ FLOPs. The gradients are $2DF$ values $=4DF$ bytes, so the all-reduce takes $\approx 2\frac{N-1}{N}\cdot\frac{4DF}{W}$. Compute-bound iff
+$$\frac{8BDF}{NC}\ \ge\ \frac{8(N-1)DF}{NW}\iff \frac{B}{N-1}\ \gtrsim\ \frac{C}{W}.$$
+$D$ and $F$ cancel: **each device needs at least $C/W$ tokens per step.** FSDP gives the same condition: its forward all-gather of $4DF$ bytes is set against $4BDF/N$ forward FLOPs.
+
+**(c) TP.** Each device computes $4BDF/N$ forward FLOPs. The all-reduce of $y$ moves $2BD$ bytes: $\approx2\frac{N-1}{N}\frac{2BD}{W}$. Compute-bound iff
+$$\frac{4BDF}{NC}\ge\frac{4(N-1)BD}{NW}\iff N-1\ \lesssim\ \frac{F\,W}{C}.$$
+The batch cancels: **TP degree is capped by the layer width** relative to $C/W$.
+
+**(d)** NVLink: $C/W\approx2{,}200$. InfiniBand: $\approx20{,}000$. DP over IB therefore needs about 20k tokens per GPU per step, so the global batch grows with the GPU count until it hits the critical batch size. TP with $F=32{,}768$ allows $N\lesssim15$ on NVLink but only about 2 over IB. That is why TP stays inside a node, DP/FSDP spans nodes, and pipeline or 2D sharding is added when the batch cap binds.""",
+        "key_points": [
+            "ring all-gather and reduce-scatter each take (N-1)/N * S/W; all-reduce = both = 2(N-1)/N * S/W, nearly independent of N",
+            "DP: backward compute 8BDF/N FLOPs vs gradient all-reduce ~2*4DF/W; compute-bound iff per-device batch B/N >~ C/W tokens (D and F cancel)",
+            "FSDP has the same per-device batch condition (weight all-gathers vs matmul FLOPs)",
+            "TP (column then row): forward 4BDF/N FLOPs vs all-reduce of 2BD bytes; compute-bound iff N-1 <~ F*W/C, independent of batch",
+            "H100 numbers: C/W ~2,200 on NVLink, ~20,000 on 50 GB/s IB, so TP stays inside a node and DP batch is capped by the critical batch size",
+        ],
+        "links": [{"label": "CS336 assignment 2 (systems)", "url": "https://github.com/stanford-cs336/assignment2-systems"}],
+    },
+    {
         "id": "pt-mixed-precision",
         "type": "recall",
         "track": "pretraining",
-        "concept": "Memory & parallelism",
+        "concept": "Memory & precision",
         "title": "Mixed-precision training: fp16, bf16, fp8",
         "difficulty": "medium",
         "priority": 3,
@@ -1122,7 +1261,7 @@ $$(m + p - 1)(t_f + t_b).$$
         "id": "pt-zero-fsdp-comm",
         "type": "recall",
         "track": "pretraining",
-        "concept": "Memory & parallelism",
+        "concept": "Parallelism",
         "title": "FSDP / ZeRO-3: what moves when",
         "difficulty": "hard",
         "priority": 2,
@@ -1187,65 +1326,31 @@ $$(m + p - 1)(t_f + t_b).$$
         "links": [{"label": "Small-scale proxies for large-scale instabilities", "url": "https://arxiv.org/abs/2309.14322"}],
     },
     {
-        "id": "pt-mup",
-        "type": "intuition",
-        "track": "pretraining",
-        "concept": "Optimization & stability",
-        "title": "Invent μP for hyperparameter transfer",
-        "difficulty": "hard",
-        "priority": 2,
-        "prompt": r"""You tune the learning rate on a 50M-parameter model, but the best value is wrong for the 5B model (it diverges or trains too slowly). Propose a parametrization of initialization and per-layer learning rates such that the optimal hyperparameters stay fixed as width grows. What principle determines the scalings?""",
-        "answer": r"""**Principle** (Tensor Programs V, Yang et al. 2022): as width $n\to\infty$, every layer's activations should be $\Theta(1)$ at initialization and should *change* by $\Theta(1)$ per training step. If updates vanish with width, features freeze (the kernel regime); if they blow up, training diverges. If each layer's update scale is width-independent, the loss landscape seen by the optimizer is approximately width-independent, and so are the optimal hyperparameters.
-
-**What goes wrong in standard parametrization (SP) with Adam:** Adam normalizes, so each entry of $\Delta W$ has size $\sim\eta$. Then $\Delta W\,x$ sums $n$ correlated terms (after a step, $\Delta W$ is aligned with the inputs), so it grows like $\eta n$. The stable LR must shrink like $1/n$: the optimal LR drifts with width.
-
-**μP for Adam:**
-- **Hidden** ($n\times n$) matrices: init variance $\propto 1/\text{fan\_in}$ (as usual), **LR $\propto 1/\text{fan\_in}$**.
-- **Input embeddings:** $\Theta(1)$ init and LR.
-- **Output layer:** multiply logits by $1/n$ (or use init variance $1/n^2$), so logits do not grow as hidden features align with the readout.
-- **Attention:** scale logits by $1/d_{head}$ instead of $1/\sqrt{d_{head}}$, because $q$ and $k$ become correlated during training and their dot product grows like $d$, not $\sqrt d$.
-
-**μTransfer:** tune LR, init scale and output multiplier on a narrow proxy and reuse them at full width. Tensor Programs V tuned small proxies and transferred to GPT-3 6.7B, matching or beating the published model's numbers.
-
-**Caveats:** μP covers width only. Depth needs residual-branch scaling (depth-μP / CompleteP). Batch size, training duration and regularization hyperparameters do not transfer automatically.""",
-        "key_points": [
-            "goal: activations Theta(1) at init and Theta(1) feature updates per step at every width (maximal feature learning)",
-            "with Adam in standard parametrization, Delta W x grows ~ width (correlated sums), so the optimal LR shifts ~ 1/width",
-            "muP for Adam: hidden-matrix LR ~ 1/fan_in with init variance 1/fan_in; embeddings Theta(1); output logits multiplied by 1/width",
-            "attention logits scaled by 1/d_head instead of 1/sqrt(d_head)",
-            "muTransfer: tune on a narrow proxy and reuse HPs at large width; depth, batch size and duration need extra rules",
-        ],
-        "links": [{"label": "Tensor Programs V (μTransfer)", "url": "https://arxiv.org/abs/2203.03466"}],
-    },
-    {
         "id": "pt-wsd-annealing",
         "type": "intuition",
         "track": "pretraining",
-        "concept": "Optimization & stability",
-        "title": "Invent WSD schedules and data annealing",
+        "concept": "Data",
+        "title": "Invent mid-training: data annealing in the LR decay",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""With cosine decay you must fix the token budget up front, and a checkpoint taken halfway through a 2T-token cosine run is worse than a dedicated 1T-token run. Propose a schedule that lets you produce a good model at any budget and keep training later. Then: how would you exploit the end of training for data?""",
-        "answer": r"""**Warmup-Stable-Decay (WSD, "trapezoidal"):** warm up, hold the LR **constant** for most of training, then decay quickly (the last ~10-20% of steps) to near zero.
+        "prompt": r"""A WSD or cosine run ends with a short learning-rate decay in which the loss drops sharply and the final model takes shape (the schedule itself is covered in the dl track). Propose how to exploit that final phase for **data**. How could the same trick measure the value of a small candidate dataset far more cheaply than a scaling-law study? What can go wrong?""",
+        "answer": r"""**Idea: anneal on your best data.** During the decay the model consolidates whatever it is currently seeing; at low LR, recent data shapes the final weights most. So switch the mixture at the start of the decay: upsample curated math, code, textbook-quality and instruction-like text, and long-context documents. Llama 3 annealed on a mix that upsampled very high-quality sources over the final tokens, then averaged checkpoints from the annealing phase. It reported +24.0% on GSM8k and +6.4% on MATH validation for the 8B model, but negligible gains for 405B. MiniCPM and OLMo 2 ("mid-training", the Dolmino mix) use the same pattern. With WSD the decay branches off a stable checkpoint, so you can try several annealing mixes cheaply.
 
-- The stable phase has no built-in end, so it can be extended indefinitely.
-- Any stable checkpoint can be **cooled down** with a short decay branch to give a finished model at that budget. Training continues from the pre-decay checkpoint, so nothing is wasted.
-- Loss sits above cosine during the plateau, then drops sharply during the decay, matching or beating a cosine run of the same length (MiniCPM; Hägele et al. 2024, where a $1-\sqrt{\cdot}$ decay shape beat linear).
-- Scaling laws get cheap: one long stable run plus several short cooldowns gives final losses at many data budgets.
+**Measuring a dataset's value:** take a partially trained checkpoint, anneal it to zero LR on a mix that gives the candidate dataset a large share, and compare downstream evaluations with a control anneal on the default mix. Llama 3 annealed a 50%-trained 8B model over 40B tokens with 30% weight on the new dataset. That costs a small fraction of a pretraining run and is more efficient than scaling-law experiments for every small source.
 
-**Why the decay works:** at high LR the iterate bounces across a valley, held up by gradient noise (the "river valley" picture, Wen et al. 2024). Lowering the LR shrinks the noise term and the iterate settles to the valley floor, so the loss drops quickly. The stable phase makes progress *along* the valley.
-
-**Data annealing / mid-training:** the decay phase strongly shapes the final model, so upweight the highest-quality data there: curated math, code, textbooks, instruction-like and long-context data. Llama 3 annealed on upsampled high-quality sources at the end of pretraining and also used short annealing runs of a partially trained 8B model to measure the value of candidate datasets cheaply. OLMo 2 calls this "mid-training" (its Dolmino mix).
-
-**Caveat:** annealing on benchmark-like data inflates benchmark scores. Decontaminate it and judge on held-out evaluations.""",
+**What can go wrong**
+- **Benchmark leakage:** annealing on benchmark-like or benchmark-derived data inflates scores. Llama 3 kept benchmark training sets out of its annealing data. Decontaminate and judge on held-out evaluations.
+- **Narrowing:** a tiny, heavily repeated annealing set can overfit or degrade general ability. Keep a share of the default mix.
+- **Scale dependence:** gains measured on small models may vanish at large scale (Llama 3's 405B result).
+- **Order effects:** data seen only in the decay is learned differently from data spread through training, so annealing results rank datasets but do not exactly predict their value as pretraining data.""",
         "key_points": [
-            "WSD: warmup, long constant LR, short decay (~10-20% of steps) to near zero",
-            "any stable-phase checkpoint can be cooled down; training resumes from the pre-decay checkpoint, so the budget need not be fixed up front",
-            "loss drops sharply during the decay and matches cosine at equal compute; 1-sqrt decay works well; cheap scaling-law points from one run",
-            "decay reduces the gradient-noise term (river-valley picture), letting the iterate settle",
-            "annealing / mid-training: upweight high-quality data (math, code, curated) during the decay; also a cheap way to measure a dataset's value",
+            "the final LR decay disproportionately shapes the model, so switch the mixture there to upsample the highest-quality data (math, code, curated, long-context)",
+            "Llama 3 annealed on upsampled high-quality sources and averaged checkpoints; big GSM8k/MATH gains at 8B, negligible at 405B; also called mid-training (OLMo 2, MiniCPM)",
+            "cheap data valuation: anneal a partially trained checkpoint with the candidate data at a large share (Llama 3: 50%-trained 8B, 40B tokens, 30% weight) vs a control anneal",
+            "risks: benchmark leakage via benchmark-like annealing data (decontaminate, held-out evals), overfitting a small repeated set, gains that vanish at scale",
         ],
-        "links": [{"label": "MiniCPM (WSD)", "url": "https://arxiv.org/abs/2404.06395"},
+        "links": [{"label": "Llama 3 (annealing data)", "url": "https://arxiv.org/abs/2407.21783"},
+                  {"label": "MiniCPM (WSD)", "url": "https://arxiv.org/abs/2404.06395"},
                   {"label": "Hägele et al. 2024", "url": "https://arxiv.org/abs/2405.18392"}],
     },
     # ------------------------------------------------------------------ Data (concept)
@@ -1347,5 +1452,35 @@ Threshold (steepest point) $\approx (1/b)^{1/r} = 0.05^{0.2}\approx \mathbf{0.55
         ],
         "links": [{"label": "DoReMi", "url": "https://arxiv.org/abs/2305.10429"},
                   {"label": "Scaling Data-Constrained LMs", "url": "https://arxiv.org/abs/2305.16264"}],
+    },
+    {
+        "id": "pt-data-wall",
+        "type": "intuition",
+        "track": "pretraining",
+        "concept": "Data",
+        "title": "Invent a plan for running out of tokens",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/2305.16264",
+        "prompt": r"""Your compute budget calls for about 10T training tokens, but after quality filtering and deduplication you have only 2.5T unique high-quality tokens. Propose what to do and in what order, with the evidence for each lever. How should the model-size/data allocation change, and what are the risks?""",
+        "answer": r"""**1. Repeat.** Muennighoff et al. (2023, ~400 runs up to 9B params / 900B tokens) found that up to about **4 epochs** of repeated data give negligible loss change versus unique data. Value then decays: their fitted "half-life" of repeated tokens is about 15 repetitions (~16 epochs), and around 40 epochs repetition is worthless. 2.5T x 4 = 10T is right at the edge, so repeat high-quality sources more than low-quality ones.
+
+**2. Shift the allocation.** In their data-constrained scaling law, excess parameters lose value faster than repeated tokens ($R^*_N\approx5.3 < R^*_D\approx15.4$). So once data is limited, spend extra compute on **more epochs rather than a bigger model**, unlike Chinchilla's equal scaling.
+
+**3. Widen the pool.** Add code: filling up to 50% of the data with code showed no loss on natural-language tasks in the same study. Add multilingual data and other domains. Relax filters selectively: perplexity filtering paid off there, but each relaxed heuristic admits noise.
+
+**4. Synthetic data.** Rephrase web text into cleaner styles (WRAP), generate textbook- or QA-style data, or distill from a stronger model. Risks: homogenized style, generator errors and biases, benchmark leakage through the generator, and **model collapse**: recursive training on generated data loses the tails of the distribution (Shumailov et al. 2024). Keep real data in the mix and dedupe synthetic data against eval sets.
+
+**5. Spend data where it counts.** Upweight the best sources and anneal on them at the end of training; drop the lowest-value tokens rather than repeating everything uniformly.
+
+**Monitor:** held-out loss on *unseen* data (training loss hides memorization), memorization and verbatim-regurgitation rates, and downstream evals per epoch.""",
+        "key_points": [
+            "repeating data is nearly free up to ~4 epochs; value decays after (half-life ~15 repetitions, ~worthless by ~40 epochs) (Muennighoff et al. 2023)",
+            "under a data constraint, allocate extra compute to more epochs rather than more parameters (excess parameters decay faster than repeated tokens)",
+            "widen the pool: code (up to ~50% without hurting NL tasks), multilingual, selectively relaxed filters",
+            "synthetic data (rephrasing, textbook/QA generation, distillation) with risks: homogenization, generator errors, eval leakage, model collapse",
+            "repeat the highest-quality sources more and monitor held-out loss on unseen data plus memorization",
+        ],
+        "links": [{"label": "Scaling Data-Constrained LMs", "url": "https://arxiv.org/abs/2305.16264"}],
     },
 ]

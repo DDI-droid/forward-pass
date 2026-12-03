@@ -1,6 +1,25 @@
 # Graphs & GNNs track, expansion: node embeddings, knowledge graphs, heterogeneous graphs, GIN/readout,
 # edge features, scalability, symmetry, algorithmic reasoning. Complements content_src/graphs.py.
 
+_RAISES = r"""
+def _raises(fn, exc=Exception):
+    try:
+        fn()
+    except exc:
+        return True
+    except Exception:
+        return False
+    return False
+"""
+
+_ADJ = r"""
+def _adj(n, edges, w=None):
+    A = np.zeros((n, n))
+    for k, (u, v) in enumerate(edges):
+        A[u, v] = A[v, u] = 1.0 if w is None else w[k]
+    return A
+"""
+
 ITEMS = [
     # ================================================================== code
     {
@@ -108,6 +127,7 @@ node2vec_probs(np.array([[0,1,1,0],[1,0,1,1],[1,1,0,0],[0,1,0,0]]), 0, 1, 2.0, 0
 - **Return parameter $p$:** low $p$ makes the walk backtrack and stay local; high $p$ discourages revisiting.
 - **In-out parameter $q$:** $q > 1$ keeps the walk near $t$ (**BFS-like**), giving embeddings that reflect local structure and **structural equivalence** (roles such as hubs or bridges). $q < 1$ pushes the walk outward (**DFS-like**), giving embeddings that reflect **homophily** and community membership.
 - $p = q = 1$ recovers DeepWalk (second visible test).
+- In the paper's Les Misérables example, $q = 0.5$ coloured communities and $q = 2$ coloured structural roles. Windowed co-occurrence still mixes in proximity, so for pure role similarity methods like struc2vec compare degree sequences across neighbourhoods directly.
 
 **Implementation.** Transitions depend on the previous node, so the walk is a Markov chain on **edges**. node2vec precomputes alias tables per directed edge $(t, v)$ for $O(1)$ sampling, at $O(\sum_v \deg(v)^2)$ memory. That is the method's scaling bottleneck on high-degree graphs; rejection sampling avoids it.""",
         "links": [{"label": "Grover & Leskovec 2016 (node2vec)", "url": "https://arxiv.org/abs/1607.00653"}],
@@ -223,6 +243,7 @@ rgcn_layer(np.array([[1.], [3.], [5.]]), [(0, 0, 2), (1, 0, 2), (1, 1, 0)],
 **Parameter explosion.** With $R$ relations there are $R\,F\,F_\text{out}$ weights, and rare relations overfit. R-GCN therefore uses:
 - **Basis decomposition** $W_r = \sum_b a_{rb}V_b$ (hidden test): $B$ shared bases plus $R\times B$ coefficients.
 - **Block-diagonal** $W_r$.
+- Scale check: 1,000 relations with $200\times200$ matrices is 40M weights per layer; $B = 30$ bases cost $30\cdot200^2 + 1000\cdot30 \approx 1.23$M, and a rare relation fits only 30 coefficients. Too few bases blur relations, too many overfit again; tune $B$ on validation MRR. CompGCN instead composes entity and relation embeddings (subtraction, multiplication, circular correlation) with shared weights.
 
 **Uses.** R-GCN serves as an entity-classification model, and as the encoder for link prediction with a DistMult decoder $s(h, r, t) = \langle e_h, w_r, e_t\rangle$.
 
@@ -414,7 +435,7 @@ sample_counts([[1, 2, 3], [0, 4], [0], [0], [1]], [0], [2, 2])
         "answer": r"""A breadth-first expansion that keeps the frontier as a set, so nodes reached twice in the same hop are expanded once. Cost $O(\sum_\ell |F_{\ell-1}|\,s_\ell)$ after pre-sorting the adjacency.
 
 **Why this matters.** Without sampling, an $L$-layer GNN's output for $B$ targets depends on their whole $L$-hop neighbourhood, which can approach the full graph ("neighbor explosion"). With fanouts $s_\ell$ the computation tree has at most $B\prod_{k\le\ell}s_k$ nodes at hop $\ell$:
-- $B = 1024$, fanouts $(25, 10)$: up to $1024 + 25{,}600 + 256{,}000$ nodes.
+- $B = 1024$, fanouts $(25, 10)$: up to $1024 + 25{,}600 + 256{,}000$ nodes. With $B = 512$: $512(1 + 25 + 250) = 141{,}312$ nodes and $140{,}800$ sampled edges; a third hop with fanout 10 pushes it to about 1.4M.
 - Real counts are lower because frontiers overlap. Deduplication (this function) is what real samplers exploit.
 - The feature-loading volume, `n_unique`, usually dominates wall-clock time, not FLOPs.
 
@@ -424,6 +445,288 @@ sample_counts([[1, 2, 3], [0, 4], [0], [0], [1]], [0], [2, 2])
 - At inference, compute layer by layer over all nodes with full neighbourhoods instead of sampling per target.
 - Alternatives that avoid exponential growth: layer-wise sampling (FastGCN, LADIES), subgraph sampling (Cluster-GCN, GraphSAINT), and precomputed propagation (SGC, SIGN).""",
         "links": [{"label": "Hamilton et al. 2017 (GraphSAGE)", "url": "https://arxiv.org/abs/1706.02216"}],
+    },
+    {
+        "id": "gnn2-link-heuristics",
+        "type": "code",
+        "track": "graphs",
+        "concept": "Link prediction",
+        "title": "Link-prediction heuristics: common neighbours to Katz",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://www.cs.mcgill.ca/~wlh/grl_book/files/GRL_Book.pdf",
+        "prompt": r"""Score candidate links with classic neighbourhood-overlap heuristics.
+
+Signature: `link_scores(A, pairs, method, beta=0.1) -> ndarray`
+- `A`: `(N, N)` symmetric 0/1 adjacency, zero diagonal. `pairs`: list of `(u, v)` with `u != v`. Return one float score per pair.
+- With $\Gamma(u)$ the neighbour set and $d_w = |\Gamma(w)|$:
+  - `"cn"`: $|\Gamma(u)\cap\Gamma(v)|$
+  - `"jaccard"`: $|\Gamma(u)\cap\Gamma(v)| / |\Gamma(u)\cup\Gamma(v)|$ (0 if the union is empty)
+  - `"adamic_adar"`: $\sum_{w\in\Gamma(u)\cap\Gamma(v)} 1/\log d_w$
+  - `"resource_allocation"`: $\sum_{w\in\Gamma(u)\cap\Gamma(v)} 1/d_w$
+  - `"katz"`: $S = \sum_{\ell\ge1}\beta^\ell A^\ell = (I - \beta A)^{-1} - I$, score $S_{uv}$. Raise `ValueError` if $\beta \ge 1/\lambda_{\max}(A)$ (the series diverges).
+- Any other `method` raises `ValueError`.
+
+**Example** (edges 0-1, 0-2, 1-2, 1-3, 2-3, 3-4; the harness provides it as `G5`):
+```
+link_scores(G5, [(0, 3), (0, 4), (1, 2)], "cn")           ->  [2., 0., 2.]
+link_scores(G5, [(0, 3), (0, 4), (1, 2)], "adamic_adar")  ->  [1.82047845, 0., 2.35293427]
+```""",
+        "starter": "def link_scores(A, pairs, method, beta=0.1):\n    import numpy as np\n    pass\n",
+        "solution": '''def link_scores(A, pairs, method, beta=0.1):
+    import numpy as np
+    A = np.asarray(A, dtype=float)
+    N = A.shape[0]
+    deg = A.sum(axis=1)
+    if method == "katz":
+        lmax = np.linalg.eigvalsh(A).max()
+        if beta * lmax >= 1:
+            raise ValueError("beta must be < 1/lambda_max")
+        S = np.linalg.inv(np.eye(N) - beta * A) - np.eye(N)
+        return np.array([S[u, v] for u, v in pairs], dtype=float)
+    if method not in ("cn", "jaccard", "adamic_adar", "resource_allocation"):
+        raise ValueError(method)
+    out = []
+    for u, v in pairs:
+        nu, nv = A[u] > 0, A[v] > 0
+        common = np.nonzero(nu & nv)[0]
+        if method == "cn":
+            s = float(len(common))
+        elif method == "jaccard":
+            union = int(np.sum(nu | nv))
+            s = len(common) / union if union else 0.0
+        elif method == "adamic_adar":
+            s = float(np.sum(1.0 / np.log(deg[common])))
+        else:
+            s = float(np.sum(1.0 / deg[common]))
+        out.append(s)
+    return np.array(out, dtype=float)
+''',
+        "setup": _RAISES + _ADJ + '''
+G5 = _adj(5, [(0, 1), (0, 2), (1, 2), (1, 3), (2, 3), (3, 4)])
+_P4 = [(0, 3), (0, 4), (1, 2), (2, 4)]
+
+def _katz_series(A, b, L=300):
+    S = np.zeros_like(A); P = np.eye(len(A))
+    for _ in range(L):
+        P = b * (P @ A); S = S + P
+    return S
+
+def _katz_rand():
+    M = (np.random.rand(9, 9) < 0.35).astype(float)
+    A = np.triu(M, 1); A = A + A.T
+    b = 0.5 / max(np.linalg.eigvalsh(A).max(), 1e-9)
+    pr = [(i, j) for i in range(9) for j in range(9) if i != j]
+    S = _katz_series(A, b)
+    return bool(np.allclose(link_scores(A, pr, "katz", beta=b), [S[i, j] for i, j in pr]))
+''',
+        "tests": [
+            {"call": "link_scores(G5, [(0, 3), (0, 4), (1, 2)], 'cn')", "expect": "np.array([2., 0., 2.])"},
+            {"call": "link_scores(G5, [(0, 3), (0, 4), (1, 2)], 'adamic_adar')", "expect": "np.array([1.8204784532536746, 0., 2.352934267515801])", "tol": 1e-9},
+            {"call": "link_scores(G5, _P4, 'jaccard')", "expect": "np.array([2/3, 0., 0.5, 1/3])", "tol": 1e-12, "hidden": True},
+            {"call": "link_scores(G5, _P4, 'resource_allocation')", "expect": "np.array([2/3, 0., 5/6, 1/3])", "tol": 1e-12, "hidden": True},
+            {"call": "link_scores(G5, _P4, 'katz', beta=0.25)", "expect": "np.array([0.27118644067796593, 0.06779661016949148, 0.616949152542373, 0.13559322033898297])", "tol": 1e-9, "hidden": True},
+            {"call": "_katz_rand()", "expect": "True", "hidden": True},
+            {"call": "link_scores(np.zeros((3, 3)), [(0, 1)], 'jaccard')", "expect": "np.array([0.])", "hidden": True},
+            {"call": "[_raises(lambda: link_scores(G5, [(0, 3)], 'katz', beta=0.4), ValueError), _raises(lambda: link_scores(G5, [(0, 3)], 'pagerank'), ValueError)]", "expect": "[True, True]", "hidden": True},
+        ],
+        "answer": r"""**Mechanics.** Boolean neighbour masks give $\Gamma(u)\cap\Gamma(v)$ in $O(N)$ per pair ($O(d_u + d_v)$ with sorted adjacency lists). Katz needs one $N\times N$ solve (or a truncated power series / a few sparse matvecs per source node in practice).
+
+**What each one assumes.**
+- **Common neighbours**: triadic closure; biased toward hubs.
+- **Jaccard**: normalizes by neighbourhood size.
+- **Adamic-Adar / resource allocation**: a shared neighbour is stronger evidence if it is *rare*; a hub that knows everyone says little. RA ($1/d_w$) discounts hubs more than AA ($1/\log d_w$) and is often the best of the local scores. The common neighbours always have $d_w \ge 2$, so $\log d_w > 0$.
+- **Katz**: counts all paths, with length-$\ell$ paths down-weighted by $\beta^\ell$. Converges only for $\beta < 1/\lambda_{\max}$; it is still strongly degree-biased ($S_{uv}$ grows with $d_ud_v$), which normalized variants (Leicht-Holme-Newman, which divides by the expected path count under a configuration model) correct.
+
+**Why they matter for GNNs.** These scores are **pairwise** features: a node-wise GNN encoder with a dot-product decoder cannot compute "number of common neighbours" in general (automorphic nodes get identical embeddings). That is why heuristics are strong baselines on OGB link-prediction benchmarks, and why SEAL (labeling tricks on the enclosing subgraph), NBFNet and Neo-GNN/BUDDY-style models inject such structure explicitly.
+
+**Pitfalls:** compute the heuristics on the training graph only (the held-out edge must not be in `A`); Jaccard with empty neighbourhoods; Katz with $\beta$ beyond the radius of convergence silently gives garbage from the matrix inverse (negative or huge scores).""",
+        "links": [
+            {"label": "Hamilton, Graph Representation Learning (ch. 2)", "url": "https://www.cs.mcgill.ca/~wlh/grl_book/"},
+        ],
+    },
+    {
+        "id": "gnn2-rw-structural-enc",
+        "type": "code",
+        "track": "graphs",
+        "concept": "Graph transformers",
+        "title": "Random-walk structural encodings (RWSE)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/2110.07875",
+        "prompt": r"""Random-walk structural encodings give each node the return probabilities of a random walk:
+$$p_i = \big[(RW)_{ii},\ (RW^2)_{ii},\ \dots,\ (RW^K)_{ii}\big],\qquad RW = D^{-1}A .$$
+
+Signature: `rwse(A, K) -> ndarray of shape (N, K)`
+- `A`: `(N, N)` symmetric non-negative weighted adjacency, zero diagonal; the walk moves $i\to j$ with probability $A_{ij}/\sum_kA_{ik}$.
+- Column $k-1$ holds $(RW^k)_{ii}$ for $k = 1..K$. Isolated nodes get an all-zero row (no NaN).
+
+**Example** (two disjoint triangles vs a 6-cycle; 1-WL cannot tell these graphs apart)
+```
+rwse(two_triangles, 3)[0]  ->  [0., 0.5, 0.25]
+rwse(cycle6, 3)[0]         ->  [0., 0.5, 0.  ]
+```""",
+        "starter": "def rwse(A, K):\n    import numpy as np\n    pass\n",
+        "solution": '''def rwse(A, K):
+    import numpy as np
+    A = np.asarray(A, dtype=float)
+    N = A.shape[0]
+    deg = A.sum(axis=1, keepdims=True)
+    P = np.divide(A, deg, out=np.zeros_like(A), where=deg > 0)
+    out = np.zeros((N, K))
+    M = np.eye(N)
+    for k in range(K):
+        M = M @ P
+        out[:, k] = np.diag(M)
+    return out
+''',
+        "setup": _ADJ + '''
+import itertools as _it
+two_triangles = _adj(6, [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)])
+cycle6 = _adj(6, [(i, (i + 1) % 6) for i in range(6)])
+
+def _rw_brute(A, K):
+    n = len(A); out = np.zeros((n, K))
+    for i in range(n):
+        if A[i].sum() == 0:
+            continue
+        for k in range(1, K + 1):
+            tot = 0.0
+            for path in _it.product(range(n), repeat=k - 1):
+                seq = (i,) + path + (i,); p = 1.0
+                for a, b in zip(seq[:-1], seq[1:]):
+                    p *= A[a, b] / A[a].sum()
+                tot += p
+            out[i, k - 1] = tot
+    return out
+
+def _rw_rand():
+    W = np.random.rand(5, 5) * (np.random.rand(5, 5) < 0.6)
+    A = np.triu(W, 1); A = A + A.T
+    return bool(np.allclose(rwse(A, 4), _rw_brute(A, 4)))
+
+def _rw_perm():
+    A = _adj(7, [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (4, 5), (5, 6)])
+    p = np.random.permutation(7)
+    return bool(np.allclose(rwse(A, 5)[p], rwse(A[p][:, p], 5)))
+''',
+        "tests": [
+            {"call": "rwse(two_triangles, 3)[0]", "expect": "np.array([0., 0.5, 0.25])"},
+            {"call": "rwse(cycle6, 3)[0]", "expect": "np.array([0., 0.5, 0.])"},
+            {"call": "rwse(_adj(5, [(0, 1), (0, 2), (0, 3)]), 4)", "expect": "np.array([[0., 1., 0., 1.], [0., 1/3, 0., 1/3], [0., 1/3, 0., 1/3], [0., 1/3, 0., 1/3], [0., 0., 0., 0.]])", "tol": 1e-12, "hidden": True},
+            {"call": "rwse(_adj(4, [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2)], [1., 2., 1., 3., 0.5]), 3)", "expect": "np.array([[0.0, 0.58994708994709, 0.08994708994708994], [0.0, 0.455026455026455, 0.042328042328042326], [0.0, 0.46825396825396826, 0.08994708994708994], [0.0, 0.5714285714285714, 0.047619047619047616]])", "tol": 1e-9, "hidden": True},
+            {"call": "_rw_rand()", "expect": "True", "hidden": True},
+            {"call": "_rw_perm()", "expect": "True", "hidden": True},
+        ],
+        "answer": r"""**Computation.** Row-normalize $A$, take powers by repeated multiplication and read the diagonals: $O(KN^3)$ dense, or $O(K|E|)$ per node with sparse walks / sampling. $(RW^k)_{ii}$ is the probability that a $k$-step walk from $i$ returns to $i$. Note $\mathrm{diag}\big((D^{-1/2}AD^{-1/2})^k\big)$ is identical (a diagonal similarity transform does not change diagonals), so either normalization works.
+
+**What it encodes.** Odd-$k$ entries are nonzero only if $i$ lies on an odd cycle: $k = 3$ detects triangles, $k = 2$ reflects degree structure ($\sum_j 1/(d_id_j)$ over neighbours). In the example, two triangles and $C_6$ are both 2-regular on 6 nodes, so 1-WL (and any plain MPNN) gives every node the same colour, but RWSE separates them at $k = 3$.
+
+**Why it is popular as a PE.** Unlike Laplacian eigenvectors, RWSE has **no sign or basis ambiguity**: it is a permutation-equivariant function of the graph (hidden test), stable, and cheap for small $K$ (typically 16-20). It is a *structural* encoding: automorphic or structurally identical nodes get the same vector, so it does not give absolute position the way LapPE does. GPS and LSPE (Dwivedi et al.) use RWSE as the default encoding for molecular benchmarks.
+
+**Pitfalls:** dividing by zero degree; off-by-one (including $k = 0$, which is all ones); counting walks with $A^k$ instead of probabilities (scale then depends on degree).""",
+        "links": [
+            {"label": "Dwivedi et al. 2021 (LSPE, RWSE)", "url": "https://arxiv.org/abs/2110.07875"},
+            {"label": "Rampasek et al. 2022 (GPS recipe)", "url": "https://arxiv.org/abs/2205.12454"},
+        ],
+    },
+    {
+        "id": "gnn2-spectral-bipartition",
+        "type": "code",
+        "track": "graphs",
+        "concept": "Graph algorithms",
+        "title": "Spectral bipartition and normalized cut",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://courses.cs.washington.edu/courses/cse547/21sp/homeworks/hw3.pdf",
+        "prompt": r"""Split a connected weighted graph into two clusters with normalized spectral clustering.
+
+Signature: `spectral_bipartition(A) -> (labels, ncut)`
+1. $L_\text{sym} = I - D^{-1/2}AD^{-1/2}$ ($D$ = weighted degrees; all degrees are positive).
+2. Take the eigenvector $v$ of the **second-smallest** eigenvalue of $L_\text{sym}$ and set $y = D^{-1/2}v$.
+3. `labels[i] = 1` if $y_i > 0$ else 0; then flip all labels if needed so that `labels[0] == 0`.
+4. Return the int array `labels` and the normalized cut of that split as a float:
+$$\mathrm{NCut}(S, \bar S) = \frac{\mathrm{cut}(S, \bar S)}{\mathrm{vol}(S)} + \frac{\mathrm{cut}(S, \bar S)}{\mathrm{vol}(\bar S)},\qquad \mathrm{vol}(S) = \sum_{i\in S}d_i .$$
+
+**Example** (two triangles joined by the edge 2-3; the harness provides `barbell`)
+```
+spectral_bipartition(barbell)  ->  (array([0, 0, 0, 1, 1, 1]), 0.2857142857)   # 1/7 + 1/7
+```""",
+        "starter": "def spectral_bipartition(A):\n    import numpy as np\n    pass\n",
+        "solution": '''def spectral_bipartition(A):
+    import numpy as np
+    A = np.asarray(A, dtype=float)
+    d = A.sum(axis=1)
+    dis = 1.0 / np.sqrt(d)
+    L = np.eye(len(d)) - dis[:, None] * A * dis[None, :]
+    w, V = np.linalg.eigh(L)
+    y = dis * V[:, 1]
+    labels = (y > 0).astype(int)
+    if labels[0] == 1:
+        labels = 1 - labels
+    S = labels == 0
+    cut = A[S][:, ~S].sum()
+    ncut = cut / d[S].sum() + cut / d[~S].sum()
+    return labels, float(ncut)
+''',
+        "setup": _ADJ + '''
+import itertools as _it
+barbell = _adj(6, [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (2, 3)])
+_G7 = np.array([[0, 2, 2, 1, 1, 0, 0], [2, 0, 3, 2, 3, 2, 2], [2, 3, 0, 2, 2, 3, 1], [1, 2, 2, 0, 3, 2, 0], [1, 3, 2, 3, 0, 3, 0], [0, 2, 3, 2, 3, 0, 0], [0, 2, 1, 0, 0, 0, 0]], dtype=float)
+
+def _rw_split(A):
+    P = A / A.sum(1, keepdims=True)
+    w, V = np.linalg.eig(P)
+    f = V[:, np.argsort(-w.real)[1]].real
+    lab = (f > 0).astype(int)
+    return 1 - lab if lab[0] else lab
+
+def _ncut_brute(A):
+    n = len(A); d = A.sum(1); best = 1e9
+    for r in range(1, n):
+        for c in _it.combinations(range(n), r):
+            S = np.zeros(n, bool); S[list(c)] = True
+            cut = A[S][:, ~S].sum()
+            best = min(best, cut / d[S].sum() + cut / d[~S].sum())
+    return best
+
+def _blocks():
+    rng = np.random.default_rng(1)
+    B = np.zeros((8, 8))
+    for i in range(8):
+        for j in range(i + 1, 8):
+            same = (i < 4) == (j < 4)
+            B[i, j] = B[j, i] = rng.uniform(0.6, 1.0) if same else (rng.uniform(0, 0.15) if rng.random() < 0.5 else 0.0)
+    p = rng.permutation(8)
+    return B[p][:, p]
+
+def _sb_blocks():
+    A = _blocks()
+    lab, nc = spectral_bipartition(A)
+    S = lab == 0; d = A.sum(1); cut = A[S][:, ~S].sum()
+    return [lab.tolist(), bool(abs(nc - _ncut_brute(A)) < 1e-12), bool(abs(nc - (cut / d[S].sum() + cut / d[~S].sum())) < 1e-12)]
+''',
+        "tests": [
+            {"call": "spectral_bipartition(barbell)", "expect": "(np.array([0, 0, 0, 1, 1, 1]), 2/7)", "tol": 1e-12},
+            {"call": "spectral_bipartition(_adj(6, [(i, i + 1) for i in range(5)]))", "expect": "(np.array([0, 0, 0, 1, 1, 1]), 0.4)", "tol": 1e-12},
+            {"call": "_sb_blocks()", "expect": "[[0, 1, 1, 1, 1, 0, 0, 0], True, True]", "hidden": True},
+            {"call": "spectral_bipartition(_adj(5, [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 2)], [5., 5., 5., 0.2, 5., 5.]))[0]", "expect": "np.array([0, 0, 0, 1, 1])", "hidden": True},
+            {"call": "spectral_bipartition(_adj(4, [(0, 1), (1, 2), (2, 3), (3, 0)], [1., 9., 1., 9.]))", "expect": "(np.array([0, 1, 1, 0]), 0.2)", "tol": 1e-12, "hidden": True},
+            {"call": "[spectral_bipartition(_G7)[0].tolist(), _rw_split(_G7).tolist()]", "expect": "[[0, 0, 0, 1, 1, 1, 0], [0, 0, 0, 1, 1, 1, 0]]", "hidden": True},
+        ],
+        "answer": r"""**Why the second eigenvector.** For an indicator-like vector $f$, $f^\top Lf = \tfrac12\sum_{ij}A_{ij}(f_i - f_j)^2$ counts cut weight. Minimizing NCut exactly is NP-hard; relaxing the discrete indicator to real $f$ with $f^\top D\mathbf 1 = 0$ and $f^\top Df = \mathrm{vol}(V)$ gives the generalized eigenproblem $Lf = \lambda Df$. With $f = D^{-1/2}v$ this is $L_\text{sym}v = \lambda v$; the smallest eigenvector ($v \propto D^{1/2}\mathbf 1$, eigenvalue 0) is the trivial constant split, so the answer is the second one (the Fiedler direction). Rounding by sign gives the partition (the positive rescale $D^{-1/2}$ never changes a sign, so it matters only for the next step); sweeping thresholds over sorted $y$ and keeping the best NCut is a common refinement.
+
+**Guarantee and failure modes.** Cheeger's inequality ties the spectral gap to the best conductance: $\lambda_2/2 \le \phi(G) \le \sqrt{2\lambda_2}$, so a small $\lambda_2$ certifies a bottleneck. The relaxation can be far from optimal on adversarial graphs (e.g. long paths with attached structures, "cockroach" graphs). Unnormalized $L$ relaxes RatioCut ($|S|$ instead of $\mathrm{vol}(S)$) and tends to cut off small sets when degrees vary.
+
+**Cost.** One sparse eigensolve (Lanczos/LOBPCG) for the bottom eigenvectors, near-linear in $|E|$ per iteration. For $k$ clusters, embed with the bottom $k$ eigenvectors (row-normalized) and run k-means (Ng-Jordan-Weiss).
+
+**Connections:** the same low-frequency eigenvectors are Laplacian positional encodings for graph transformers; GCN propagation is a low-pass filter on this spectrum; label propagation and PageRank are smooth functions over the same geometry.
+
+**Pitfalls:** taking eigenvector 0; using `eig` instead of `eigh` (unsorted, complex); forgetting the canonical sign flip; using $|S|$ in the NCut denominator.""",
+        "links": [
+            {"label": "UW CSE547 HW3 (spectral clustering)", "url": "https://courses.cs.washington.edu/courses/cse547/21sp/homeworks/hw3.pdf"},
+            {"label": "Hamilton, Graph Representation Learning (sec. 2.3)", "url": "https://www.cs.mcgill.ca/~wlh/grl_book/"},
+        ],
     },
     # ================================================================== recall / math / intuition / puzzle
     {
@@ -461,42 +764,6 @@ Choose a GNN when you need features, inductiveness, or end-to-end task supervisi
             "GNNs are 1-WL bounded and give automorphic nodes identical embeddings; shallow embeddings encode position/identity",
             "shallow still good for featureless fixed node sets (recsys IDs), proximity link prediction, positional features",
         ],
-    },
-    {
-        "id": "gnn2-node2vec-pq",
-        "type": "recall",
-        "track": "graphs",
-        "concept": "Node embeddings",
-        "title": "node2vec: what p and q do",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""In node2vec, what do the return parameter $p$ and the in-out parameter $q$ control? Which settings give BFS-like vs DFS-like walks, and which notion of node similarity does each capture? What does the second-order walk cost?""",
-        "answer": r"""After moving $t\to v$, node2vec weights each neighbour $x$ of $v$ by $\alpha\cdot w_{vx}$:
-- $\alpha = 1/p$ if $x = t$ (return);
-- $\alpha = 1$ if $x$ is adjacent to $t$ (stays at distance 1 from $t$);
-- $\alpha = 1/q$ if $x$ is two hops from $t$ (moves outward).
-
-**$p$** controls backtracking. A small $p$ keeps the walk local; a large $p$ discourages revisiting and reduces redundant samples.
-
-**$q$** controls how far the walk explores:
-- **$q > 1$, BFS-like.** The walk stays near $t$ and samples the local neighbourhood thoroughly. Embeddings capture **structural equivalence**: nodes with similar roles (hubs, bridges, periphery) look alike even if far apart.
-- **$q < 1$, DFS-like.** The walk moves outward and covers a larger region. Embeddings capture **homophily**: nodes in the same community look alike.
-
-In the paper's Les Misérables example, $q = 0.5$ coloured communities and $q = 2$ coloured structural roles.
-
-$p = q = 1$ recovers DeepWalk. Because the walk itself is the inductive bias, tuning $p$ and $q$ on validation data is how you choose between these notions of similarity.
-
-**Cost.** The walk is a Markov chain on directed edges, since transitions depend on the previous node. Alias tables per edge give $O(1)$ sampling but $O(\sum_v\deg(v)^2)$ preprocessing and memory, which is a problem on graphs with high-degree hubs. Rejection sampling avoids the tables.
-
-**Caveat.** Windowed co-occurrence still mixes in proximity. For pure role similarity, methods such as struc2vec compare degree sequences across neighbourhoods directly.""",
-        "key_points": [
-            "weights after t->v: 1/p to return to t, 1 to neighbours of t, 1/q to nodes two hops from t",
-            "p controls backtracking (low p = local, high p = less revisiting)",
-            "q > 1: BFS-like, local, captures structural equivalence (roles)",
-            "q < 1: DFS-like, outward, captures homophily (communities); p = q = 1 is DeepWalk",
-            "second-order walk = Markov chain on edges; alias tables cost O(sum deg^2) memory",
-        ],
-        "links": [{"label": "Grover & Leskovec 2016 (node2vec)", "url": "https://arxiv.org/abs/1607.00653"}],
     },
     {
         "id": "gnn2-kg-embeddings",
@@ -568,40 +835,6 @@ $p = q = 1$ recovers DeepWalk. Because the walk itself is the inductive bias, tu
             "HAN: node-level attention within metapath neighbourhoods + semantic-level attention over metapaths; needs hand-chosen metapaths",
             "HGT: type-dependent Q/K/V and relation-dependent attention; learns implicit metapaths, temporal encoding, HGSampling",
             "pitfalls: differing/missing features per type, relation imbalance, add reverse edges, reverse-edge leakage in link prediction",
-        ],
-    },
-    {
-        "id": "gnn2-invent-basis-decomp",
-        "type": "intuition",
-        "track": "graphs",
-        "concept": "Heterogeneous graphs",
-        "title": "Invent R-GCN basis decomposition",
-        "difficulty": "medium",
-        "priority": 1,
-        "prompt": r"""You train an R-GCN on a knowledge graph with 1,000 relation types and 200-dimensional hidden states. Each relation has its own $200\times200$ weight matrix. Many relations have only a handful of edges, and the model overfits badly. Propose a parameterization that fixes this, give its parameter count, and discuss the trade-offs and alternatives.""",
-        "answer": r"""**Problem.** $1000\times 200^2 = 40\text{M}$ weights per layer, and a rare relation's matrix is fit from a few edges. Relations need to **share statistical strength**.
-
-**Basis decomposition.** Let every relation's matrix be a combination of $B$ shared bases:
-$$W_r = \sum_{b=1}^B a_{rb}\,V_b .$$
-Parameters: $B\cdot d^2 + R\cdot B$. With $B = 30$ that is $1.2\text{M} + 30\text{k}$, instead of 40M. Rare relations only learn 30 coefficients and reuse bases shaped by frequent relations. This is a low-rank factorization of the $R\times d\times d$ weight tensor along the relation mode. Compute efficiently by transforming once per basis ($XV_b$) and mixing with $a_{rb}$.
-
-**Block-diagonal decomposition.** $W_r = \mathrm{diag}(Q_{r1},\dots,Q_{rk})$ with small blocks, giving $R\,d^2/k$ parameters. It assumes the latent features group into independent blocks, which is a sparsity prior rather than sharing.
-
-**Alternatives:**
-- Diagonal $W_r$ (DistMult-style): only $d$ parameters per relation.
-- Relation embeddings composed with entity embeddings: CompGCN uses $\phi(h, r)$ = subtraction, multiplication or circular correlation, with weights shared per edge direction.
-- A hypernetwork that generates $W_r$ from a relation embedding.
-
-**Trade-offs.**
-- Too few bases make relations indistinguishable; too many reintroduce overfitting.
-- Block-diagonal loses interactions across blocks.
-- All of these are inductive biases that work when relations are related (e.g. "born in" and "lives in"). Tune $B$ on validation MRR.""",
-        "key_points": [
-            "per-relation full matrices = R d^2 parameters; rare relations overfit, need parameter sharing",
-            "basis decomposition W_r = sum_b a_rb V_b: B d^2 + R B parameters, rare relations reuse shared bases",
-            "block-diagonal decomposition: R d^2/k parameters, assumes independent feature blocks",
-            "alternatives: diagonal W_r (DistMult), CompGCN relation-entity composition, hypernetworks",
-            "trade-off: too few bases blur relations, too many overfit; tune B",
         ],
     },
     {
@@ -710,26 +943,162 @@ Laplacian eigenvector encodings are equivariant only up to sign and basis choice
         ],
     },
     {
-        "id": "gnn2-fanout-puzzle",
+        "id": "gnn2-heterophily",
+        "type": "recall",
+        "track": "graphs",
+        "concept": "Failure modes",
+        "title": "Heterophily: when neighbour averaging hurts",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/2006.11468",
+        "prompt": r"""Define edge homophily. Why do GCN-style models degrade on heterophilous graphs, and is low homophily always harmful? Describe designs that cope (H2GCN's three, and signed or learned-polynomial filters), and the main evaluation caveat of the classic heterophily benchmarks.""",
+        "answer": r"""**Homophily.** Edge homophily $h = |\{(u, v)\in E : y_u = y_v\}|/|E|$; node homophily averages each node's same-label neighbour fraction; class-adjusted variants correct for imbalance (with $C$ balanced classes, random edges already give $h \approx 1/C$). Citation graphs like Cora have $h \approx 0.8$; WebKB (Texas, Wisconsin, Cornell), Actor, Chameleon and Squirrel are around 0.1-0.3.
+
+**Why GCN degrades.** Its layer averages a node with its neighbours (self-loops included): a fixed **low-pass** filter. When most neighbours carry other labels, the average pulls a node's representation toward other classes and washes out its own features; on several heterophilous benchmarks a plain MLP beats GCN.
+
+**Not always harmful** (Ma et al. 2022): what matters is whether the neighbour label *distribution* is informative and consistent per class. In a bipartite "class A links only to class B" graph, aggregation is very informative despite $h = 0$; the bad case is when neighbourhoods are random mixtures.
+
+**Designs that cope:**
+- H2GCN: (1) separate ego and neighbour embeddings (no self-loop mixing; concatenate $h_v$ with the aggregate), (2) use higher-order neighbourhoods (2-hop neighbours are often same-label, e.g. in bipartite-like graphs), (3) combine intermediate representations from all layers.
+- Learned or signed filters: GPR-GNN learns polynomial coefficients that can be negative (high-pass), FAGCN uses signed attention, so the model can *subtract* neighbours.
+- LINKX-style models: MLPs on adjacency rows plus features, cheap and strong.
+
+**Evaluation caveat** (Platonov et al. 2023): Squirrel and Chameleon contain many duplicate nodes, so train/test leak; the WebKB sets have a few hundred nodes and huge variance. On cleaned, larger heterophilous datasets, standard GNNs with separate ego/neighbour weights and residuals are competitive with specialized models.""",
+        "key_points": [
+            "edge homophily h = fraction of edges joining same-label nodes (Cora ≈ 0.8; WebKB/Chameleon/Squirrel ≈ 0.1-0.3)",
+            "GCN is a low-pass filter averaging self with mostly other-label neighbours, washing out own features; MLP can beat it",
+            "low homophily is not always harmful: consistent per-class neighbour distributions (e.g. bipartite) remain informative",
+            "H2GCN: separate ego/neighbour embeddings, higher-order (2-hop) neighbourhoods, combine intermediate layers",
+            "signed/learned filters (GPR-GNN, FAGCN) allow high-pass behaviour",
+            "benchmark caveat: duplicates leak in Squirrel/Chameleon, tiny WebKB sets; on cleaned data standard GNNs with residuals are competitive",
+        ],
+        "links": [
+            {"label": "Zhu et al. 2020 (H2GCN)", "url": "https://arxiv.org/abs/2006.11468"},
+            {"label": "Platonov et al. 2023 (heterophily evaluation)", "url": "https://arxiv.org/abs/2302.11640"},
+            {"label": "Ma et al. 2021 (Is homophily a necessity?)", "url": "https://arxiv.org/abs/2106.06134"},
+        ],
+    },
+    {
+        "id": "gnn2-graph-ssl",
+        "type": "recall",
+        "track": "graphs",
+        "concept": "Node embeddings",
+        "title": "Self-supervised GNN pretraining: GAE, DGI, GRACE, GraphCL",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://www.cs.mcgill.ca/~wlh/grl_book/files/GRL_Book.pdf",
+        "prompt": r"""How do you pretrain a GNN encoder without labels? Compare edge reconstruction (GAE/VGAE), Deep Graph Infomax, and augmentation-based contrastive learning at the node level (GRACE) and graph level (GraphCL): the objective, what the positives and negatives are, and the main pitfalls.""",
+        "answer": r"""**Reconstruction (GAE / VGAE, Kipf & Welling 2016).** A GCN encoder gives $z_v$; an inner-product decoder $\sigma(z_u^\top z_v)$ reconstructs $A$ with BCE over edges and sampled non-edges; VGAE makes $z_v$ Gaussian (reparameterized) and adds a KL term. It is natural for link prediction but weak for node classification: a GNN already smooths over neighbours, so "predict my neighbours" adds little beyond proximity.
+
+**Deep Graph Infomax (Veličković et al. 2019).** Maximize mutual information between each node's local embedding $h_i$ and a global summary $s = \sigma(\tfrac1N\sum_ih_i)$, using a bilinear discriminator $D(h_i, s) = \sigma(h_i^\top Ws)$ and BCE. Negatives come from a **corrupted graph**: same adjacency, row-shuffled features, encoded by the same GNN. The encoder must make node embeddings that "belong" to their graph.
+
+**GRACE (node level).** Two views by edge dropping and feature masking; InfoNCE where the positive for node $v$ in view 1 is node $v$ in view 2, and negatives are all other nodes in both views ($O(N^2)$ similarities, so subsample at scale).
+
+**GraphCL (graph level).** Augmentations: node dropping, edge perturbation, attribute masking, subgraph sampling; NT-Xent over graph readouts with in-batch negatives. Its finding: the best augmentation is dataset-dependent.
+
+**Negative-free variants:** BGRL and other bootstrap methods (online/target networks) avoid the $O(N^2)$ negatives.
+
+**Pitfalls:**
+- Augmentations can change semantics: perturbing a molecule's bonds changes the molecule, so "invariance" may be invariance to the label.
+- Randomly initialized GNNs are already a strong baseline under linear probing (the DGI paper reports it), so gains must be measured against it.
+- Transductive leakage: pretraining on the full graph including test nodes' features is standard but must be stated.
+- Pretraining on unrelated graph domains can hurt (negative transfer).""",
+        "key_points": [
+            "GAE/VGAE: GCN encoder + inner-product decoder reconstructing A (VGAE adds Gaussian latents and KL); good for links, weak for node classification",
+            "DGI: discriminator between (node embedding, global summary) pairs; negatives from a corrupted graph with row-shuffled features",
+            "GRACE: two augmented views (edge dropping, feature masking), same node across views is the positive, all other nodes negatives",
+            "GraphCL: graph-level contrast with node dropping, edge perturbation, attribute masking, subgraph sampling; best augmentation is dataset-dependent",
+            "pitfalls: label-changing augmentations (molecules), random-init encoder is a strong baseline, O(N²) negatives (BGRL avoids them)",
+        ],
+        "links": [
+            {"label": "Velickovic et al. 2018 (Deep Graph Infomax)", "url": "https://arxiv.org/abs/1809.10341"},
+            {"label": "Zhu et al. 2020 (GRACE)", "url": "https://arxiv.org/abs/2006.04131"},
+            {"label": "You et al. 2020 (GraphCL)", "url": "https://arxiv.org/abs/2010.13902"},
+            {"label": "Kipf & Welling 2016 (VGAE)", "url": "https://arxiv.org/abs/1611.07308"},
+        ],
+    },
+    {
+        "id": "gnn2-egnn-equivariance",
+        "type": "math",
+        "track": "graphs",
+        "concept": "Message passing",
+        "title": "E(n)-equivariant message passing (EGNN) for 3D graphs",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/2102.09844",
+        "prompt": r"""Nodes carry invariant features $h_i$ and 3D coordinates $x_i$ (atoms in a molecule). The EGNN layer is
+$$m_{ij} = \phi_e\big(h_i, h_j, \|x_i - x_j\|^2\big),\quad x_i' = x_i + C\sum_{j\ne i}(x_i - x_j)\,\phi_x(m_{ij}),\quad h_i' = \phi_h\Big(h_i, \sum_{j\ne i}m_{ij}\Big),$$
+with arbitrary MLPs $\phi_e, \phi_x, \phi_h$ and a constant $C$.
+
+(a) Prove that for any orthogonal $Q$ and translation $t$, transforming the input by $x_i \mapsto Qx_i + t$ gives $h_i' \mapsto h_i'$ (invariant) and $x_i' \mapsto Qx_i' + t$ (equivariant).
+
+(b) Why not just feed raw coordinates to an MLP or a standard GNN? Compare with invariant models (SchNet, DimeNet) and with spherical-harmonic tensor networks, and name one limitation of E(n) symmetry for chemistry.""",
+        "answer": r"""**(a)** Distances are invariant: $\|(Qx_i + t) - (Qx_j + t)\|^2 = \|Q(x_i - x_j)\|^2 = \|x_i - x_j\|^2$ since $Q^\top Q = I$. So every $m_{ij}$ is unchanged, hence $\sum_jm_{ij}$ and $h_i'$ are **invariant**. For coordinates,
+$$(Qx_i + t) + C\sum_j\big(Q(x_i - x_j)\big)\phi_x(m_{ij}) = Q\Big(x_i + C\sum_j(x_i - x_j)\phi_x(m_{ij})\Big) + t = Qx_i' + t,$$
+using that $\phi_x(m_{ij})$ is an invariant scalar and relative vectors $x_i - x_j$ rotate but ignore translation. So $x'$ is **equivariant**. Sums over $j$ keep permutation equivariance as in any MPNN, and compositions of such layers stay $E(n)$-equivariant. ∎
+
+**(b)** Raw coordinates in an MLP break the symmetry: the model must learn from data (or rotation augmentation) that a rotated molecule is the same molecule, which costs samples and gives only approximate invariance.
+- **Invariant models** (SchNet: distances; DimeNet: distances + angles) are exactly invariant and output scalars such as energy; vector outputs like forces come as $-\nabla_xE$, which is automatically equivariant and conservative. But they cannot carry directional information between layers except through these invariants.
+- **Tensor field networks / NequIP / MACE** carry higher-order equivariant features (spherical harmonics, Clebsch-Gordan tensor products): more expressive and data-efficient, but costly. EGNN gets equivariance with only scalar messages and vector updates along $x_i - x_j$: $O(|E|)$ and simple, but less expressive (only degree-1 vectors).
+- **Limitation:** $E(n)$ includes **reflections**, so the model cannot distinguish a chiral molecule from its mirror image (invariant features are identical). Chirality-aware models use $SE(3)$ with pseudo-scalars (e.g. cross products or triple products). Some large models drop built-in equivariance and rely on augmentation, trading exactness for scale.""",
+        "key_points": [
+            "pairwise distances are invariant under x → Qx + t (QᵀQ = I), so messages m_ij and h' are invariant",
+            "coordinate update along relative vectors (x_i − x_j) times invariant scalars gives x' → Qx' + t (translation cancels in differences)",
+            "permutation equivariance from sum aggregation; composition preserves E(n) equivariance",
+            "invariant models (SchNet/DimeNet) output scalars; forces as −∇E are equivariant and conservative",
+            "spherical-harmonic tensor networks (TFN/NequIP/MACE) are more expressive but costly; EGNN is cheap with scalar messages",
+            "E(n) includes reflections, so EGNN cannot distinguish enantiomers (chirality); SE(3) with pseudo-scalars needed",
+        ],
+        "links": [{"label": "Satorras et al. 2021 (EGNN)", "url": "https://arxiv.org/abs/2102.09844"}],
+    },
+    {
+        "id": "gnn2-invent-bfs-gnn",
+        "type": "intuition",
+        "track": "graphs",
+        "concept": "Algorithmic reasoning",
+        "title": "Invent a GNN that executes BFS and extrapolates",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://web.stanford.edu/class/cs224w/homework/CS224W_Aut2627_HW1.pdf",
+        "prompt": r"""Node states are 1-dimensional: the source node starts at 1, all others at 0. After step $t$, a node should hold 1 iff BFS from the source has reached it within $t$ hops. Design the message, aggregation and update so a GNN does this **exactly**, and so that it still works on graphs 10× larger, with much higher degrees, than in training. How many layers do you need? Why would sum or mean aggregation followed by an MLP extrapolate poorly? How would you extend the design to shortest-path distances?""",
+        "answer": r"""**Design.** Message $m_{u\to v} = h_u$; aggregation $\max_{u\in N(v)}$; update $h_v^{t+1} = \max\big(h_v^t,\ \max_{u\in N(v)}h_u^t\big)$. This is a logical OR over the closed neighbourhood: after $t$ layers $h_v = 1$ iff $\mathrm{dist}(s, v) \le t$. You need $t = k$ layers for $k$-hop reachability and up to the source's eccentricity (worst case $n - 1$) for full reachability, so in practice use one **weight-tied processor applied recurrently**, with a termination signal when no state changes.
+
+**Why max.** The output is exactly 0/1 regardless of degree or graph size, so nothing has to be learned outside the aggregator; it extrapolates by construction.
+- **Sum** gives the *number* of reached neighbours; an MLP must learn "$\ge 1 \Rightarrow 1$". ReLU MLPs become linear outside the training range (Xu et al. 2021, "How neural networks extrapolate"), so counts larger than those seen in training produce wrong values.
+- **Mean** divides by degree: one reached neighbour among 100 gives 0.01, which a threshold learned on small-degree graphs misclassifies.
+
+This is **algorithmic alignment**: when the network's fixed operations match the algorithm's reduction (OR, min), the learned part is trivial and sample-efficient.
+
+**Shortest paths (Bellman-Ford).** State $d_v$ (0 at the source, a large value elsewhere); message $d_u + w_{uv}$; aggregation **min**; update $d_v \leftarrow \min(d_v, \min_u(d_u + w_{uv}))$. After $t$ rounds $d_v$ is the shortest distance using at most $t$ edges. Neural execution work (Veličković et al.) trains such processors with max/min aggregation, supervises every intermediate step (hints), and predicts termination, then tests on larger graphs (CLRS-30).""",
+        "key_points": [
+            "message h_u, max aggregation, update h_v ← max(h_v, max_u h_u): exact OR of the closed neighbourhood",
+            "t layers give reachability within t hops; full BFS needs up to eccentricity (n−1) layers, so use a recurrent weight-tied processor with termination",
+            "max output is degree/size independent, so it extrapolates; sum needs an MLP threshold that fails outside the training range (ReLU MLPs extrapolate linearly)",
+            "mean dilutes by degree (1 of 100 neighbours → 0.01)",
+            "algorithmic alignment: aggregator matches the algorithm's reduction; Bellman-Ford uses message d_u + w_uv with min aggregation",
+        ],
+        "links": [{"label": "CS224W HW1 (Learning BFS with GNN)", "url": "https://web.stanford.edu/class/cs224w/homework/CS224W_Aut2627_HW1.pdf"}],
+    },
+    {
+        "id": "gnn2-commute-time-puzzle",
         "type": "puzzle",
         "track": "graphs",
-        "concept": "Scalability",
-        "title": "Worst-case nodes in a 2-hop sampled mini-batch",
-        "difficulty": "easy",
+        "concept": "Failure modes",
+        "title": "Commute time across a 6-cycle",
+        "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""A 2-layer GraphSAGE model is trained with mini-batches of 512 target nodes and fanouts $(25, 10)$: 25 sampled neighbours per target at hop 1, then 10 per hop-1 node at hop 2. Ignoring overlaps (worst case, every sampled node distinct), how many nodes' input features must be loaded for one mini-batch, targets included?""",
-        "final_answer": "141312",
-        "accept": ["141312", "141,312"],
-        "answer": r"""Count the computation tree:
-- hop 0: $512$ targets;
-- hop 1: $512\times25 = 12{,}800$;
-- hop 2: $12{,}800\times10 = 128{,}000$.
+        "source": "https://arxiv.org/abs/2302.06835",
+        "prompt": r"""A simple random walk runs on the 6-cycle $C_6$ (nodes $0, \dots, 5$; each step moves to one of the two neighbours uniformly). What is the expected **commute time** between node 0 and the opposite node 3, i.e. the expected number of steps to go from 0 to 3 and then back to 0?""",
+        "final_answer": "18",
+        "accept": ["18", "18.0"],
+        "answer_tol": 1e-9,
+        "answer": r"""**Effective resistance.** Treat each edge as a unit resistor. Between opposite nodes there are two parallel paths of 3 edges each: $R_\text{eff} = 3\,\|\,3 = 1.5$.
 
-Total $= 512(1 + 25 + 250) = 512\times276 = 141{,}312$ nodes (and $140{,}800$ sampled edges).
+**Commute-time identity.** $\kappa(u, v) = 2|E|\,R_\text{eff}(u, v) = 2\cdot6\cdot1.5 = $ **18**.
 
-**Why it matters:**
-- Even modest fanouts multiply. A third layer with fanout 10 would push the total to about 1.4M nodes per batch, which is the neighbor-explosion problem.
-- Real graphs overlap heavily, so deduplicated counts are smaller. Feature fetching usually still dominates the step time.
-- This is why deep GNNs at scale use layer-wise or subgraph sampling, or precomputed propagation, rather than per-node fanouts at every layer.""",
+**Check by hitting times.** By symmetry each direction takes the same time; for a cycle, $H(0\to k) = k(n - k) = 3\cdot3 = 9$, and $9 + 9 = 18$. In general $R_\text{eff}(u, v) = (e_u - e_v)^\top L^+(e_u - e_v)$ with $L^+$ the Laplacian pseudoinverse.
+
+**Why GNN people care.** Effective resistance measures how well-connected two nodes are through *all* paths. High resistance means information between them must squeeze through few routes: Black et al. (2023) bound the sensitivity of node $v$'s output to node $u$'s input in terms of $R_\text{eff}(u, v)$, so pairs with high resistance are **over-squashed**. Rewiring methods add edges that most reduce total effective resistance (equivalently increase the spectral gap), and resistance is also a useful positional/structural encoding.""",
+        "links": [{"label": "Black et al. 2023 (over-squashing via effective resistance)", "url": "https://arxiv.org/abs/2302.06835"}],
     },
 ]

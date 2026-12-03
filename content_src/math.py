@@ -11,6 +11,8 @@ def raises(fn, exc=Exception):
     return False
 """
 
+_SRC_18065 = "https://ocw.mit.edu/courses/18-065-matrix-methods-in-data-analysis-signal-processing-and-machine-learning-spring-2018/pages/assignments/"
+
 ITEMS = [
     # ------------------------------------------------------------------ code
     {
@@ -71,60 +73,6 @@ matmul([[1, 2, 3]], [1, 0, -1])             ->  array([-2.])
 Arithmetic intensity is the interview point: matmul does $O(n^3)$ work on $O(n^2)$ data, so it is compute-bound; matrix-vector does $O(n^2)$ work on $O(n^2)$ data, so it is memory-bandwidth-bound. That is why LLM prefill (matmul) saturates compute while batch-1 decode (matvec against the weights) is bandwidth-bound, and why batching decode requests helps.
 
 Strassen is $O(n^{2.81})$ but rarely used: worse constants, extra memory, weaker numerical stability.""",
-    },
-    {
-        "id": "math-det-elimination",
-        "type": "code",
-        "track": "math",
-        "concept": "Linear systems",
-        "title": "Determinant by Gaussian elimination",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Implement `det(A)` for a square matrix using Gaussian elimination with **partial pivoting** in $O(n^3)$ (no `np.linalg`).
-
-- `A`: array-like `(n, n)`, `n >= 1`. Return a Python `float`.
-- Each row swap flips the sign; the determinant is $\pm\prod_i U_{ii}$.
-- If the best available pivot in a column has absolute value `< 1e-12`, return `0.0`.
-
-**Example**
-```
-det([[1, 2], [3, 4]])  ->  -2.0
-det([[0, 1], [1, 0]])  ->  -1.0     # needs a row swap
-```""",
-        "starter": "def det(A):\n    import numpy as np\n    pass\n",
-        "solution": r"""def det(A):
-    import numpy as np
-    U = np.array(A, dtype=float)
-    n = U.shape[0]
-    sign, d = 1.0, 1.0
-    for c in range(n):
-        p = c + int(np.argmax(np.abs(U[c:, c])))
-        if abs(U[p, c]) < 1e-12:
-            return 0.0
-        if p != c:
-            U[[c, p]] = U[[p, c]]
-            sign = -sign
-        d *= U[c, c]
-        U[c + 1:, c:] -= np.outer(U[c + 1:, c] / U[c, c], U[c, c:])
-    return float(sign * d)
-""",
-        "tests": [
-            {"call": "det([[1, 2], [3, 4]])", "expect": "-2.0"},
-            {"call": "det([[0, 1], [1, 0]])", "expect": "-1.0"},
-            {"call": "det([[2, 4], [1, 2]])", "expect": "0.0", "tol": 1e-9},
-            {"call": "det([[5]])", "expect": "5.0", "hidden": True},
-            {"call": "det([[1, 2, 3], [4, 5, 6], [7, 8, 10]])", "expect": "-3.0", "tol": 1e-9, "hidden": True},
-            {"call": "(lambda A: (det(A), np.linalg.det(A)))(np.random.randn(6, 6))",
-             "check": "abs(out[0] - out[1]) < 1e-9 * max(1.0, abs(out[1]))", "hidden": True},
-            {"call": "det([[0, 0, 2], [0, 3, 0], [4, 0, 0]])", "expect": "-24.0", "hidden": True},
-        ],
-        "answer": r"""Reduce to upper-triangular $U$ with row swaps: $PA = LU$, so $\det A = (-1)^{\#\text{swaps}}\prod_i U_{ii}$ (L has unit diagonal). Cost $\tfrac{2}{3}n^3$ FLOPs; cofactor expansion is $O(n!)$ and never used.
-
-Partial pivoting (largest-magnitude pivot in the column) is needed both for zero pivots (`[[0,1],[1,0]]`) and for stability: small pivots create huge multipliers that amplify round-off.
-
-Practical points:
-- Products of $n$ diagonal entries overflow or underflow quickly; use `slogdet` ($\sum \log|U_{ii}|$ plus a sign). Gaussian log-likelihoods, GP marginal likelihoods and normalizing flows ($\log|\det J|$) all work in log space; flows design triangular Jacobians so this is $O(n)$.
-- $\det$ is a poor test for near-singularity: $\det(0.1 I_{100}) = 10^{-100}$ for a perfectly conditioned matrix. Use singular values or the condition number instead.""",
     },
     {
         "id": "math-inverse-gauss-jordan",
@@ -239,6 +187,8 @@ A hidden test uses `A = [[1e-20, 1], [1, 1]]`: it has an exact answer near `[1, 
         "answer": r"""Elimination stores the multipliers in the strict lower triangle (that is $L$, unit diagonal) and leaves $U$ in the upper triangle; record the row permutation. Then two triangular solves, $O(n^2)$ each. Factoring is $\tfrac23 n^3$ and is reused for every right-hand side, which is why "factor once, solve many" beats forming $A^{-1}$.
 
 Why pivot: with $A = \begin{bmatrix}10^{-20} & 1\\ 1 & 1\end{bmatrix}$ the multiplier is $10^{20}$, $U_{22} = 1 - 10^{20}$ rounds to $-10^{20}$, the solve gives $x_2 = 1$ exactly and then $x_1 = (1 - x_2)/10^{-20} = 0$ instead of $\approx 1$. Swapping rows keeps all multipliers $|l_{ij}| \le 1$, which makes the algorithm backward stable in practice (growth factor can be $2^{n-1}$ in contrived cases, essentially never seen).
+
+The determinant comes for free: $\det A = (-1)^{\#\text{swaps}}\prod_iU_{ii}$, in $\tfrac23n^3$ FLOPs (cofactor expansion is $O(n!)$). A product of $n$ pivots overflows or underflows quickly, so use `slogdet` ($\sum_i\log|U_{ii}|$ plus a sign). Gaussian and GP log-likelihoods, and $\log|\det J|$ in normalizing flows, all work in log space. $\det$ is also a poor test for near-singularity: $\det(0.1I_{100}) = 10^{-100}$ for a perfectly conditioned matrix. Use singular values or the condition number instead.
 
 Related: SPD matrices use Cholesky ($\tfrac13 n^3$, no pivoting); least squares uses QR rather than the normal equations, which square the condition number.""",
     },
@@ -513,59 +463,6 @@ Numerics: forming $A^\top A$ squares the condition number; QR ($P = QQ^\top$) or
 ML: in linear regression $P$ is the hat matrix $H$; $H_{ii}$ is the leverage of point $i$, $\sum_i H_{ii} = d$ (degrees of freedom), and leave-one-out residuals have the closed form $e_i/(1 - H_{ii})$. Removing a concept direction from embeddings (e.g. linear concept erasure) is applying $I - P$.""",
     },
     {
-        "id": "math-finite-diff-grad",
-        "type": "code",
-        "track": "math",
-        "concept": "Matrix calculus",
-        "title": "Gradient check with central differences",
-        "difficulty": "easy",
-        "priority": 3,
-        "prompt": r"""Implement `num_grad(f, x, h=1e-5)`: the central-difference gradient of a scalar function.
-
-$$\frac{\partial f}{\partial x_i} \approx \frac{f(x + h e_i) - f(x - h e_i)}{2h}$$
-
-- `f`: callable taking an array shaped like `x` and returning a scalar.
-- `x`: array of **any shape** (vector, matrix, ...), possibly of integer dtype.
-- Return a float array with the same shape as `x`.
-- Do not modify the caller's `x`.
-
-**Example**
-```
-num_grad(lambda x: float(np.sum(x ** 2)), np.array([1., -2., 3.]))  ->  array([ 2., -4.,  6.])
-```""",
-        "starter": "def num_grad(f, x, h=1e-5):\n    import numpy as np\n    pass\n",
-        "solution": r"""def num_grad(f, x, h=1e-5):
-    import numpy as np
-    x = np.array(x, dtype=float)          # copy: never touch the caller's array, avoid int truncation
-    g = np.zeros_like(x)
-    for i in np.ndindex(x.shape):
-        old = x[i]
-        x[i] = old + h
-        fp = f(x)
-        x[i] = old - h
-        fm = f(x)
-        x[i] = old
-        g[i] = (fp - fm) / (2 * h)
-    return g
-""",
-        "tests": [
-            {"call": "num_grad(lambda x: float(np.sum(x ** 2)), np.array([1., -2., 3.]))", "expect": "np.array([2., -4., 6.])", "tol": 1e-6},
-            {"call": "num_grad(lambda x: float(x @ x), np.array([1, 2]))", "expect": "np.array([2., 4.])", "tol": 1e-6},
-            {"call": "num_grad(lambda W: float(np.sum(np.sin(W))), np.arange(6.).reshape(2, 3) / 3)", "expect": "np.cos(np.arange(6.).reshape(2, 3) / 3)", "tol": 1e-7, "hidden": True},
-            {"call": "num_grad(lambda z: float(np.log(np.sum(np.exp(z)))), np.array([0.5, -1., 2.]))",
-             "expect": "np.exp([0.5, -1., 2.]) / np.exp([0.5, -1., 2.]).sum()", "tol": 1e-7, "hidden": True},
-            {"call": "(lambda x0: (lambda before: (num_grad(lambda x: float((x ** 3).sum()), x0), before, x0))(x0.copy()))(np.array([1., -2., 0.5]))",
-             "check": "np.allclose(out[0], 3 * out[1] ** 2, atol=1e-6) and np.array_equal(out[1], out[2])", "hidden": True},
-        ],
-        "answer": r"""Taylor: $f(x \pm h) = f \pm hf' + \tfrac{h^2}{2}f'' \pm \tfrac{h^3}{6}f''' + \dots$, so the central difference has truncation error $O(h^2)$ (forward difference: $O(h)$). Round-off error is $\sim \varepsilon |f| / h$; balancing gives $h \approx \varepsilon^{1/3} \approx 10^{-5}$ in float64 (forward: $\varepsilon^{1/2} \approx 10^{-8}$). Always gradient-check in float64.
-
-Compare with the relative error $\frac{|g_a - g_n|}{\max(|g_a| + |g_n|, \text{tiny})}$: $\sim10^{-7}$ is good, $>10^{-3}$ is a bug.
-
-Pitfalls: non-differentiable points (ReLU at 0, max, abs) give spurious mismatches; randomness (dropout) must be fixed; batch-dependent layers (BatchNorm) couple examples; integer inputs silently truncate $x + h$; forgetting to restore $x_i$.
-
-Cost is $2n$ function evaluations, so for big models check a random subset of coordinates or a random direction: $\frac{f(x + hv) - f(x - hv)}{2h} \approx \nabla f^\top v$. The complex-step trick $\mathrm{Im}\,f(x + ih)/h$ has no cancellation error and allows $h = 10^{-20}$.""",
-    },
-    {
         "id": "math-softmax-jacobian",
         "type": "code",
         "track": "math",
@@ -662,6 +559,315 @@ newton(lambda x: math.cos(x) - x, lambda x: -math.sin(x) - 1, 1.0)  ->  0.739085
 
 For optimization, apply it to $f'$: $x \leftarrow x - f'(x)/f''(x)$. It finds any stationary point, including maxima; in $d$ dimensions the step solves $H\Delta = -g$ ($O(d^3)$), is affine-invariant (no learning rate, immune to bad conditioning), and is attracted to saddles when $H$ is indefinite. That cost and saddle behaviour are why deep learning uses approximations: quasi-Newton (L-BFGS), Gauss-Newton / K-FAC, Shampoo, diagonal preconditioners (Adam), with damping $H + \lambda I$.""",
     },
+    {
+        "id": "math-procrustes",
+        "type": "code",
+        "track": "math",
+        "concept": "Eigen & SVD",
+        "title": "Orthogonal Procrustes: best rotation between two point sets",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement `procrustes(A, B, allow_reflection=True)` returning `(R, err)`: the orthogonal $d\times d$ matrix $R$ that minimizes $\|AR - B\|_F$, and that minimum.
+
+- `A`, `B`: array-like `(n, d)`; row $i$ of `A` should map to row $i$ of `B`. Both are already centered (no translation or scaling to fit).
+- `allow_reflection=False`: $R$ must be a proper rotation, $\det R = +1$ (the Kabsch problem).
+- `err` $= \|AR - B\|_F$ as a Python `float`. You may use `np.linalg.svd`.
+
+**Example**
+```
+procrustes(np.eye(2), [[1., 2.], [2., 1.]])                          ->  (array([[0., 1.], [1., 0.]]), 2.0)
+procrustes(np.eye(2), [[1., 2.], [2., 1.]], allow_reflection=False)  ->  (array([[1., 0.], [0., 1.]]), 2.8284271247461903)
+```""",
+        "starter": "def procrustes(A, B, allow_reflection=True):\n    import numpy as np\n    pass\n",
+        "solution": r"""def procrustes(A, B, allow_reflection=True):
+    import numpy as np
+    A = np.asarray(A, dtype=float)
+    B = np.asarray(B, dtype=float)
+    U, s, Vt = np.linalg.svd(A.T @ B)
+    if not allow_reflection and np.linalg.det(U @ Vt) < 0:
+        U = U.copy()
+        U[:, -1] = -U[:, -1]          # give up the direction with the smallest singular value
+    R = U @ Vt
+    return R, float(np.linalg.norm(A @ R - B))
+""",
+        "setup": r"""
+def rand_orth(d, seed):
+    Q, R = np.linalg.qr(np.random.default_rng(seed).standard_normal((d, d)))
+    return Q * np.sign(np.diag(R))
+
+def rand_rot(d, seed):
+    Q = rand_orth(d, seed)
+    if np.linalg.det(Q) < 0:
+        Q[:, 0] = -Q[:, 0]
+    return Q
+
+def rot2(t):
+    return np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
+
+def grid_best_rotation_err(A, B, k=60000):
+    # brute force over 2-D rotations: independent of any SVD
+    t = np.linspace(0, 2 * np.pi, k, endpoint=False)
+    c, s = np.cos(t), np.sin(t)
+    a0, a1 = A[:, 0][:, None], A[:, 1][:, None]
+    r0 = a0 * c + a1 * s - B[:, 0][:, None]
+    r1 = -a0 * s + a1 * c - B[:, 1][:, None]
+    return float(np.sqrt((r0 ** 2 + r1 ** 2).sum(0).min()))
+
+def is_orth(R):
+    return np.allclose(R.T @ R, np.eye(R.shape[0]), atol=1e-9)
+""",
+        "tests": [
+            {"call": "procrustes(np.eye(2), [[1., 2.], [2., 1.]])", "expect": "(np.array([[0., 1.], [1., 0.]]), 2.0)", "tol": 1e-9},
+            {"call": "procrustes(np.eye(2), [[1., 2.], [2., 1.]], allow_reflection=False)", "expect": "(np.eye(2), np.sqrt(8.))", "tol": 1e-9},
+            {"call": "procrustes([[1., 0.], [0., 1.], [1., 1.]], [[0., 1.], [-1., 0.], [-1., 1.]])",
+             "expect": "(np.array([[0., 1.], [-1., 0.]]), 0.0)", "tol": 1e-9, "hidden": True},
+            {"call": "(lambda A, R0: (procrustes(A, A @ R0 + 1e-3 * np.random.randn(50, 5)), R0))(np.random.randn(50, 5), rand_orth(5, 3))",
+             "check": "is_orth(out[0][0]) and np.allclose(out[0][0], out[1], atol=1e-2)", "hidden": True},
+            {"call": "(lambda A: (lambda B: (procrustes(A, B, allow_reflection=False), grid_best_rotation_err(A, B), A, B))(A @ np.diag([1., -1.]) @ rot2(0.7) + 0.3 * np.random.randn(30, 2)))(np.random.randn(30, 2) * [3., 1.])",
+             "check": "abs(np.linalg.det(out[0][0]) - 1) < 1e-9 and is_orth(out[0][0]) and out[1] - 1e-6 <= out[0][1] <= out[1] + 1e-9 and abs(out[0][1] - np.linalg.norm(out[2] @ out[0][0] - out[3])) < 1e-9",
+             "hidden": True},
+            {"call": "(lambda A: (lambda B: (procrustes(A, B), procrustes(A, B, allow_reflection=False)))(A @ np.diag([1., 1., -1.]) @ rand_rot(3, 8)))(np.random.randn(40, 3))",
+             "check": "out[0][1] < 1e-9 and np.linalg.det(out[0][0]) < 0 and np.linalg.det(out[1][0]) > 0 and out[1][1] > 1e-3", "hidden": True},
+        ],
+        "answer": r"""For orthogonal $R$, $\|AR\|_F = \|A\|_F$, so
+$$\|AR - B\|_F^2 = \|A\|_F^2 + \|B\|_F^2 - 2\,\mathrm{tr}(R^\top M),\qquad M = A^\top B = U\Sigma V^\top.$$
+Maximize $\mathrm{tr}(R^\top U\Sigma V^\top) = \mathrm{tr}(Z^\top\Sigma) = \sum_i\sigma_iZ_{ii}$ with $Z = U^\top RV$ orthogonal. Since $|Z_{ii}| \le 1$, the optimum is $Z = I$, i.e. $R = UV^\top$: the orthogonal **polar factor** of $M$, which is unique when $M$ is nonsingular.
+
+**Rotations only (Kabsch).** If $\det(UV^\top) = -1$, the best $Z$ with $\det = +1$ is $\mathrm{diag}(1,\dots,1,-1)$, which sacrifices the smallest $\sigma_d$. So $R = U\,\mathrm{diag}(1,\dots,1,-1)\,V^\top$. Flipping any other column costs more.
+
+Cost: $O(nd^2)$ to form $M$, plus a $d\times d$ SVD.
+
+**Pitfalls:** writing $M = B^\top A$ returns $R^\top$; forgetting to center (translation) or to fit a scale when needed (the optimal scale is $s = \mathrm{tr}\,\Sigma/\|A\|_F^2$); assuming the unconstrained answer is a rotation.
+
+**Where it shows up:**
+- Aligning embedding spaces: cross-lingual word embeddings (orthogonal maps, MUSE's Procrustes refinement), and comparing the representations of two models or seeds, which are often equal only up to rotation.
+- Kabsch alignment before computing RMSD between molecular structures; the inner step of ICP point-cloud registration.
+- The closest orthogonal matrix to a given matrix is this same polar factor. Muon's Newton-Schulz iteration approximates it for the gradient matrix without an SVD.""",
+        "links": [{"label": "Orthogonal Procrustes problem", "url": "https://en.wikipedia.org/wiki/Orthogonal_Procrustes_problem"}],
+        "source": _SRC_18065,
+    },
+    {
+        "id": "math-hutchinson-trace",
+        "type": "code",
+        "track": "math",
+        "concept": "Structured & randomized methods",
+        "title": "Hutchinson's stochastic trace estimator",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""You can touch an $n\times n$ matrix $A$ only through `matvec(v)` $= Av$ (think: a Hessian-vector product). Implement `hutchinson(matvec, n, m, seed=0)` returning `(est, stderr)` for $\mathrm{tr}(A)$, following this exact procedure:
+
+1. `rng = np.random.default_rng(seed)`
+2. `Z = 2.0 * rng.integers(0, 2, size=(m, n)) - 1.0` (row $i$ is a Rademacher probe $z_i \in \{\pm1\}^n$)
+3. $s_i = z_i^\top\,\texttt{matvec}(z_i)$
+4. `est` = mean of the $s_i$; `stderr` = `std(s, ddof=1) / sqrt(m)`. Return floats. Assume `m >= 2`.
+
+Call `matvec` exactly `m` times (a test counts the calls).
+
+**Example**
+```
+hutchinson(lambda v: np.array([1., 2., 3.]) * v, 3, 5)  ->  (6.0, 0.0)    # diagonal A: every probe is exact
+```""",
+        "starter": "def hutchinson(matvec, n, m, seed=0):\n    import numpy as np\n    pass\n",
+        "solution": r"""def hutchinson(matvec, n, m, seed=0):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    Z = 2.0 * rng.integers(0, 2, size=(m, n)) - 1.0
+    s = np.array([z @ np.asarray(matvec(z), dtype=float) for z in Z])
+    return float(s.mean()), float(s.std(ddof=1) / np.sqrt(m))
+""",
+        "setup": r"""
+class Counter:
+    def __init__(self, A):
+        self.A = np.asarray(A, dtype=float)
+        self.calls = 0
+    def __call__(self, v):
+        self.calls += 1
+        return self.A @ v
+
+def ref_draws(A, m, seed=0):
+    # same probes, evaluated with an explicit matrix and einsum
+    A = np.asarray(A, dtype=float)
+    Z = 2.0 * np.random.default_rng(seed).integers(0, 2, size=(m, A.shape[0])) - 1.0
+    s = np.einsum('mi,ij,mj->m', Z, A, Z)
+    return float(s.mean()), float(s.std(ddof=1) / np.sqrt(m))
+
+def hutch_var(A):
+    # exact single-probe variance for Rademacher probes: sum_{i<j} (A_ij + A_ji)^2
+    A = np.asarray(A, dtype=float)
+    return float((np.triu(A + A.T, 1) ** 2).sum())
+
+def sym(n, seed):
+    G = np.random.default_rng(seed).standard_normal((n, n))
+    return (G + G.T) / 2
+""",
+        "tests": [
+            {"call": "hutchinson(lambda v: np.array([1., 2., 3.]) * v, 3, 5)", "expect": "(6.0, 0.0)", "tol": 1e-12},
+            {"call": "hutchinson(lambda v: np.array([[2., 1.], [1., 3.]]) @ v, 2, 8)", "expect": "ref_draws([[2., 1.], [1., 3.]], 8)", "tol": 1e-12},
+            {"call": "(lambda c: (hutchinson(c, 40, 25, seed=3), c.calls))(Counter(sym(40, 1)))", "check": "out[1] == 25", "hidden": True},
+            {"call": "(lambda A: (hutchinson(lambda v: A @ v, 6, 50, seed=4), ref_draws(A, 50, seed=4)))(sym(6, 9))",
+             "check": "np.allclose(out[0], out[1], atol=1e-12)", "hidden": True},
+            {"call": "(lambda A: (hutchinson(lambda v: A @ v, 30, 4000, seed=7), np.trace(A), hutch_var(A)))(sym(30, 2))",
+             "check": "abs(out[0][0] - out[1]) < 4 * math.sqrt(out[2] / 4000) and abs(out[0][1] / math.sqrt(out[2] / 4000) - 1) < 0.1",
+             "hidden": True},
+            {"call": "(lambda A: (hutchinson(lambda v: A @ v, 20, 3000, seed=11), np.trace(A), hutch_var(A)))(np.random.default_rng(5).standard_normal((20, 20)))",
+             "check": "abs(out[0][0] - out[1]) < 4 * math.sqrt(out[2] / 3000) and abs(out[0][1] / math.sqrt(out[2] / 3000) - 1) < 0.1",
+             "hidden": True},
+        ],
+        "answer": r"""**Unbiased:** $\mathbb E[z^\top Az] = \sum_{ij}A_{ij}\mathbb E[z_iz_j] = \sum_iA_{ii}$, for any probe with $\mathbb E[zz^\top] = I$.
+
+**Variance:** for Rademacher probes $z_i^2 = 1$ exactly, so the diagonal adds no noise:
+$$\mathrm{Var}(z^\top Az) = \sum_{i<j}(A_{ij} + A_{ji})^2 = 2\big(\|A\|_F^2 - \textstyle\sum_iA_{ii}^2\big)\ \text{for symmetric } A.$$
+Gaussian probes give $2\|A\|_F^2$. Among probes with independent entries, Rademacher has the minimum variance. With $m$ probes the standard error is about $\|A\|_F/\sqrt m$. For PSD $A$, $\|A\|_F \le \mathrm{tr}A$, so relative error $\epsilon$ needs $m = O(1/\epsilon^2)$ probes: $2/(\delta\epsilon^2)$ by Chebyshev, $O(\log(1/\delta)/\epsilon^2)$ by Hanson-Wright.
+
+**Hutch++** spends part of the budget on a randomized low-rank sketch of the top eigenspace, takes that part's trace exactly, and runs Hutchinson on the remainder. That needs only $O(1/\epsilon)$ matvecs for PSD matrices.
+
+**ML uses:**
+- Trace of the Hessian (curvature monitoring, PyHessian) from Hessian-vector products, never forming $H$.
+- Divergence $\mathrm{tr}(\partial f/\partial x)$ in continuous normalizing flows: FFJORD's log-density uses exactly this estimator with vector-Jacobian products. Sliced score matching uses the same random-projection idea.
+- $\log\det K = \mathrm{tr}\log K$ for GP marginal likelihoods (stochastic Lanczos quadrature in GPyTorch).
+- Triangle counting: $\mathrm{tr}(B^3)/6$ for an adjacency matrix $B$.
+
+The same "sample proportional to importance" logic gives randomized matrix multiplication: sample column-row pairs with probability $\propto\|a_k\|\|b_k\|$.""",
+        "links": [
+            {"label": "Hutch++ (Meyer et al., 2020)", "url": "https://arxiv.org/abs/2010.09649"},
+            {"label": "FFJORD (Grathwohl et al., 2018)", "url": "https://arxiv.org/abs/1810.01367"},
+        ],
+        "source": "https://people.cs.umass.edu/~cmusco/CS614S24/slides/lecture12/lecture12Compressed.pdf",
+    },
+    {
+        "id": "math-kron-matvec",
+        "type": "code",
+        "track": "math",
+        "concept": "Structured & randomized methods",
+        "title": "Kronecker matvec and solve without forming A ⊗ B",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Implement `kron_matvec(A, B, x, solve=False)`.
+
+- `A`: `(p, q)`, `B`: `(r, s)`, `x`: length `q * s`. Return $(A\otimes B)\,x$ as a 1-D float array of length `p * r`, using NumPy's `np.kron` convention: entry $((i,k),(j,l))$ of $A\otimes B$ is $A_{ij}B_{kl}$, with row index $i\cdot r + k$ and column index $j\cdot s + l$.
+- `solve=True`: `A` and `B` are square and invertible; return $y$ with $(A\otimes B)\,y = x$.
+- Never form $A\otimes B$: a hidden test uses $300\times300$ factors, whose Kronecker product has $8.1\times10^9$ entries.
+
+**Example**
+```
+kron_matvec([[1., 2.], [3., 4.]], [[0., 1.], [1., 0.]], [1., 2., 3., 4.])  ->  array([10.,  7., 22., 15.])
+```""",
+        "starter": "def kron_matvec(A, B, x, solve=False):\n    import numpy as np\n    pass\n",
+        "solution": r"""def kron_matvec(A, B, x, solve=False):
+    import numpy as np
+    A = np.asarray(A, dtype=float)
+    B = np.asarray(B, dtype=float)
+    X = np.asarray(x, dtype=float).reshape(A.shape[1], B.shape[1])   # row-major: x = vec_r(X)
+    if solve:
+        Y = np.linalg.solve(A, X)              # A^{-1} X
+        Y = np.linalg.solve(B, Y.T).T          # (A^{-1} X) B^{-T}
+    else:
+        Y = A @ X @ B.T
+    return Y.ravel()
+""",
+        "tests": [
+            {"call": "kron_matvec([[1., 2.], [3., 4.]], [[0., 1.], [1., 0.]], [1., 2., 3., 4.])", "expect": "np.array([10., 7., 22., 15.])", "tol": 1e-12},
+            {"call": "(lambda A, B, x: (kron_matvec(A, B, x), np.kron(A, B) @ x))(np.random.randn(3, 2), np.random.randn(4, 5), np.random.randn(10))",
+             "check": "out[0].shape == (12,) and np.allclose(out[0], out[1])"},
+            {"call": "(lambda A, B, x: (kron_matvec(A, B, x, solve=True), np.linalg.solve(np.kron(A, B), x)))(np.random.randn(3, 3) + 3 * np.eye(3), np.random.randn(4, 4) + 4 * np.eye(4), np.random.randn(12))",
+             "check": "np.allclose(out[0], out[1])", "hidden": True},
+            {"call": "(lambda d, B, x: (kron_matvec(np.diag(d), B, x), np.concatenate([d[i] * (B @ x[300 * i:300 * (i + 1)]) for i in range(300)])))(np.arange(1., 301.), np.random.randn(300, 300), np.random.randn(90000))",
+             "check": "np.allclose(out[0], out[1])", "hidden": True},
+            {"call": "(lambda d, B, x: (lambda y: np.abs(np.concatenate([d[i] * (B @ y[200 * i:200 * (i + 1)]) for i in range(200)]) - x).max())(kron_matvec(np.diag(d), B, x, solve=True)))(np.arange(1., 201.), np.random.randn(200, 200) + 20 * np.eye(200), np.random.randn(40000))",
+             "check": "out < 1e-8", "hidden": True},
+            {"call": "(lambda A, B, x: (kron_matvec(A, B, x), np.kron(A, B) @ x))(np.random.randn(1, 4), np.random.randn(3, 1), np.random.randn(4))",
+             "check": "out[0].shape == (3,) and np.allclose(out[0], out[1])", "hidden": True},
+        ],
+        "answer": r"""Reshape $x$ row-major into $X\in\mathbb R^{q\times s}$. Then
+$$\big((A\otimes B)x\big)_{ik} = \sum_{j,l}A_{ij}B_{kl}X_{jl} = (AXB^\top)_{ik},$$
+so $(A\otimes B)\,x = \mathrm{vec}_{\text{row}}(AXB^\top)$. Cost $O(pqs + prs)$ instead of $O(pqrs)$ time and memory for the dense product. (In the column-major convention of most textbooks this is $(B^\top\otimes A)\,\mathrm{vec}(X) = \mathrm{vec}(AXB)$. Know which one your library uses.)
+
+**Solve:** $(A\otimes B)^{-1} = A^{-1}\otimes B^{-1}$, so $Y = A^{-1}XB^{-\top}$: two small solves, $O(p^3 + r^3)$ plus the products, instead of $O(p^3r^3)$.
+
+**Other identities to quote:** $(A\otimes B)(C\otimes D) = AC\otimes BD$; $(A\otimes B)^\top = A^\top\otimes B^\top$; the eigenvalues of $A\otimes B$ are all products $\lambda_i\mu_j$; $\det(A\otimes B) = \det(A)^r\det(B)^p$ for $A$ of size $p\times p$ and $B$ of size $r\times r$.
+
+**ML uses:**
+- **K-FAC** approximates a linear layer's Fisher block as $A\otimes G$ (input-activation and output-gradient second moments), so the natural-gradient step is $G^{-1}\,\nabla_W\,A^{-1}$: two small inverses per layer instead of one huge one.
+- **Shampoo** preconditions with Kronecker factors in the same way, $L^{-1/4}GR^{-1/4}$.
+- **GPs on grids:** a separable kernel $K = K_1\otimes K_2$ is eigendecomposed factor by factor.
+- Separable 2-D filters, and Kronecker-factored adapters and layers.""",
+        "links": [
+            {"label": "Kronecker product: matrix equations", "url": "https://en.wikipedia.org/wiki/Kronecker_product"},
+            {"label": "K-FAC (Martens & Grosse, 2015)", "url": "https://arxiv.org/abs/1503.05671"},
+        ],
+        "source": "https://en.wikipedia.org/wiki/Kronecker_product",
+    },
+    {
+        "id": "math-sherman-morrison-solve",
+        "type": "code",
+        "track": "math",
+        "concept": "Linear systems",
+        "title": "Rank-one updated system in two solves (Sherman-Morrison)",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""You already have a fast solver for $Ax = r$ (factored, diagonal, banded...), given as a callable `solve_A(r)`. Implement `rank1_solve(solve_A, u, v, b)` returning $y$ with
+$$(A + uv^\top)\,y = b.$$
+
+- `u`, `v`, `b`: 1-D arrays of length $n$. Return a float array of length $n$.
+- Call `solve_A` **at most twice** (a test counts the calls), and never form $A$ or $A + uv^\top$ (a hidden test has $n = 10^6$).
+- Raise `ValueError` if $A + uv^\top$ is singular, i.e. $|1 + v^\top A^{-1}u| < 10^{-12}$.
+
+**Example**
+```
+rank1_solve(lambda r: np.asarray(r) / np.array([2., 3.]), [1., 0.], [0., 1.], [1., 1.])
+->  array([0.33333333, 0.33333333])        # A = diag(2, 3), A + uv^T = [[2, 1], [0, 3]]
+```""",
+        "starter": "def rank1_solve(solve_A, u, v, b):\n    import numpy as np\n    pass\n",
+        "solution": r"""def rank1_solve(solve_A, u, v, b):
+    import numpy as np
+    u = np.asarray(u, dtype=float)
+    v = np.asarray(v, dtype=float)
+    b = np.asarray(b, dtype=float)
+    x = np.asarray(solve_A(b), dtype=float)     # A^{-1} b
+    z = np.asarray(solve_A(u), dtype=float)     # A^{-1} u
+    denom = 1.0 + v @ z
+    if abs(denom) < 1e-12:
+        raise ValueError("A + u v^T is singular")
+    return x - z * ((v @ x) / denom)
+""",
+        "setup": _RAISES + r"""
+class CountingSolver:
+    def __init__(self, A):
+        self.A = np.asarray(A, dtype=float)
+        self.calls = 0
+    def __call__(self, r):
+        self.calls += 1
+        return np.linalg.solve(self.A, r)
+""",
+        "tests": [
+            {"call": "rank1_solve(lambda r: np.asarray(r) / np.array([2., 3.]), [1., 0.], [0., 1.], [1., 1.])", "expect": "np.array([1 / 3, 1 / 3])", "tol": 1e-12},
+            {"call": "raises(lambda: rank1_solve(lambda r: np.asarray(r, dtype=float), [1., 0.], [-1., 0.], [1., 1.]), ValueError)", "expect": "True"},
+            {"call": "(lambda A, u, v, b: (lambda S: (rank1_solve(S, u, v, b), S.calls, np.linalg.solve(A + np.outer(u, v), b)))(CountingSolver(A)))(np.random.randn(60, 60) + 8 * np.eye(60), np.random.randn(60), np.random.randn(60), np.random.randn(60))",
+             "check": "out[1] <= 2 and np.allclose(out[0], out[2])", "hidden": True},
+            {"call": "(lambda d, u, v, b: (lambda y: np.abs(d * y + u * (v @ y) - b).max())(rank1_solve(lambda r: np.asarray(r) / d, u, v, b)))(np.random.rand(1000000) + 1.0, np.random.rand(1000000), np.random.rand(1000000) / 1000000, np.random.randn(1000000))",
+             "check": "out < 1e-8", "hidden": True},
+            {"call": "raises(lambda: rank1_solve(lambda r: np.asarray(r, dtype=float), [1., 1., 0.], [-0.5, -0.5, 0.], [1., 2., 3.]), ValueError)", "expect": "True", "hidden": True},
+            {"call": "rank1_solve(CountingSolver([[2., 1.], [1., 3.]]), [1., 2.], [0., 1.], [1., 0.])",
+             "expect": "np.linalg.solve(np.array([[2., 1.], [1., 3.]]) + np.outer([1., 2.], [0., 1.]), np.array([1., 0.]))", "tol": 1e-12, "hidden": True},
+        ],
+        "answer": r"""**Derivation.** Let $x = A^{-1}b$ and $z = A^{-1}u$, and try $y = x - \alpha z$:
+$$(A + uv^\top)(x - \alpha z) = b + u\,(v^\top x) - \alpha u - \alpha u\,(v^\top z) = b \iff \alpha = \frac{v^\top x}{1 + v^\top z}.$$
+This is the Sherman-Morrison formula $(A + uv^\top)^{-1} = A^{-1} - \dfrac{A^{-1}uv^\top A^{-1}}{1 + v^\top A^{-1}u}$ applied to $b$. It is valid iff $1 + v^\top A^{-1}u \ne 0$: by the matrix determinant lemma, $\det(A + uv^\top) = \det A\,(1 + v^\top A^{-1}u)$.
+
+**Cost:** two solves with the existing factorization plus $O(n)$, instead of a fresh $O(n^3)$ factorization.
+
+**Woodbury** generalizes to rank $k$: $(A + UCV^\top)^{-1} = A^{-1} - A^{-1}U(C^{-1} + V^\top A^{-1}U)^{-1}V^\top A^{-1}$, which costs one $k\times k$ solve.
+
+**Numerics:** if $1 + v^\top z \approx 0$ the update is nearly singular and cancellation destroys accuracy. Chains of many rank-one updates accumulate error, so refactor periodically.
+
+**ML uses:**
+- Recursive least squares / online ridge: $P \leftarrow P - \dfrac{Pxx^\top P}{1 + x^\top Px}$ keeps $(X^\top X + \lambda I)^{-1}$ current per sample. LinUCB does exactly this.
+- The BFGS inverse-Hessian update is a rank-two Woodbury update.
+- Leave-one-out for ridge and kernel methods: deleting a point is a rank-one downdate, which gives the closed form $e_i/(1 - H_{ii})$.
+- Low-rank-plus-diagonal covariances (factor models, inducing-point GPs) become $O(nk^2)$ via Woodbury.""",
+        "links": [{"label": "Sherman-Morrison formula", "url": "https://en.wikipedia.org/wiki/Sherman%E2%80%93Morrison_formula"}],
+        "source": _SRC_18065,
+    },
     # ------------------------------------------------------------------ recall / math
     {
         "id": "math-svd-vs-eig",
@@ -752,25 +958,31 @@ Sanity checks: shapes must match $X$, and (a) reduces to $2ax$ in 1-D.""",
         "type": "math",
         "track": "math",
         "concept": "Least squares & projections",
-        "title": "Least-squares and ridge gradients, primal and dual",
+        "title": "Primal vs dual ridge: the push-through and Woodbury identities",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""For $X \in \mathbb R^{n\times d}$, $y \in \mathbb R^n$ and $L(w) = \|Xw - y\|^2 + \lambda\|w\|^2$: derive $\nabla L$, the closed-form minimizer, and an equivalent form that inverts an $n\times n$ matrix instead of $d\times d$. When is the minimizer unique, and what does ridge do in the SVD basis of $X$?""",
-        "answer": r"""$\nabla L = 2X^\top(Xw - y) + 2\lambda w$. Setting it to zero gives the normal equations $(X^\top X + \lambda I)w = X^\top y$, so
-$$w^* = (X^\top X + \lambda I_d)^{-1}X^\top y.$$
-Push-through identity $(X^\top X + \lambda I)^{-1}X^\top = X^\top(XX^\top + \lambda I)^{-1}$ gives
-$$w^* = X^\top(XX^\top + \lambda I_n)^{-1}y = X^\top\alpha,$$
-the dual / kernel-ridge form: predictions are $k(x)^\top(K + \lambda I)^{-1}y$ with $K = XX^\top$. Cost $O(nd^2 + d^3)$ vs $O(n^2d + n^3)$: use whichever of $n, d$ is smaller.
+        "prompt": r"""For $X \in \mathbb R^{n\times d}$, $y \in \mathbb R^n$ and $L(w) = \|Xw - y\|^2 + \lambda\|w\|^2$ with $\lambda > 0$: derive the minimizer. Then prove the push-through identity $(X^\top X + \lambda I_d)^{-1}X^\top = X^\top(XX^\top + \lambda I_n)^{-1}$ and use it to write $w^*$ as a combination of the training points. When is each form cheaper, what does each tend to as $\lambda \to 0^+$ (for $n > d$ and for $n < d$), and how does the Woodbury identity generalize the trick?""",
+        "answer": r"""**Primal.** $\nabla L = 2X^\top(Xw - y) + 2\lambda w = 0$ gives $w^* = (X^\top X + \lambda I_d)^{-1}X^\top y$. It is unique because the Hessian $2(X^\top X + \lambda I)$ is PD.
 
-Uniqueness: the Hessian is $2(X^\top X + \lambda I)$, PD for any $\lambda > 0$, so the minimizer is always unique; for $\lambda = 0$ it requires full column rank ($n \ge d$, rank $d$).
+**Push-through.** Both sides of $X^\top(XX^\top + \lambda I_n) = (X^\top X + \lambda I_d)X^\top$ equal $X^\top XX^\top + \lambda X^\top$. Multiply on the left by $(X^\top X + \lambda I_d)^{-1}$ and on the right by $(XX^\top + \lambda I_n)^{-1}$:
+$$w^* = X^\top\alpha,\qquad \alpha = (XX^\top + \lambda I_n)^{-1}y.$$
+So $w^*$ lies in the row space of $X$ (the representer theorem). Predictions are $f(x) = \sum_i\alpha_i\langle x, x_i\rangle = k(x)^\top(K + \lambda I)^{-1}y$. Replace the inner products with a kernel and this is kernel ridge regression.
 
-SVD $X = \sum_i \sigma_i u_i v_i^\top$: $w^* = \sum_i \frac{\sigma_i}{\sigma_i^2 + \lambda}(u_i^\top y)v_i$. Ridge shrinks directions with small $\sigma_i$ (low variance, noisy) the most, and improves the Hessian condition number to $(\sigma_{\max}^2 + \lambda)/(\sigma_{\min}^2 + \lambda)$. As $\lambda \to 0^+$ it converges to the min-norm solution $X^+y$.""",
+**Cost.** Primal $O(nd^2 + d^3)$, dual $O(n^2d + n^3)$: solve whichever system is smaller. When both $n$ and $d$ are large, use CG, random features or Nyström.
+
+**$\lambda \to 0^+$:**
+- $n > d$, full column rank: the primal form tends to OLS, $(X^\top X)^{-1}X^\top y$.
+- $n < d$, full row rank: the dual form tends to $X^\top(XX^\top)^{-1}y = X^+y$, the minimum-norm interpolant (the solution gradient descent from 0 finds).
+- In general the limit is $X^+y$.
+
+**Woodbury:** $(A + UCV)^{-1} = A^{-1} - A^{-1}U(C^{-1} + VA^{-1}U)^{-1}VA^{-1}$. With $A = \lambda I_d$, $U = X^\top$, $C = I$, $V = X$, the $d\times d$ inverse becomes an $n\times n$ one: $(X^\top X + \lambda I)^{-1} = \tfrac1\lambda\big[I - X^\top(XX^\top + \lambda I)^{-1}X\big]$. The same move gives cheap Bayesian linear regression and GP posteriors, and inverses of low-rank-plus-diagonal covariances. (The SVD shrinkage view of ridge is in the ML track.)""",
         "key_points": [
-            "gradient is 2Xᵀ(Xw − y) + 2λw",
-            "normal equations (XᵀX + λI)w = Xᵀy, so w* = (XᵀX + λI)⁻¹Xᵀy",
-            "push-through identity gives w* = Xᵀ(XXᵀ + λI)⁻¹y, an n×n solve (kernel ridge / dual form)",
-            "unique for any λ > 0 since the Hessian 2(XᵀX + λI) is PD; for λ = 0 requires full column rank",
-            "in the SVD basis each component is scaled by σ_i/(σ_i² + λ), shrinking small-σ directions most",
+            "w* = (XᵀX + λI)⁻¹Xᵀy from the normal equations; unique for λ > 0",
+            "push-through proof: Xᵀ(XXᵀ + λI) = (XᵀX + λI)Xᵀ, then multiply by both inverses",
+            "dual form w* = Xᵀ(XXᵀ + λI)⁻¹y: w is a combination of training points and predictions need only inner products (kernel ridge)",
+            "solve the smaller system: O(nd² + d³) primal vs O(n²d + n³) dual",
+            "λ → 0⁺ gives OLS when n > d and the min-norm interpolant X⁺y when n < d",
+            "Woodbury turns a d×d inverse into an n×n one (low-rank-plus-diagonal, GP / Bayesian linear regression)",
         ],
     },
     {
@@ -889,35 +1101,6 @@ Neural nets: the loss is convex in the logits (log-sum-exp, cross-entropy) and l
         ],
     },
     {
-        "id": "math-gd-conditioning",
-        "type": "math",
-        "track": "math",
-        "concept": "Optimization",
-        "title": "Gradient descent rate on a quadratic",
-        "difficulty": "hard",
-        "priority": 3,
-        "prompt": r"""Gradient descent with constant step $\eta$ on $f(x) = \tfrac12x^\top Hx$, $H \succ 0$ with eigenvalues $\mu = \lambda_{\min} \le \dots \le \lambda_{\max} = L$. Derive the error dynamics, the range of $\eta$ that converges, the optimal constant $\eta$, and the resulting rate and iteration count in terms of $\kappa = L/\mu$. What does momentum change?""",
-        "answer": r"""$x_{t+1} = x_t - \eta Hx_t = (I - \eta H)x_t$. In the eigenbasis of $H$ each coordinate evolves independently: $c_i^{(t)} = (1 - \eta\lambda_i)^t c_i^{(0)}$.
-
-Convergence iff $|1 - \eta\lambda_i| < 1$ for all $i$ $\Leftrightarrow 0 < \eta < 2/L$. The largest curvature caps the step size.
-
-Rate $= \max_i|1 - \eta\lambda_i| = \max(|1 - \eta\mu|, |1 - \eta L|)$, minimized when $1 - \eta\mu = \eta L - 1$:
-$$\eta^* = \frac{2}{L + \mu},\qquad \rho^* = \frac{L - \mu}{L + \mu} = \frac{\kappa - 1}{\kappa + 1}.$$
-Since $\log(1/\rho^*) \approx 2/\kappa$, reaching error $\epsilon$ takes $\approx \frac{\kappa}{2}\log\frac1\epsilon = O(\kappa\log\frac1\epsilon)$ steps. With $\eta = 1/L$ the rate is $1 - 1/\kappa$. The slow directions are the low-curvature ones.
-
-Momentum (heavy ball with tuned $\eta, \beta$) achieves $\frac{\sqrt\kappa - 1}{\sqrt\kappa + 1}$, i.e. $O(\sqrt\kappa\log\frac1\epsilon)$, optimal for first-order methods on quadratics; Nesterov gets $1 - 1/\sqrt\kappa$ on general strongly convex smooth functions.
-
-Takeaways: preconditioning (Newton, Adam's diagonal scaling, Shampoo) aims to shrink the effective $\kappa$; normalization layers improve conditioning. In neural-net training, full-batch GD drives the sharpness $\lambda_{\max}$ up to about $2/\eta$ and then hovers there ("edge of stability").""",
-        "key_points": [
-            "error evolves as e_{t+1} = (I − ηH)e_t, so each eigendirection scales by (1 − ηλ_i) per step",
-            "converges iff 0 < η < 2/L",
-            "optimal constant step η* = 2/(L + μ) gives contraction (κ − 1)/(κ + 1) per step",
-            "iterations to reach accuracy ε scale as O(κ log(1/ε))",
-            "momentum improves the dependence to √κ: rate (√κ − 1)/(√κ + 1)",
-            "large-curvature directions cap the step size while small-curvature ones converge slowly; preconditioning reduces κ",
-        ],
-    },
-    {
         "id": "math-min-norm-implicit-bias",
         "type": "math",
         "track": "math",
@@ -942,5 +1125,195 @@ The same $w^\dagger$ is the $\lambda \to 0^+$ limit of ridge. This is the simple
             "from nonzero w₀ the null-space component of w₀ is preserved (closest interpolant to the init)",
             "it equals the ridge solution as λ → 0⁺; an example of an optimizer's implicit bias",
         ],
+    },
+    {
+        "id": "math-condition-number",
+        "type": "math",
+        "track": "math",
+        "concept": "Linear systems",
+        "title": "Condition number: how many digits does a solve lose?",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Define the 2-norm condition number $\kappa(A)$ and express it with singular values. For $Ax = b$ with a perturbation $\delta b$, bound $\|\delta x\|/\|x\|$ and say when the bound is attained. Why does least squares through the normal equations $A^\top Ax = A^\top b$ lose about twice as many digits as QR? With $\kappa(A) = 10^6$, roughly how many correct digits does each approach leave in float64, and in float32? Is $\det A$ a good test of near-singularity?""",
+        "answer": r"""$\kappa(A) = \|A\|_2\|A^{-1}\|_2 = \sigma_{\max}/\sigma_{\min}$ (for a tall matrix with full column rank, $\sigma_1/\sigma_n$).
+
+**Perturbation bound.** $A(x + \delta x) = b + \delta b$ gives $\delta x = A^{-1}\delta b$, so $\|\delta x\| \le \|\delta b\|/\sigma_{\min}$. Also $\|b\| \le \sigma_{\max}\|x\|$. Together:
+$$\frac{\|\delta x\|}{\|x\|} \le \kappa(A)\,\frac{\|\delta b\|}{\|b\|}.$$
+Equality holds when $b$ lies along the top left singular vector $u_1$ and $\delta b$ along $u_n$. Perturbing $A$ gives the same factor to first order.
+
+**Digits.** A backward-stable algorithm (LU with pivoting, Cholesky, Householder QR) returns the exact solution of a problem perturbed by $\sim\varepsilon_{\text{mach}}$. The forward error is therefore $\sim\kappa\,\varepsilon_{\text{mach}}$: you lose about $\log_{10}\kappa$ digits.
+
+**Normal equations.** $\kappa(A^\top A) = \kappa(A)^2$, so the error is $\sim\kappa^2\varepsilon$ no matter how carefully you solve. QR or SVD works on $A$ directly: error $\sim\kappa\varepsilon$, plus a $\kappa^2\varepsilon\tan\theta$ term only when the residual is large.
+
+With $\kappa = 10^6$:
+- float64 ($\varepsilon \approx 1.1\times10^{-16}$): QR keeps about 10 digits, normal equations about 4.
+- float32 ($\varepsilon \approx 6\times10^{-8}$): QR keeps about 1 digit; normal equations give garbage, since $\kappa^2 = 10^{12} \gg 1/\varepsilon$.
+
+**Determinant: no.** $\det(0.1I_{100}) = 10^{-100}$ but $\kappa = 1$, while $\begin{psmallmatrix}1 & 10^{10}\\ 0 & 1\end{psmallmatrix}$ has $\det = 1$ and $\kappa \approx 10^{20}$. Use singular values.
+
+**ML relevance:**
+- Hilbert(7) has $\kappa \approx 4.8\times10^8$.
+- GP kernel matrices with near-duplicate inputs are ill-conditioned; add jitter $\epsilon I$.
+- Ridge improves $\kappa$ to $(\sigma_{\max}^2 + \lambda)/(\sigma_{\min}^2 + \lambda)$, and feature standardization helps too.
+- bf16 keeps only 2-3 significant decimal digits ($\varepsilon = 2^{-8}$), so solves, inverses and Cholesky factorizations should run in fp32 or fp64.
+- For optimization, the Hessian's $\kappa$ sets gradient-descent speed (optimization track).""",
+        "key_points": [
+            "κ(A) = ‖A‖₂‖A⁻¹‖₂ = σ_max/σ_min",
+            "‖δx‖/‖x‖ ≤ κ(A)·‖δb‖/‖b‖, attained with b along u₁ and δb along u_n",
+            "backward-stable solvers give forward error ~ κ·ε_mach, i.e. lose about log₁₀ κ digits",
+            "normal equations square the condition number: κ(AᵀA) = κ(A)², so error ~ κ²ε versus ~κε for QR/SVD",
+            "κ = 1e6: float64 keeps ~10 digits with QR vs ~4 with normal equations; float32 keeps ~1 with QR and nothing with normal equations",
+            "det is a bad singularity test (scales like cⁿ); use singular values / κ",
+        ],
+        "links": [{"label": "Condition number", "url": "https://en.wikipedia.org/wiki/Condition_number"}],
+        "source": _SRC_18065,
+    },
+    {
+        "id": "math-psd-closure",
+        "type": "recall",
+        "track": "math",
+        "concept": "Decompositions",
+        "title": "Positive semidefinite matrices: tests and closure rules",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Give equivalent tests for a symmetric matrix to be positive semidefinite (PSD). If $A$ and $B$ are PSD, which of these are always PSD: $A + B$, $AB$, the Hadamard product $A\circ B$, $C^\top AC$ for any $C$, $A^{-1}$ (if invertible)? How does a Schur complement test PSD-ness of a block matrix? Why do these rules matter for kernels and covariances, and why is $nI - \mathbf 1\mathbf 1^\top$ PSD?""",
+        "answer": r"""**Tests** (symmetric $S$), all equivalent:
+- $x^\top Sx \ge 0$ for all $x$;
+- every eigenvalue is $\ge 0$;
+- $S = B^\top B$ for some $B$ (a Gram matrix; take $B = S^{1/2}$);
+- every **principal** minor is $\ge 0$.
+
+For strict PD it is enough that the **leading** principal minors are $> 0$ (Sylvester). For PSD the leading ones are not enough: $\mathrm{diag}(0, -1)$ passes them. In practice, Cholesky is the cheapest PD test.
+
+**Closure:**
+- $A + B$ and $\alpha A$ ($\alpha \ge 0$): yes, add the quadratic forms.
+- $C^\top AC$: yes, since $x^\top C^\top ACx = (Cx)^\top A(Cx) \ge 0$. So $\mathrm{Cov}(Cx) = C\Sigma C^\top$ is PSD.
+- $AB$: generally not even symmetric, so not PSD. Its eigenvalues are still real and $\ge 0$, because for $A \succ 0$ it is similar to $A^{1/2}BA^{1/2}$.
+- $A\circ B$: yes, by the **Schur product theorem** ($A\circ B$ is a principal submatrix of $A\otimes B$, which is PSD).
+- $A^{-1}$ for $A \succ 0$: yes, with eigenvalues $1/\lambda_i$.
+
+**Schur complement:** for $A \succ 0$, $\begin{psmallmatrix}A & B\\ B^\top & C\end{psmallmatrix} \succeq 0 \iff C - B^\top A^{-1}B \succeq 0$. This is also the Gaussian conditional covariance.
+
+**Kernels:** a valid kernel must give a PSD Gram matrix on every point set. Valid kernels are closed under sums, positive scaling, products (Schur) and limits. Hence:
+- the polynomial kernel $(x^\top y + c)^d$ is valid;
+- $\exp(k)$ is valid (a power series with nonnegative coefficients);
+- the RBF kernel factors as $f(x)\,e^{x^\top y/\sigma^2}f(y)$ with $f(x) = e^{-\|x\|^2/2\sigma^2}$, so it is valid.
+
+**$nI - \mathbf 1\mathbf 1^\top$:** $\mathbf 1\mathbf 1^\top$ has eigenvalues $n$ (on $\mathbf 1$) and $0$ ($n-1$ times), so $nI - \mathbf 1\mathbf 1^\top$ has eigenvalues $0$ and $n$. Equivalently $x^\top(nI - \mathbf 1\mathbf 1^\top)x = n\sum_i x_i^2 - (\sum_i x_i)^2 \ge 0$ is Cauchy-Schwarz. It is $n$ times the centering matrix.
+
+**Numerics:** floating-point "PSD" matrices have eigenvalues like $-10^{-12}$. Repair them by clipping eigenvalues or adding jitter $\epsilon I$.""",
+        "key_points": [
+            "PSD ⇔ xᵀSx ≥ 0 ∀x ⇔ all eigenvalues ≥ 0 ⇔ S = BᵀB (Gram); leading minors suffice only for strict PD",
+            "A + B and CᵀAC are PSD (so covariances CΣCᵀ are PSD)",
+            "AB is generally not symmetric, hence not PSD, though its eigenvalues are nonnegative",
+            "Hadamard product A∘B is PSD (Schur product theorem), which makes products of kernels valid kernels",
+            "block matrix with A ≻ 0 is PSD iff the Schur complement C − BᵀA⁻¹B is PSD",
+            "nI − 11ᵀ has eigenvalues 0 and n (n−1 times), so it is PSD (Cauchy–Schwarz / centering matrix)",
+        ],
+        "links": [{"label": "Schur product theorem", "url": "https://en.wikipedia.org/wiki/Schur_product_theorem"}],
+        "source": _SRC_18065,
+    },
+    {
+        "id": "math-norms-lipschitz",
+        "type": "math",
+        "track": "math",
+        "concept": "Matrix basics",
+        "title": "Matrix norms and the Lipschitz constant of a network",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""For $A\in\mathbb R^{m\times n}$ with singular values $\sigma_i$ and rank $r$, express the spectral norm $\|A\|_2$, the Frobenius norm and the nuclear norm through the $\sigma_i$, and prove $\|A\|_2 \le \|A\|_F \le \sqrt r\,\|A\|_2$. Show that both norms are submultiplicative. Bound the Lipschitz constant of $f(x) = W_3\,\phi(W_2\,\phi(W_1x))$ for a 1-Lipschitz activation $\phi$, explain how spectral normalization enforces a bound, and say why the bound is usually loose.""",
+        "answer": r"""**Norms via singular values:**
+- $\|A\|_2 = \max_{\|x\|=1}\|Ax\| = \sigma_1$;
+- $\|A\|_F = \sqrt{\sum_{ij}A_{ij}^2} = \sqrt{\mathrm{tr}A^\top A} = \sqrt{\sum_i\sigma_i^2}$;
+- $\|A\|_* = \sum_i\sigma_i$, the convex surrogate for rank and the dual of the spectral norm.
+
+All three are unitarily invariant. Since $\sigma_1^2 \le \sum_{i\le r}\sigma_i^2 \le r\sigma_1^2$, we get $\|A\|_2 \le \|A\|_F \le \sqrt r\,\|A\|_2$.
+
+**Submultiplicativity:**
+- Spectral: $\|ABx\| \le \|A\|_2\|Bx\| \le \|A\|_2\|B\|_2\|x\|$.
+- Frobenius: Cauchy-Schwarz on row $i$ of $A$ and column $j$ of $B$ gives $|(AB)_{ij}|^2 \le \|a_i\|^2\|b_j\|^2$. Summing over $i, j$ gives $\|AB\|_F \le \|A\|_F\|B\|_F$.
+
+**Lipschitz bound.** $\mathrm{Lip}(g\circ h) \le \mathrm{Lip}(g)\,\mathrm{Lip}(h)$, a linear map has $\mathrm{Lip} = \|W\|_2$, and ReLU, tanh and GELU-like activations are (about) 1-Lipschitz. So
+$$\mathrm{Lip}(f) \le \|W_3\|_2\,\|W_2\|_2\,\|W_1\|_2.$$
+
+**Spectral normalization** (Miyato et al., 2018) divides each $W$ by an estimate of $\sigma_1(W)$, obtained from one power-iteration step per training step with a persistent vector $u$. Each layer becomes about 1-Lipschitz, so the whole net does. Uses:
+- GAN discriminators (the Lipschitz constraint of WGAN-style critics);
+- certified $\ell_2$ robustness, since margin divided by Lipschitz constant gives a certified radius;
+- invertible ResNets, which need $\mathrm{Lip}(g) < 1$ in every residual branch.
+
+**Why loose:**
+- The top singular directions of consecutive layers rarely align, and ReLU masks shrink the active Jacobian, so $\|J_f(x)\|_2$ at real inputs is far below the product.
+- Computing the exact Lipschitz constant of a ReLU network is NP-hard.
+
+Frobenius control (what weight decay does) is a looser surrogate for the spectral norm, by up to $\sqrt r$. A convolution's operator norm is not the kernel's norm; for circular convolutions it is $\max_k|\hat c_k|$ over the Fourier coefficients.""",
+        "key_points": [
+            "‖A‖₂ = σ₁, ‖A‖_F = √(Σσᵢ²) = √tr(AᵀA), nuclear norm = Σσᵢ",
+            "σ₁² ≤ Σσᵢ² ≤ rσ₁² gives ‖A‖₂ ≤ ‖A‖_F ≤ √r‖A‖₂",
+            "‖AB‖_F ≤ ‖A‖_F‖B‖_F by Cauchy–Schwarz on rows×columns; ‖AB‖₂ ≤ ‖A‖₂‖B‖₂",
+            "Lip(W₃φW₂φW₁) ≤ ‖W₃‖₂‖W₂‖₂‖W₁‖₂ for 1-Lipschitz φ (composition multiplies Lipschitz constants)",
+            "spectral normalization divides W by σ₁ estimated with one power-iteration step per update (GANs, certified robustness, invertible ResNets)",
+            "the product bound is loose because singular directions don't align and activations shrink the Jacobian; exact Lipschitz constant of ReLU nets is NP-hard",
+        ],
+        "links": [{"label": "Spectral normalization (Miyato et al., 2018)", "url": "https://arxiv.org/abs/1802.05957"}],
+        "source": _SRC_18065,
+    },
+    {
+        "id": "math-circulant-dft",
+        "type": "math",
+        "track": "math",
+        "concept": "Structured & randomized methods",
+        "title": "Circulant matrices, convolution and the DFT",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Let $P$ be the $n\times n$ cyclic shift ($Pe_k = e_{k+1 \bmod n}$) and $C = c_0I + c_1P + \dots + c_{n-1}P^{n-1}$ a circulant matrix. Find the eigenvalues and eigenvectors of $P$ and of $C$, and show that $Cx$ is the circular convolution $c \circledast x$. What does this give for the cost of $Cx$ and $C^{-1}x$, and for whether circulants commute? Find the eigenvalues of the $4\times4$ matrix $I + P + P^2 + P^3$. How does this connect to convolution layers and long convolutions in sequence models?""",
+        "answer": r"""**Shift.** $(Px)_j = x_{j-1}$. Take Fourier vectors $(f_k)_j = \omega^{jk}$ with $\omega = e^{2\pi i/n}$. Then $(Pf_k)_j = \omega^{(j-1)k} = \omega^{-k}(f_k)_j$, so $P$ has eigenvalues $\omega^{-k}$, the $n$-th roots of unity, consistent with $P^n = I$.
+
+**Circulant.** $C = \sum_mc_mP^m$ has the same eigenvectors, with eigenvalues
+$$\lambda_k = \sum_mc_m\omega^{-mk} = \hat c_k,$$
+the DFT of the first column $c$. So $C = F^{-1}\mathrm{diag}(\hat c)F$: every circulant is diagonalized by the same Fourier basis, and hence **all circulants commute**.
+
+**Convolution.** $(Cx)_j = \sum_mc_mx_{j-m \bmod n} = (c\circledast x)_j$, and in the Fourier basis this is $\hat c\odot\hat x$ (the convolution theorem).
+
+**Cost:** $Cx$ in $O(n\log n)$ by FFT. $C^{-1}x = \mathrm{IFFT}(\hat x/\hat c)$, which exists iff no $\hat c_k = 0$. The spectral norm is $\max_k|\hat c_k|$.
+
+**Example.** $c = (1,1,1,1)$ gives $\hat c_0 = 4$ and $\hat c_k = 0$ for $k = 1, 2, 3$, so the eigenvalues are $\{4, 0, 0, 0\}$. Indeed $I + P + P^2 + P^3 = \mathbf 1\mathbf 1^\top$, which has rank 1.
+
+**Convolution in ML:**
+- A linear (non-circular) convolution is a Toeplitz matrix. Zero-pad to length $\ge n + k - 1$ and it embeds in a circulant, so FFT convolution is exact.
+- CNN layers are block-Toeplitz. Translation equivariance means commuting with shifts, and the matrices that commute with $P$ are exactly the circulants (polynomials in $P$, because $P$ has distinct eigenvalues).
+- Long-convolution sequence models (S4's convolutional mode, H3, Hyena) apply length-$L$ filters in $O(L\log L)$ via FFT. FNet replaces attention with Fourier transforms.""",
+        "key_points": [
+            "the cyclic shift P has the n-th roots of unity as eigenvalues with Fourier vectors as eigenvectors",
+            "a circulant C = Σc_mP^m has the same eigenvectors and eigenvalues equal to the DFT of its first column c",
+            "Cx is circular convolution c ⊛ x, which is elementwise multiplication ĉ ⊙ x̂ in the Fourier domain",
+            "Cx and C⁻¹x cost O(n log n) via FFT; all circulants commute (shared Fourier eigenbasis)",
+            "I + P + P² + P³ = 11ᵀ with eigenvalues 4, 0, 0, 0",
+            "linear convolution is Toeplitz and embeds in a zero-padded circulant; long convolutions (S4/Hyena) and FNet use the FFT",
+        ],
+        "links": [{"label": "Circulant matrix", "url": "https://en.wikipedia.org/wiki/Circulant_matrix"}],
+        "source": _SRC_18065,
+    },
+    {
+        "id": "math-puzzle-tridiagonal-det",
+        "type": "puzzle",
+        "track": "math",
+        "concept": "Eigen & SVD",
+        "title": "Determinant of a tridiagonal matrix via a recurrence",
+        "difficulty": "medium",
+        "priority": 1,
+        "prompt": r"""$A_n$ is the $n\times n$ tridiagonal matrix with 3 on the main diagonal, 2 on the diagonal above it and 1 on the diagonal below it. What is $\det(A_{10})$?""",
+        "final_answer": "2047",
+        "accept": ["2047", "2047.0", "2^11 - 1"],
+        "answer_tol": 1e-6,
+        "answer": r"""Expand along the first row. The $(1,1)$ cofactor is $D_{n-1}$. The $(1,2)$ entry 2 pairs with a minor whose first column holds only the subdiagonal 1, which leaves $D_{n-2}$. So
+$$D_n = 3D_{n-1} - 2\cdot1\cdot D_{n-2},\qquad D_1 = 3,\ D_2 = 7.$$
+Write it as $\begin{psmallmatrix}D_n\\ D_{n-1}\end{psmallmatrix} = \begin{psmallmatrix}3 & -2\\ 1 & 0\end{psmallmatrix}\begin{psmallmatrix}D_{n-1}\\ D_{n-2}\end{psmallmatrix}$. The companion matrix has characteristic polynomial $\lambda^2 - 3\lambda + 2$, with roots 1 and 2. Hence $D_n = \alpha2^n + \beta$, and the initial values give $D_n = 2^{n+1} - 1$. So $D_{10} = 2047$ ($D_3 = 15$, $D_5 = 63$).
+
+Notes:
+- Only the product of the off-diagonals (here $2\cdot1$) matters.
+- The eigenvalues of a tridiagonal Toeplitz matrix are $a + 2\sqrt{bc}\cos\frac{k\pi}{n+1}$, and their product is the same $2^{n+1} - 1$.
+- The general lesson: a linear recurrence grows like the top eigenvalue of its companion matrix. This is the same logic as Fibonacci, linear RNNs and SSM state transitions.""",
+        "links": [{"label": "MIT 18.06 Fall 2006 exams", "url": "https://web.mit.edu/18.06/www/Fall06/examsF06.html"}],
+        "source": "https://web.mit.edu/18.06/www/Fall06/final-sols-1806-F06.pdf",
     },
 ]

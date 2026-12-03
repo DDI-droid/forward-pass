@@ -1,4 +1,5 @@
 # DSA track: backtracking, graphs, and dynamic programming (id prefix dsa-b-).
+# Items appended at the end of the file were added by the 2026-12-02 quality pass (reports/quality/dsa.md).
 # All items are function-style Python coding problems. See CONTENT_SPEC.md.
 
 _CLONE_SETUP = '''
@@ -583,61 +584,6 @@ pacific_atlantic([[1, 2, 2, 3, 5],
         "links": [{"label": "LeetCode 417", "url": "https://leetcode.com/problems/pacific-atlantic-water-flow/"}],
     },
     {
-        "id": "dsa-b-surrounded-regions",
-        "type": "code",
-        "track": "dsa",
-        "concept": "Graphs: BFS/DFS",
-        "title": "Capture surrounded regions",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Implement `capture_regions(board: List[str]) -> List[str]`.
-
-`board` is a list of equal-length strings over `'X'` and `'O'`. A region of `'O'` cells (4-connected) is *captured* if none of its cells lies on the border of the board; captured cells become `'X'`. Return the resulting board as a list of strings.
-
-**Example**
-```
-capture_regions(["XXXX",
-                 "XOOX",
-                 "XXOX",
-                 "XOXX"])
-->  ["XXXX",
-     "XXXX",
-     "XXXX",
-     "XOXX"]
-```
-The bottom `'O'` touches the border, so it survives.
-
-**Constraints:** `1 <= rows, cols <= 200`.""",
-        "starter": "def capture_regions(board):\n    pass\n",
-        "solution": """def capture_regions(board):
-    R, C = len(board), len(board[0])
-    g = [list(row) for row in board]
-    stack = [(r, c) for r in range(R) for c in (0, C - 1)] + [(r, c) for r in (0, R - 1) for c in range(C)]
-    while stack:
-        r, c = stack.pop()
-        if 0 <= r < R and 0 <= c < C and g[r][c] == 'O':
-            g[r][c] = 'S'                     # safe: connected to the border
-            stack.extend(((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)))
-    return [''.join('O' if ch == 'S' else 'X' for ch in row) for row in g]
-""",
-        "tests": [
-            {"call": 'capture_regions(["XXXX", "XOOX", "XXOX", "XOXX"])', "expect": '["XXXX", "XXXX", "XXXX", "XOXX"]'},
-            {"call": 'capture_regions(["X"])', "expect": '["X"]'},
-            {"call": 'capture_regions(["OO", "OO"])', "expect": '["OO", "OO"]', "hidden": True},
-            {"call": 'capture_regions(["XXXXX", "XOOOX", "XOXOX", "XOOOX", "XXXXX"])', "expect": '["XXXXX", "XXXXX", "XXXXX", "XXXXX", "XXXXX"]', "hidden": True},
-            {"call": 'capture_regions(["XXXX", "XOOX", "XOXX", "XOXX"])', "expect": '["XXXX", "XOOX", "XOXX", "XOXX"]', "hidden": True},
-            {"call": 'capture_regions(["XOXOX", "OXOXO", "XOXOX", "OXOXO"])', "expect": '["XOXOX", "OXXXO", "XXXXX", "OXOXO"]', "hidden": True},
-        ],
-        "hints": ["Which 'O's survive? Exactly those connected to a border 'O'.",
-                  "Flood-fill from the border first, then flip everything else."],
-        "answer": r"""**Approach.** An `'O'` survives iff it is 4-connected to a border `'O'`. Flood-fill (iterative stack/BFS) from every border `'O'`, marking cells safe; then flip every unmarked `'O'` to `'X'` and restore the safe marks. Union-find with a virtual "border" node is an alternative.
-
-**Complexity.** $O(RC)$ time and space.
-
-**Pitfall.** Flood-filling each interior region and flipping cells *during* the search corrupts regions that later turn out to touch the border; decide first, then flip. Recursive flood fill on a large board hits Python's recursion limit.""",
-        "links": [{"label": "LeetCode 130", "url": "https://leetcode.com/problems/surrounded-regions/"}],
-    },
-    {
         "id": "dsa-b-word-ladder",
         "type": "code",
         "track": "dsa",
@@ -816,61 +762,6 @@ is_bipartite([[1, 2, 3], [0, 2], [0, 1, 3], [0, 2]])  ->  False  (triangle 0-1-2
 
     # ------------------------------------------------------------------ Graphs: topological sort
     {
-        "id": "dsa-b-course-schedule",
-        "type": "code",
-        "track": "dsa",
-        "concept": "Graphs: topological sort",
-        "title": "Course schedule (cycle detection)",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""Implement `can_finish(num_courses: int, prerequisites: List[List[int]]) -> bool`.
-
-Courses are `0..num_courses-1`. A pair `[a, b]` means course `b` must be taken before course `a`. Return `True` iff all courses can be finished, i.e. the prerequisite graph has no cycle.
-
-**Example**
-```
-can_finish(2, [[1, 0]])            ->  True
-can_finish(2, [[1, 0], [0, 1]])    ->  False
-```
-
-**Constraints:** `1 <= num_courses <= 2000`, `0 <= len(prerequisites) <= 5000`, pairs are distinct and `a != b`.""",
-        "starter": "def can_finish(num_courses, prerequisites):\n    pass\n",
-        "solution": """def can_finish(num_courses, prerequisites):
-    adj = [[] for _ in range(num_courses)]
-    indeg = [0] * num_courses
-    for a, b in prerequisites:
-        adj[b].append(a)
-        indeg[a] += 1
-    q = deque(i for i in range(num_courses) if indeg[i] == 0)
-    taken = 0
-    while q:
-        u = q.popleft()
-        taken += 1
-        for v in adj[u]:
-            indeg[v] -= 1
-            if indeg[v] == 0:
-                q.append(v)
-    return taken == num_courses
-""",
-        "tests": [
-            {"call": "can_finish(2, [[1, 0]])", "expect": "True"},
-            {"call": "can_finish(2, [[1, 0], [0, 1]])", "expect": "False"},
-            {"call": "can_finish(3, [])", "expect": "True", "hidden": True},
-            {"call": "can_finish(4, [[1, 0], [2, 1], [3, 2], [1, 3]])", "expect": "False", "hidden": True},
-            {"call": "can_finish(4, [[1, 0], [2, 0], [3, 1], [3, 2]])", "expect": "True", "hidden": True},
-            {"call": "can_finish(2000, [[i + 1, i] for i in range(1999)])", "expect": "True", "hidden": True},
-        ],
-        "hints": ["The schedule exists iff the directed graph b -> a is acyclic.",
-                  "Kahn's algorithm: repeatedly take a course with no remaining prerequisites.",
-                  "A recursive DFS on a 2000-course chain exceeds Python's default recursion limit (1000)."],
-        "answer": r"""**Approach.** Kahn's algorithm: build `b -> a` edges and indegrees, start a queue with all indegree-0 courses, pop, decrement neighbours, enqueue new zeros. The graph is a DAG iff all $n$ courses get popped. DFS alternative: three colours (white / on-stack / done); an edge into an on-stack node is a back edge, i.e. a cycle.
-
-**Complexity.** $O(V + E)$ time and space.
-
-**Pitfalls.** A two-state visited flag in DFS reports diamonds (A→B, A→C, B→D, C→D) as cycles; reversing the edge direction is harmless here but breaks Course Schedule II; recursive DFS on a 2000-long chain exceeds Python's default recursion limit of 1000 (hidden test).""",
-        "links": [{"label": "LeetCode 207", "url": "https://leetcode.com/problems/course-schedule/"}],
-    },
-    {
         "id": "dsa-b-course-schedule-ii",
         "type": "code",
         "track": "dsa",
@@ -924,7 +815,7 @@ find_order(2, [[0, 1], [1, 0]])                  ->  []
 
 **Complexity.** $O(V + E)$ time and space.
 
-**Pitfalls.** Returning a partial order when a cycle exists; dropping isolated courses (they have no edges but must still appear); DFS post-order without the final reverse gives the order backwards. For a unique/lexicographically smallest order use a min-heap instead of a FIFO queue; the order is unique iff the queue never holds more than one node.""",
+**Pitfalls.** Returning a partial order when a cycle exists; dropping isolated courses (they have no edges but must still appear); DFS post-order without the final reverse gives the order backwards. A two-state visited flag in DFS reports a diamond (A→B, A→C, B→D, C→D) as a cycle: use three colours (unvisited / on stack / done). Plain cycle detection (Course Schedule I) is this algorithm with a boolean answer: all $n$ courses popped. For a unique/lexicographically smallest order use a min-heap instead of a FIFO queue; the order is unique iff the queue never holds more than one node.""",
         "links": [{"label": "LeetCode 210", "url": "https://leetcode.com/problems/course-schedule-ii/"}],
     },
     {
@@ -1097,63 +988,6 @@ find_cheapest_price(4, [[0,1,100],[1,2,100],[2,0,100],[1,3,600],[2,3,200]], 0, 3
         "links": [{"label": "LeetCode 787", "url": "https://leetcode.com/problems/cheapest-flights-within-k-stops/"}],
     },
     {
-        "id": "dsa-b-path-minimum-effort",
-        "type": "code",
-        "track": "dsa",
-        "concept": "Graphs: shortest paths",
-        "title": "Path with minimum effort (bottleneck path)",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Implement `minimum_effort_path(heights: List[List[int]]) -> int`.
-
-You walk from the top-left to the bottom-right cell of a height grid, moving up, down, left or right. The **effort** of a route is the maximum absolute height difference between two consecutive cells on it. Return the minimum effort over all routes.
-
-**Example**
-```
-minimum_effort_path([[1, 2, 2],
-                     [3, 8, 2],
-                     [5, 3, 5]])  ->  2     # 1,3,5,3,5 has max step 2
-```
-
-**Constraints:** `1 <= rows, cols <= 100`, `1 <= heights[r][c] <= 10^6`.""",
-        "starter": "def minimum_effort_path(heights):\n    pass\n",
-        "solution": """def minimum_effort_path(heights):
-    R, C = len(heights), len(heights[0])
-    best = [[inf] * C for _ in range(R)]
-    best[0][0] = 0
-    pq = [(0, 0, 0)]
-    while pq:
-        e, r, c = heapq.heappop(pq)
-        if e > best[r][c]:
-            continue
-        if r == R - 1 and c == C - 1:
-            return e
-        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
-            if 0 <= nr < R and 0 <= nc < C:
-                ne = max(e, abs(heights[nr][nc] - heights[r][c]))
-                if ne < best[nr][nc]:
-                    best[nr][nc] = ne
-                    heapq.heappush(pq, (ne, nr, nc))
-    return 0
-""",
-        "tests": [
-            {"call": "minimum_effort_path([[1, 2, 2], [3, 8, 2], [5, 3, 5]])", "expect": "2"},
-            {"call": "minimum_effort_path([[1, 2, 3], [3, 8, 4], [5, 3, 5]])", "expect": "1"},
-            {"call": "minimum_effort_path([[1,2,1,1,1],[1,2,1,2,1],[1,2,1,2,1],[1,2,1,2,1],[1,1,1,2,1]])", "expect": "0", "hidden": True},
-            {"call": "minimum_effort_path([[5]])", "expect": "0", "hidden": True},
-            {"call": "minimum_effort_path([[1, 10, 6, 7, 9, 10, 4, 9]])", "expect": "9", "hidden": True},
-            {"call": "minimum_effort_path([[(r * 17 + c * 29) % 50 for c in range(8)] for r in range(8)])", "expect": "29", "hidden": True},
-        ],
-        "hints": ["The route cost is a max, not a sum, but Dijkstra still works: max is monotone along a path.",
-                  "Alternatives: binary search on the answer + BFS, or add edges by weight with union-find until the corners connect."],
-        "answer": r"""**Approach.** Bottleneck shortest path. Dijkstra works with path cost = max edge weight because extending a path never decreases its cost: pop the cell with the smallest effort, relax neighbours with `max(e, |Δh|)`, return when the target is popped. Alternatives: binary search the answer $T$ and BFS using only steps $\le T$ ($O(RC \log H)$), or Kruskal-style: sort edges by $|Δh|$ and union until the two corners connect (that weight is the answer, since the minimax path lies in the MST).
-
-**Complexity.** $O(RC \log(RC))$ time, $O(RC)$ space.
-
-**Pitfall.** A right/down-only DP is wrong: optimal routes can go up and left. Summing differences solves a different problem.""",
-        "links": [{"label": "LeetCode 1631", "url": "https://leetcode.com/problems/path-with-minimum-effort/"}],
-    },
-    {
         "id": "dsa-b-swim-in-rising-water",
         "type": "code",
         "track": "dsa",
@@ -1201,7 +1035,9 @@ swim_in_water([[0, 2],
 
 **Complexity.** $O(n^2 \log n)$ time, $O(n^2)$ space.
 
-**Pitfalls.** Starting at time 0 instead of `grid[0][0]` (the start cell's own elevation counts); right/down-only DP; treating it as a sum-of-weights shortest path.""",
+**Pitfalls.** Starting at time 0 instead of `grid[0][0]` (the start cell's own elevation counts); right/down-only DP; treating it as a sum-of-weights shortest path.
+
+**Edge-weighted twin (Path With Minimum Effort, LC 1631).** Same Dijkstra with key `max(e, |Δh|)` on edges. Since the minimax path between two nodes lies in a minimum spanning tree, Kruskal (add edges by increasing $|Δh|$ until the corners connect) also gives the answer.""",
         "links": [{"label": "LeetCode 778", "url": "https://leetcode.com/problems/swim-in-rising-water/"}],
     },
 
@@ -1261,63 +1097,6 @@ find_redundant_connection([[1, 2], [1, 3], [2, 3]])  ->  [2, 3]
 
 **Pitfalls.** Finding the cycle by DFS and returning the first cycle edge instead of the last in input order; recursive `find` without compression degenerates to $O(n)$ per call on a path. The directed variant (LC 685) adds the "node with two parents" cases.""",
         "links": [{"label": "LeetCode 684", "url": "https://leetcode.com/problems/redundant-connection/"}],
-    },
-    {
-        "id": "dsa-b-number-of-provinces",
-        "type": "code",
-        "track": "dsa",
-        "concept": "Graphs: union-find & MST",
-        "title": "Number of provinces (connected components)",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Implement `find_circle_num(is_connected: List[List[int]]) -> int`.
-
-`is_connected` is an `n x n` symmetric 0/1 matrix with ones on the diagonal; `is_connected[i][j] == 1` means cities `i` and `j` are directly connected. A province is a maximal set of cities connected directly or indirectly. Return the number of provinces.
-
-**Example**
-```
-find_circle_num([[1, 1, 0],
-                 [1, 1, 0],
-                 [0, 0, 1]])  ->  2
-```
-
-**Constraints:** `1 <= n <= 200`.""",
-        "starter": "def find_circle_num(is_connected):\n    pass\n",
-        "solution": """def find_circle_num(is_connected):
-    n = len(is_connected)
-    parent = list(range(n))
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    components = n
-    for i in range(n):
-        for j in range(i + 1, n):
-            if is_connected[i][j]:
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    parent[ri] = rj
-                    components -= 1
-    return components
-""",
-        "tests": [
-            {"call": "find_circle_num([[1, 1, 0], [1, 1, 0], [0, 0, 1]])", "expect": "2"},
-            {"call": "find_circle_num([[1, 0, 0], [0, 1, 0], [0, 0, 1]])", "expect": "3"},
-            {"call": "find_circle_num([[1]])", "expect": "1", "hidden": True},
-            {"call": "find_circle_num([[1,0,0,1],[0,1,1,0],[0,1,1,0],[1,0,0,1]])", "expect": "2", "hidden": True},
-            {"call": "find_circle_num([[1,0,0,1],[0,1,1,0],[0,1,1,1],[1,0,1,1]])", "expect": "1", "hidden": True},
-            {"call": "find_circle_num([[1 if abs(i - j) <= 1 and (i // 10 == j // 10) else 0 for j in range(200)] for i in range(200)])", "expect": "20", "hidden": True},
-        ],
-        "hints": ["Count connected components of a graph on n nodes given by an adjacency matrix."],
-        "answer": r"""**Approach.** Connected components on $n$ nodes: union-find over pairs $i<j$ with a 1 (components $= n -$ successful unions), or DFS/BFS from each unvisited city scanning its matrix row.
-
-**Complexity.** $O(n^2)$ time (reading the matrix dominates), $O(n)$ space.
-
-**Pitfall.** Treating the matrix as a grid and flood-filling cells (as in islands) answers a different question; the nodes are rows, not cells. Union-find without compression/rank can degrade to $O(n)$ finds.""",
-        "links": [{"label": "LeetCode 547", "url": "https://leetcode.com/problems/number-of-provinces/"}],
     },
     {
         "id": "dsa-b-min-cost-connect-points",
@@ -1445,44 +1224,6 @@ accounts_merge([["John", "js@mail.com", "jny@mail.com"],
 
     # ------------------------------------------------------------------ DP: 1-D
     {
-        "id": "dsa-b-climbing-stairs",
-        "type": "code",
-        "track": "dsa",
-        "concept": "DP: 1-D",
-        "title": "Climbing stairs",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Implement `climb_stairs(n: int) -> int`: the number of distinct ways to climb `n` steps when each move climbs 1 or 2 steps (order matters).
-
-**Example**
-```
-climb_stairs(3)  ->  3      # 1+1+1, 1+2, 2+1
-```
-
-**Constraints:** `1 <= n <= 45`.""",
-        "starter": "def climb_stairs(n):\n    pass\n",
-        "solution": """def climb_stairs(n):
-    a, b = 1, 1          # ways(0), ways(1)
-    for _ in range(n):
-        a, b = b, a + b
-    return a
-""",
-        "tests": [
-            {"call": "climb_stairs(2)", "expect": "2"},
-            {"call": "climb_stairs(3)", "expect": "3"},
-            {"call": "climb_stairs(1)", "expect": "1", "hidden": True},
-            {"call": "climb_stairs(5)", "expect": "8", "hidden": True},
-            {"call": "climb_stairs(45)", "expect": "1836311903", "hidden": True},
-        ],
-        "hints": ["The last move is either a 1-step or a 2-step."],
-        "answer": r"""**Approach.** The last move is 1 or 2 steps, so $f(n) = f(n-1) + f(n-2)$ with $f(0) = f(1) = 1$: Fibonacci shifted by one ($f(n) = F_{n+1}$). Keep two rolling variables.
-
-**Complexity.** $O(n)$ time, $O(1)$ space; $O(\log n)$ with $2\times2$ matrix exponentiation $\begin{pmatrix}1&1\\1&0\end{pmatrix}^n$ (useful when asked modulo a prime for $n \sim 10^{18}$).
-
-**Pitfall.** Plain recursion is exponential ($\Theta(\varphi^n)$ calls; $n=45$ takes billions); off-by-one base cases. Generalizing to step sizes from a set $S$ gives $f(n)=\sum_{s\in S} f(n-s)$ (ordered), unlike coin change II (unordered).""",
-        "links": [{"label": "LeetCode 70", "url": "https://leetcode.com/problems/climbing-stairs/"}],
-    },
-    {
         "id": "dsa-b-house-robber",
         "type": "code",
         "track": "dsa",
@@ -1575,7 +1316,7 @@ rob_circular([1, 2, 3, 1])  ->  4
         "id": "dsa-b-coin-change",
         "type": "code",
         "track": "dsa",
-        "concept": "DP: 1-D",
+        "concept": "DP: knapsack",
         "title": "Coin change (fewest coins)",
         "difficulty": "medium",
         "priority": 3,
@@ -1620,7 +1361,7 @@ coin_change([2], 3)         ->  -1
         "id": "dsa-b-coin-change-ii",
         "type": "code",
         "track": "dsa",
-        "concept": "DP: 1-D",
+        "concept": "DP: knapsack",
         "title": "Coin change II (count combinations)",
         "difficulty": "medium",
         "priority": 3,
@@ -1809,7 +1550,7 @@ num_decodings("06")   ->  0
         "id": "dsa-b-partition-equal-subset-sum",
         "type": "code",
         "track": "dsa",
-        "concept": "DP: 1-D",
+        "concept": "DP: knapsack",
         "title": "Partition into two equal-sum subsets",
         "difficulty": "medium",
         "priority": 3,
@@ -2099,7 +1840,7 @@ min_distance("horse", "ros")  ->  3      # horse -> rorse -> rose -> ros
         "id": "dsa-b-knapsack-01",
         "type": "code",
         "track": "dsa",
-        "concept": "DP: 2-D",
+        "concept": "DP: knapsack",
         "title": "0/1 knapsack",
         "difficulty": "medium",
         "priority": 3,
@@ -2547,3 +2288,1196 @@ tsp([[0, 10, 15, 20],
         "links": [{"label": "Held-Karp algorithm (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Held%E2%80%93Karp_algorithm"}],
     },
 ]
+
+
+# ---------------------------------------------------------------------------------------------
+# Quality pass 2026-12-02: items added from NeetCode 150 / Grind 169 / company-frequency gaps.
+# Expected values come from the independent brute forces below, never from the reference solutions.
+# ---------------------------------------------------------------------------------------------
+import random as _rnd_b
+import heapq as _hq_b
+from collections import defaultdict as _dd_b, deque as _dq_b
+from math import comb as _comb_b
+
+_RB = _rnd_b.Random(20261204)
+
+
+def _bc(fn, *args):
+    return f"{fn}(" + ", ".join(repr(a) for a in args) + ")"
+
+
+def _bt(call, expected, hidden=False, **kw):
+    d = {"call": call, "expect": repr(expected)}
+    if hidden:
+        d["hidden"] = True
+    d.update(kw)
+    return d
+
+
+def _bk(call, check, hidden=False):
+    d = {"call": call, "check": check}
+    if hidden:
+        d["hidden"] = True
+    return d
+
+
+_B_SRC_NEETCODE = "https://neetcode.io/practice"
+_B_SRC_GRIND = "https://www.techinterviewhandbook.org/grind75?mode=all&grouping=topics"
+_B_SRC_FREQ = "https://github.com/liquidslr/leetcode-company-wise-problems"
+_B_LINK_NEETCODE = {"label": "Source: NeetCode 150", "url": _B_SRC_NEETCODE}
+_B_LINK_GRIND = {"label": "Source: Grind 169", "url": _B_SRC_GRIND}
+_B_LINK_FREQ = {"label": "Source: company-frequency lists", "url": _B_SRC_FREQ}
+
+
+# ----- topological sort
+def _pc3_relax(n, rel, time):
+    # Independent: repeated edge relaxation (Bellman-Ford style) until finish times stop changing.
+    fin = list(time)
+    changed = True
+    while changed:
+        changed = False
+        for u, v in rel:
+            if fin[u - 1] + time[v - 1] > fin[v - 1]:
+                fin[v - 1] = fin[u - 1] + time[v - 1]
+                changed = True
+    return max(fin)
+
+
+def _rand_dag(n, m):
+    order = list(range(1, n + 1))
+    _RB.shuffle(order)
+    edges = set()
+    while len(edges) < m:
+        a, b = sorted(_RB.sample(range(n), 2))
+        edges.add((order[a], order[b]))
+    return [list(e) for e in edges]
+
+
+def _safe_brute(graph):
+    n = len(graph)
+
+    def reach(src):                 # nodes reachable from src via >= 1 edge
+        seen, st = set(), list(graph[src])
+        while st:
+            v = st.pop()
+            if v not in seen:
+                seen.add(v)
+                st.extend(graph[v])
+        return seen
+    R = [reach(v) for v in range(n)]
+    on_cycle = {v for v in range(n) if v in R[v]}
+    return [v for v in range(n) if v not in on_cycle and not (R[v] & on_cycle)]
+
+
+def _rand_digraph(n, p):
+    return [sorted(v for v in range(n) if _RB.random() < p) for _ in range(n)]
+
+
+# ----- shortest paths
+def _ways_enum(n, roads):
+    # Tiny graphs: enumerate every simple path from 0 to n-1.
+    adj = _dd_b(list)
+    for u, v, w in roads:
+        adj[u].append((v, w))
+        adj[v].append((u, w))
+    best, cnt = [None], [0]
+
+    def dfs(u, d, seen):
+        if u == n - 1:
+            if best[0] is None or d < best[0]:
+                best[0], cnt[0] = d, 1
+            elif d == best[0]:
+                cnt[0] += 1
+            return
+        for v, w in adj[u]:
+            if v not in seen:
+                seen.add(v)
+                dfs(v, d + w, seen)
+                seen.discard(v)
+    dfs(0, 0, {0})
+    return cnt[0] % (10 ** 9 + 7)
+
+
+def _ways_bf(n, roads):
+    # Bellman-Ford distances, then count along the shortest-path DAG in distance order.
+    INF = float("inf")
+    dist = [INF] * n
+    dist[0] = 0
+    for _ in range(n):
+        for u, v, w in roads:
+            if dist[u] + w < dist[v]:
+                dist[v] = dist[u] + w
+            if dist[v] + w < dist[u]:
+                dist[u] = dist[v] + w
+    ways = [0] * n
+    ways[0] = 1
+    for u in sorted(range(n), key=lambda x: dist[x]):
+        for a, b, w in roads:
+            for x, y in ((a, b), (b, a)):
+                if x == u and dist[x] + w == dist[y]:
+                    ways[y] += ways[u]
+    return ways[n - 1] % (10 ** 9 + 7)
+
+
+def _rand_conn_weighted(n, extra, wmax):
+    roads, seen = [], set()
+    for v in range(1, n):
+        u = _RB.randrange(v)
+        roads.append([u, v, _RB.randint(1, wmax)])
+        seen.add((u, v))
+    while len(roads) < n - 1 + extra:
+        u, v = sorted(_RB.sample(range(n), 2))
+        if (u, v) not in seen:
+            seen.add((u, v))
+            roads.append([u, v, _RB.randint(1, wmax)])
+    _RB.shuffle(roads)
+    return roads
+
+
+def _lattice(k):
+    roads = []
+    for r in range(k):
+        for c in range(k):
+            if c + 1 < k:
+                roads.append([r * k + c, r * k + c + 1, 1])
+            if r + 1 < k:
+                roads.append([r * k + c, (r + 1) * k + c, 1])
+    return roads
+
+
+_ARROWS = {1: (0, 1), 2: (0, -1), 3: (1, 0), 4: (-1, 0)}
+
+
+def _arrow_bf(grid):
+    # Bellman-Ford style relaxation over all cells until nothing improves.
+    R, C = len(grid), len(grid[0])
+    INF = float("inf")
+    d = [[INF] * C for _ in range(R)]
+    d[0][0] = 0
+    changed = True
+    while changed:
+        changed = False
+        for r in range(R):
+            for c in range(C):
+                if d[r][c] == INF:
+                    continue
+                for sign, (dr, dc) in _ARROWS.items():
+                    nr, nc = r + dr, c + dc
+                    if 0 <= nr < R and 0 <= nc < C:
+                        nd = d[r][c] + (grid[r][c] != sign)
+                        if nd < d[nr][nc]:
+                            d[nr][nc] = nd
+                            changed = True
+    return d[R - 1][C - 1]
+
+
+def _arrow_dijkstra(grid):
+    R, C = len(grid), len(grid[0])
+    INF = float("inf")
+    d = [[INF] * C for _ in range(R)]
+    d[0][0] = 0
+    pq = [(0, 0, 0)]
+    while pq:
+        x, r, c = _hq_b.heappop(pq)
+        if x > d[r][c]:
+            continue
+        for sign, (dr, dc) in _ARROWS.items():
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C:
+                nd = x + (grid[r][c] != sign)
+                if nd < d[nr][nc]:
+                    d[nr][nc] = nd
+                    _hq_b.heappush(pq, (nd, nr, nc))
+    return d[R - 1][C - 1]
+
+
+def _rand_arrows(R, C):
+    return [[_RB.randint(1, 4) for _ in range(C)] for _ in range(R)]
+
+
+# ----- BFS on states
+def _obst_dp(grid, k):
+    # f[cell] = fewest obstacles entered on a walk of <= s steps; first s with f[target] <= k.
+    R, C = len(grid), len(grid[0])
+    INF = float("inf")
+    f = [[INF] * C for _ in range(R)]
+    f[0][0] = 0
+    if R == 1 and C == 1:
+        return 0
+    for s in range(1, R * C + 1):
+        g = [row[:] for row in f]
+        for r in range(R):
+            for c in range(C):
+                for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+                    if 0 <= nr < R and 0 <= nc < C and f[nr][nc] + grid[r][c] < g[r][c]:
+                        g[r][c] = f[nr][nc] + grid[r][c]
+        f = g
+        if f[R - 1][C - 1] <= k:
+            return s
+    return -1
+
+
+def _rand_obst(R, C, p):
+    g = [[1 if _RB.random() < p else 0 for _ in range(C)] for _ in range(R)]
+    g[0][0] = g[R - 1][C - 1] = 0
+    return g
+
+
+# ----- bridges and Euler paths
+def _bridges_brute(n, edges):
+    def connected(skip):
+        adj = _dd_b(list)
+        for i, (u, v) in enumerate(edges):
+            if i != skip:
+                adj[u].append(v)
+                adj[v].append(u)
+        seen, st = {0}, [0]
+        while st:
+            x = st.pop()
+            for y in adj[x]:
+                if y not in seen:
+                    seen.add(y)
+                    st.append(y)
+        return len(seen) == n
+    return sorted(sorted(e) for i, e in enumerate(edges) if not connected(i))
+
+
+def _rand_conn_graph(n, extra):
+    edges, seen = [], set()
+    for v in range(1, n):
+        u = _RB.randrange(v)
+        edges.append([u, v])
+        seen.add((u, v))
+    while len(edges) < n - 1 + extra:
+        u, v = sorted(_RB.sample(range(n), 2))
+        if (u, v) not in seen:
+            seen.add((u, v))
+            edges.append([u, v])
+    _RB.shuffle(edges)
+    return [e if _RB.random() < 0.5 else e[::-1] for e in edges]
+
+
+def _itin_brute(tickets):
+    adj = _dd_b(list)
+    for a, b in tickets:
+        adj[a].append(b)
+    for a in adj:
+        adj[a].sort()
+    used = {a: [False] * len(adj[a]) for a in adj}
+    path, total = ["JFK"], len(tickets)
+
+    def dfs(u):
+        if len(path) == total + 1:
+            return True
+        prev = None
+        for i, v in enumerate(adj.get(u, [])):
+            if used[u][i] or v == prev:
+                continue
+            prev = v
+            used[u][i] = True
+            path.append(v)
+            if dfs(v):
+                return True
+            path.pop()
+            used[u][i] = False
+        return False
+
+    dfs("JFK")
+    return path
+
+
+def _rand_itin(m, airports):
+    walk = ["JFK"] + [_RB.choice(airports) for _ in range(m)]
+    tickets = [[a, b] for a, b in zip(walk, walk[1:]) if a != b]
+    _RB.shuffle(tickets)
+    return tickets
+
+
+# ----- union-find
+def _div_bfs(equations, values, queries):
+    adj = _dd_b(list)
+    for (a, b), v in zip(equations, values):
+        adj[a].append((b, v))
+        adj[b].append((a, 1.0 / v))
+    out = []
+    for c, d in queries:
+        if c not in adj or d not in adj:
+            out.append(-1.0)
+            continue
+        seen, q, ans = {c}, _dq_b([(c, 1.0)]), -1.0
+        while q:
+            x, prod = q.popleft()
+            if x == d:
+                ans = prod
+                break
+            for y, w in adj[x]:
+                if y not in seen:
+                    seen.add(y)
+                    q.append((y, prod * w))
+        out.append(ans)
+    return out
+
+
+def _rand_division(nv, ne, nq):
+    names = ["v%d" % i for i in range(nv)]
+    val = {x: _RB.choice([0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]) * _RB.choice([1, 1, 10]) for x in names}
+    eqs, vals = [], []
+    for _ in range(ne):
+        a, b = _RB.sample(names, 2)
+        eqs.append([a, b])
+        vals.append(val[a] / val[b])
+    qs = [[_RB.choice(names + ["zz"]), _RB.choice(names + ["zz"])] for _ in range(nq)]
+    return eqs, vals, qs
+
+
+# ----- DP
+def _pk_assign(nums, k):
+    # Tiny n: try every assignment of elements to k buckets.
+    total = sum(nums)
+    if total % k:
+        return False
+    t = total // k
+    sums = [0] * k
+
+    def go(i):
+        if i == len(nums):
+            return all(s == t for s in sums)
+        for b in range(k):
+            if sums[b] + nums[i] <= t:
+                sums[b] += nums[i]
+                if go(i + 1):
+                    return True
+                sums[b] -= nums[i]
+        return False
+    return go(0)
+
+
+def _pk_cover(nums, k):
+    # Independent: list every subset with the target sum, then DP over unions of disjoint ones.
+    total, n = sum(nums), len(nums)
+    if total % k:
+        return False
+    t = total // k
+    good = [m for m in range(1, 1 << n) if sum(nums[i] for i in range(n) if m >> i & 1) == t]
+    reach = bytearray(1 << n)
+    reach[0] = 1
+    for m in range(1 << n):
+        if not reach[m] or m == (1 << n) - 1:
+            continue
+        low = next(i for i in range(n) if not m >> i & 1)
+        for g in good:
+            if g >> low & 1 and not g & m:
+                reach[m | g] = 1
+    return bool(reach[(1 << n) - 1])
+
+
+def _job_brute(s, e, p):
+    n, best = len(s), 0
+    for m in range(1 << n):
+        idx = [i for i in range(n) if m >> i & 1]
+        idx.sort(key=lambda i: s[i])
+        if all(e[a] <= s[b] for a, b in zip(idx, idx[1:])):
+            best = max(best, sum(p[i] for i in idx))
+    return best
+
+
+def _job_by_start(s, e, p):
+    # Mirror formulation: sort by start, dp from the right, next compatible job by bisect on starts.
+    import bisect as _bs
+    jobs = sorted(zip(s, e, p))
+    starts = [x for x, _, _ in jobs]
+    n = len(jobs)
+    dp = [0] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        j = _bs.bisect_left(starts, jobs[i][1])
+        dp[i] = max(dp[i + 1], jobs[i][2] + dp[j])
+    return dp[0]
+
+
+def _rand_jobs(n, horizon, maxlen, maxp):
+    s = [_RB.randint(1, horizon) for _ in range(n)]
+    e = [x + _RB.randint(1, maxlen) for x in s]
+    p = [_RB.randint(1, maxp) for _ in range(n)]
+    return s, e, p
+
+
+# ----- pre-generated cases (block B)
+_PC3_SMALL = []
+for _n in (6, 9, 12, 40):
+    _rel = _rand_dag(_n, _n + _n // 2)
+    _tm = [_RB.randint(1, 9) for _ in range(_n)]
+    _PC3_SMALL.append((_n, _rel, _tm))
+_PC3_CHAIN_N = 3000
+_SAFE_RAND = [_rand_digraph(_RB.randint(5, 30), _RB.choice([0.05, 0.1, 0.15])) for _ in range(6)]
+_WAYS_TINY = [(_n, _rand_conn_weighted(_n, _RB.randint(2, 6), 3)) for _n in (4, 6, 7, 8)]
+_WAYS_MED = (60, _rand_conn_weighted(60, 120, 4))
+_ARROW_SMALL = [_rand_arrows(_RB.randint(1, 8), _RB.randint(1, 8)) for _ in range(6)]
+_ARROW_BIG = _rand_arrows(100, 100)
+_ARROW_BIG_EXP = _arrow_dijkstra(_ARROW_BIG)
+_OBST_SMALL = [(_rand_obst(_RB.randint(2, 7), _RB.randint(2, 7), 0.4), _RB.randint(0, 3)) for _ in range(8)]
+_OBST_BIG = _rand_obst(40, 40, 0.45)
+_OBST_BIG_EXP = _obst_dp(_OBST_BIG, 5)
+_BR_RAND = [(_n, _rand_conn_graph(_n, _RB.randint(0, _n // 2))) for _n in (8, 15, 30)]
+_BR_PATH = [[i, i + 1] for i in range(599)]
+_ITIN_RAND = [_rand_itin(_RB.randint(4, 12), ["JFK", "ATL", "SFO", "LHR"]) for _ in range(5)]
+_ITIN_MED = _rand_itin(150, ["JFK", "AAA", "BBB", "CCC", "DDD", "EEE"])
+_DIV_RAND = _rand_division(12, 9, 30)
+_PK_SMALL = [([_RB.randint(1, 9) for _ in range(_RB.randint(2, 9))], _RB.randint(2, 4)) for _ in range(10)]
+_PK_BIG_YES = [3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 7, 8, 9, 9]        # sum 84, k = 4 -> 21
+_PK_BIG_NO = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 5]        # sum 36, k = 4 -> 9
+_PK_BIG_NO2 = [10, 10, 10, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 4, 4, 4]    # sum 108, k = 6 -> 18
+_JOB_SMALL = [_rand_jobs(_RB.randint(1, 11), 20, 8, 30) for _ in range(6)]
+_JOB_BIG = _rand_jobs(30000, 10 ** 6, 5000, 10 ** 4)
+_JOB_BIG_EXP = _job_by_start(*_JOB_BIG)
+
+NEW_GRAPH_ITEMS = [
+    # ------------------------------------------------------------------ Graphs: topological sort
+    {
+        "id": "dsa-b-parallel-courses-iii",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: topological sort",
+        "title": "Parallel courses III (critical path in a DAG)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `minimum_time(n: int, relations: List[List[int]], time: List[int]) -> int`.
+
+Courses are numbered `1..n`; course `i` takes `time[i-1]` months. A relation `[a, b]` means `a` must be **finished** before `b` can start. Any number of courses can run at the same time. The relations form a DAG. Return the minimum number of months needed to finish every course.
+
+**Example**
+```
+minimum_time(4, [[1, 2], [1, 3], [2, 4], [3, 4]], [2, 3, 1, 4])  ->  9
+# course 1 ends at 2, course 2 at 5, course 3 at 3, course 4 starts at 5 and ends at 9
+```
+
+**Constraints:** $1 \le n \le 5\cdot 10^4$, $0 \le$ `len(relations)` $\le 5\cdot 10^4$, `time[i]` in $[1, 10^4]$. Chains can be thousands of courses long (mind Python's recursion limit).""",
+        "starter": "def minimum_time(n, relations, time):\n    pass\n",
+        "solution": r'''def minimum_time(n, relations, time):
+    adj = [[] for _ in range(n)]
+    indeg = [0] * n
+    for a, b in relations:
+        adj[a - 1].append(b - 1)
+        indeg[b - 1] += 1
+    start = [0] * n                     # earliest start = latest finish among prerequisites
+    q = deque(i for i in range(n) if indeg[i] == 0)
+    best = 0
+    while q:
+        u = q.popleft()
+        fin = start[u] + time[u]
+        best = max(best, fin)
+        for v in adj[u]:
+            start[v] = max(start[v], fin)
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                q.append(v)
+    return best
+''',
+        "tests": [
+            _bt("minimum_time(4, [[1, 2], [1, 3], [2, 4], [3, 4]], [2, 3, 1, 4])", _pc3_relax(4, [[1, 2], [1, 3], [2, 4], [3, 4]], [2, 3, 1, 4])),
+            _bt("minimum_time(3, [], [4, 7, 2])", _pc3_relax(3, [], [4, 7, 2])),
+            _bt("minimum_time(5, [[1, 5], [2, 5], [3, 5], [3, 4], [4, 5]], [1, 2, 3, 4, 5])", _pc3_relax(5, [[1, 5], [2, 5], [3, 5], [3, 4], [4, 5]], [1, 2, 3, 4, 5]), hidden=True),
+        ] + [
+            _bt(_bc("minimum_time", n_, rel_, tm_), _pc3_relax(n_, rel_, tm_), hidden=True) for n_, rel_, tm_ in _PC3_SMALL
+        ] + [
+            _bt(f"minimum_time({_PC3_CHAIN_N}, [[i, i + 1] for i in range(1, {_PC3_CHAIN_N})], [i % 7 + 1 for i in range({_PC3_CHAIN_N})])",
+                sum(i % 7 + 1 for i in range(_PC3_CHAIN_N)), hidden=True),
+        ],
+        "answer": r"""**Approach.** With unlimited parallelism, a course starts as soon as its last prerequisite finishes:
+$$\text{finish}(v) = \text{time}(v) + \max_{u \to v} \text{finish}(u).$$
+The answer is the largest finish time, i.e. the **longest (critical) path** in the DAG weighted by node times. Evaluate the recurrence in topological order with Kahn's algorithm, pushing each finished course's time into its successors' start times.
+
+**Complexity.** $O(n + E)$ time and space.
+
+**Pitfalls.**
+- Adding the *predecessor's* time instead of the course's own.
+- Returning the finish time of the last course popped instead of the maximum over all courses.
+- Recursive memoised DFS is correct but recurses once per course on a long chain (3000-deep test).
+- Longest path is NP-hard in general graphs; it is linear here only because the graph is acyclic.
+
+**Variants.**
+- With at most $k$ courses per semester (Parallel Courses II), the problem becomes NP-hard. Small $n$ needs bitmask DP, and the greedy "take the most urgent" is wrong.
+- Counting semesters with unit times is BFS by levels.
+- Project scheduling (CPM/PERT) and the critical path of a compute graph are the same computation.""",
+        "hints": ["finish(v) = time(v) + max finish over v's prerequisites.",
+                  "Evaluate that in topological order (Kahn's queue); the answer is the max finish, not the last one popped."],
+        "links": [{"label": "LeetCode 2050", "url": "https://leetcode.com/problems/parallel-courses-iii/"}, _B_LINK_FREQ],
+    },
+    {
+        "id": "dsa-b-eventual-safe-states",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: topological sort",
+        "title": "Find eventual safe states (reverse-graph Kahn)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `eventual_safe_nodes(graph: List[List[int]]) -> List[int]`.
+
+`graph[i]` lists the nodes that node `i` has a directed edge to. A node is **terminal** if it has no outgoing edges, and **safe** if every path starting from it ends at a terminal node (equivalently, no path from it reaches a cycle). Return all safe nodes in increasing order.
+
+**Example**
+```
+eventual_safe_nodes([[1], [2], [0], [4], [], [3, 4]])  ->  [3, 4, 5]
+# 0 -> 1 -> 2 -> 0 is a cycle; 4 is terminal; 3 and 5 only lead to 4
+```
+
+**Constraints:** $1 \le n \le 10^4$, up to $4\cdot 10^4$ edges, self-loops possible, each `graph[i]` sorted without duplicates. Paths can be thousands of nodes long (mind recursion depth).""",
+        "starter": "def eventual_safe_nodes(graph):\n    pass\n",
+        "solution": r'''def eventual_safe_nodes(graph):
+    n = len(graph)
+    rev = [[] for _ in range(n)]
+    out_deg = [len(nb) for nb in graph]
+    for u, nbrs in enumerate(graph):
+        for v in nbrs:
+            rev[v].append(u)
+    q = deque(i for i in range(n) if out_deg[i] == 0)     # terminals are safe
+    safe = [False] * n
+    while q:
+        v = q.popleft()
+        safe[v] = True
+        for u in rev[v]:                 # u loses one edge into the safe set
+            out_deg[u] -= 1
+            if out_deg[u] == 0:          # all of u's edges lead to safe nodes
+                q.append(u)
+    return [i for i in range(n) if safe[i]]
+''',
+        "tests": [
+            _bt("eventual_safe_nodes([[1], [2], [0], [4], [], [3, 4]])", _safe_brute([[1], [2], [0], [4], [], [3, 4]])),
+            _bt("eventual_safe_nodes([[1, 2], [2, 3], [5], [0], [5], [], []])", _safe_brute([[1, 2], [2, 3], [5], [0], [5], [], []]), hidden=True),
+            _bt("eventual_safe_nodes([[1, 2, 3, 4], [1, 2], [3, 4], [0, 4], []])", _safe_brute([[1, 2, 3, 4], [1, 2], [3, 4], [0, 4], []])),
+            _bt("eventual_safe_nodes([[0]])", _safe_brute([[0]]), hidden=True),
+            _bt("eventual_safe_nodes([[]])", _safe_brute([[]]), hidden=True),
+            _bt("eventual_safe_nodes([[1], [2], [], [1, 4], [3]])", _safe_brute([[1], [2], [], [1, 4], [3]]), hidden=True),
+            _bt("[eventual_safe_nodes(g) for g in " + repr(_SAFE_RAND) + "]", [_safe_brute(g) for g in _SAFE_RAND], hidden=True),
+            _bt("len(eventual_safe_nodes([[i + 1] for i in range(9999)] + [[]]))", 10000, hidden=True),
+            _bt("eventual_safe_nodes([[i + 1] for i in range(4999)] + [[0]])", [], hidden=True),
+        ],
+        "answer": r"""**Approach (reverse Kahn).** Unsafe nodes are exactly those that can reach a cycle. Work backwards from the terminals:
+1. Reverse every edge and set each node's counter to its *out*-degree.
+2. Start a queue with the terminal nodes.
+3. When a node is confirmed safe, decrement the counter of each of its predecessors.
+4. A predecessor whose edges all lead into the safe set becomes safe.
+
+Nodes on or leading into a cycle never reach 0.
+
+**DFS alternative.** Three colours: white = unvisited, grey = on the current path, black = proven safe. A node is unsafe if DFS from it hits a grey node or an unsafe node. Grey nodes left on an aborted path stay unsafe. Write the DFS iteratively in Python for long paths.
+
+**Complexity.** $O(V + E)$ time and space.
+
+**Pitfalls.**
+- Running Kahn on the forward graph (in-degrees) finds nodes not *reachable from* a cycle, which is the wrong set (`[[1],[2],[],[1,4],[3]]` separates them).
+- Two-state DFS marks nodes on a cycle as "visited = safe".
+- Self-loops are cycles.
+- Return the nodes sorted.
+
+**Pattern.** "Is every path from $v$ good?" is a fixpoint computed backwards from the sinks. Game-state retrograde analysis (cat and mouse) works the same way.""",
+        "hints": ["A node is safe iff all of its out-edges lead to safe nodes; terminals are safe.",
+                  "Reverse the edges and run Kahn's algorithm using out-degrees as the counters."],
+        "links": [{"label": "LeetCode 802", "url": "https://leetcode.com/problems/find-eventual-safe-states/"}, _B_LINK_FREQ],
+    },
+    # ------------------------------------------------------------------ Graphs: shortest paths
+    {
+        "id": "dsa-b-count-shortest-paths",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: shortest paths",
+        "title": "Count shortest paths (Dijkstra with path counts)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `count_paths(n: int, roads: List[List[int]]) -> int`.
+
+The undirected graph has nodes `0..n-1`; each road `[u, v, t]` connects `u` and `v` with travel time `t >= 1`. Return the number of different shortest-time routes from node `0` to node `n-1`, modulo $10^9 + 7$. Node `n-1` is reachable from `0`; there is at most one road between two nodes.
+
+**Example**
+```
+count_paths(4, [[0, 1, 1], [0, 2, 1], [1, 3, 1], [2, 3, 1], [0, 3, 3]])  ->  2
+# 0-1-3 and 0-2-3 take 2; the direct road takes 3
+```
+
+**Constraints:** $1 \le n \le 200$, up to $n(n-1)/2$ roads, $t \le 10^9$. Counts can be astronomically large (reduce modulo $10^9+7$).""",
+        "starter": "def count_paths(n, roads):\n    pass\n",
+        "solution": r'''def count_paths(n, roads):
+    MOD = 10 ** 9 + 7
+    adj = [[] for _ in range(n)]
+    for u, v, w in roads:
+        adj[u].append((v, w))
+        adj[v].append((u, w))
+    dist = [inf] * n
+    ways = [0] * n
+    dist[0], ways[0] = 0, 1
+    pq = [(0, 0)]
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist[u]:
+            continue                     # stale entry: u was finalised with a smaller distance
+        for v, w in adj[u]:
+            nd = d + w
+            if nd < dist[v]:             # strictly better: forget the old count
+                dist[v], ways[v] = nd, ways[u]
+                heapq.heappush(pq, (nd, v))
+            elif nd == dist[v]:          # another shortest way in
+                ways[v] = (ways[v] + ways[u]) % MOD
+    return ways[n - 1] % MOD
+''',
+        "tests": [
+            _bt("count_paths(4, [[0, 1, 1], [0, 2, 1], [1, 3, 1], [2, 3, 1], [0, 3, 3]])", _ways_enum(4, [[0, 1, 1], [0, 2, 1], [1, 3, 1], [2, 3, 1], [0, 3, 3]])),
+            _bt("count_paths(2, [[1, 0, 10]])", _ways_enum(2, [[1, 0, 10]])),
+            _bt("count_paths(1, [])", 1, hidden=True),
+            _bt("[count_paths(n, r) for n, r in " + repr(_WAYS_TINY) + "]", [_ways_enum(n_, r_) for n_, r_ in _WAYS_TINY], hidden=True),
+            _bt(_bc("count_paths", *_WAYS_MED), _ways_bf(*_WAYS_MED), hidden=True),
+            _bt("count_paths(144, " + repr(_lattice(12)) + ")", _comb_b(22, 11) % (10 ** 9 + 7), hidden=True),
+            _bt("count_paths(1600, " + repr(_lattice(40)) + ")", _comb_b(78, 39) % (10 ** 9 + 7), hidden=True),
+        ],
+        "answer": r"""**Approach.** Dijkstra from node 0, carrying `ways[v]`, the number of shortest routes found so far, next to `dist[v]`. When relaxing `u -> v`:
+- `d + w < dist[v]`: a strictly shorter route. Set `dist[v] = d + w` and **reset** `ways[v] = ways[u]`.
+- `d + w == dist[v]`: one more set of shortest routes. Add `ways[v] += ways[u]`.
+
+**Why it is correct.** Weights are positive, so every predecessor of $v$ on a shortest path has a strictly smaller distance and is popped (finalised) before $v$. Its count is therefore complete when it relaxes $v$.
+
+**Complexity.** $O(E \log V)$ time, $O(V + E)$ space.
+
+**Pitfalls.**
+- Processing stale heap entries (`d > dist[u]`) adds the same `ways[u]` again and double-counts.
+- Forgetting to reset the count on a strict improvement.
+- Missing the modulo (a 40×40 unit grid has $\binom{78}{39} \approx 2.6\cdot 10^{22}$ shortest routes).
+- Zero-weight edges break the "predecessors finish first" argument. Zero-weight cycles even make the count infinite.
+
+**Generalises.** Any "count optimal solutions" question becomes DP over the shortest-path DAG, the edges with `dist[u] + w == dist[v]`, processed in distance order. The same layering with plain BFS counts shortest paths in unweighted graphs.""",
+        "hints": ["Run Dijkstra and keep a count beside each distance.",
+                  "Strict improvement: copy the count; tie: add the count. Skip stale heap entries so nothing is added twice."],
+        "links": [{"label": "LeetCode 1976", "url": "https://leetcode.com/problems/number-of-ways-to-arrive-at-destination/"}, _B_LINK_FREQ],
+    },
+    {
+        "id": "dsa-b-zero-one-bfs-grid",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: shortest paths",
+        "title": "0-1 BFS: fewest arrow changes for a path through a grid",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `min_cost_valid_path(grid: List[List[int]]) -> int`.
+
+Each cell holds an arrow: `1` right, `2` left, `3` down, `4` up. From a cell you may step to the neighbour its arrow points to for free; stepping to any other in-bounds neighbour costs 1 (you are repainting that cell's arrow). Return the minimum total cost to get from the top-left to the bottom-right cell.
+
+**Example**
+```
+min_cost_valid_path([[1, 1, 3],
+                     [2, 2, 2],
+                     [3, 1, 1]])  ->  1
+# (0,0) -> (0,1) -> (0,2) -> (1,2) all free; one paid step (1,2) -> (2,2)
+```
+
+**Constraints:** $1 \le$ rows, cols $\le 100$. Target $O(RC)$.""",
+        "starter": "def min_cost_valid_path(grid):\n    pass\n",
+        "solution": r'''def min_cost_valid_path(grid):
+    R, C = len(grid), len(grid[0])
+    moves = ((1, 0, 1), (2, 0, -1), (3, 1, 0), (4, -1, 0))   # (arrow, dr, dc)
+    dist = [[inf] * C for _ in range(R)]
+    dist[0][0] = 0
+    dq = deque([(0, 0, 0)])
+    while dq:
+        d, r, c = dq.popleft()
+        if d > dist[r][c]:
+            continue                       # a cheaper copy was already processed
+        if r == R - 1 and c == C - 1:
+            return d
+        for arrow, dr, dc in moves:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < R and 0 <= nc < C:
+                w = 0 if grid[r][c] == arrow else 1
+                if d + w < dist[nr][nc]:
+                    dist[nr][nc] = d + w
+                    if w == 0:
+                        dq.appendleft((d, nr, nc))      # same distance: front
+                    else:
+                        dq.append((d + 1, nr, nc))      # one more: back
+    return dist[R - 1][C - 1]
+''',
+        "tests": [
+            _bt("min_cost_valid_path([[1, 1, 3], [2, 2, 2], [3, 1, 1]])", _arrow_bf([[1, 1, 3], [2, 2, 2], [3, 1, 1]])),
+            _bt("min_cost_valid_path([[2, 2], [4, 4]])", _arrow_bf([[2, 2], [4, 4]])),
+            _bt("min_cost_valid_path([[4]])", 0, hidden=True),
+            _bt("min_cost_valid_path([[1, 1, 1, 1], [2, 2, 2, 2], [1, 1, 1, 1], [2, 2, 2, 2]])", _arrow_bf([[1, 1, 1, 1], [2, 2, 2, 2], [1, 1, 1, 1], [2, 2, 2, 2]]), hidden=True),
+            _bt("[min_cost_valid_path(g) for g in " + repr(_ARROW_SMALL) + "]", [_arrow_bf(g) for g in _ARROW_SMALL], hidden=True),
+            _bt(_bc("min_cost_valid_path", _ARROW_BIG), _ARROW_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** Model it as a shortest path problem where every edge costs 0 (follow the arrow) or 1 (any other direction). Each cell is entered with some cost, and repainting a cell is counted on the step that leaves it.
+
+With weights in $\{0, 1\}$, **0-1 BFS** replaces Dijkstra's heap with a deque. Push 0-edges to the front and 1-edges to the back. The deque then always holds at most two distinct distances, $d$ at the front and $d+1$ at the back, so pops come out in non-decreasing order, as in Dijkstra.
+
+**Complexity.** $O(RC)$ time: each cell is improved at most twice, and each improvement costs $O(1)$. $O(RC)$ space.
+
+**Pitfalls.**
+- Plain BFS counting *steps* ignores the costs.
+- Pushing 1-edges to the front breaks the ordering.
+- Marking cells visited when *pushed* (as in plain BFS) is wrong here: a later 0-edge can still improve a cell that was pushed with cost $d+1$. Relax by comparing distances, and skip stale pops.
+- Dijkstra with a heap is also correct ($O(RC\log RC)$), and it is the baseline to name first.
+
+**Where 0-1 BFS appears.** Minimum obstacles to remove (LC 2290), and "minimum reversals to make a path" (reverse edges cost 1). In general, any state graph whose moves are either free or unit-cost.""",
+        "hints": ["Edges cost 0 (follow the arrow) or 1 (any other direction): a shortest path with 0/1 weights.",
+                  "Use a deque: push 0-cost moves to the front, 1-cost moves to the back, and relax by comparing distances."],
+        "links": [{"label": "LeetCode 1368", "url": "https://leetcode.com/problems/minimum-cost-to-make-at-least-one-valid-path-in-a-grid/"}, _B_LINK_FREQ],
+    },
+    # ------------------------------------------------------------------ Graphs: BFS/DFS
+    {
+        "id": "dsa-b-grid-obstacle-elimination",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: BFS/DFS",
+        "title": "Shortest grid path with k obstacle removals (BFS over states)",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `shortest_path_obstacles(grid: List[List[int]], k: int) -> int`.
+
+`grid` holds `0` (empty) and `1` (obstacle). You move up, down, left or right, one step at a time, and may walk through at most `k` obstacle cells in total. Return the minimum number of steps from the top-left to the bottom-right cell, or `-1` if impossible. Both corner cells are `0`.
+
+**Example**
+```
+grid = [[0, 1, 0, 0],
+        [0, 1, 1, 0],
+        [0, 0, 1, 0]]
+shortest_path_obstacles(grid, 0)  ->  -1    # the free cells near the start are walled in
+shortest_path_obstacles(grid, 1)  ->  5     # down, down, right, right (through (2,2)), right
+```
+
+**Constraints:** $1 \le$ rows, cols $\le 40$, $0 \le k \le$ rows·cols.""",
+        "starter": "def shortest_path_obstacles(grid, k):\n    pass\n",
+        "solution": r'''def shortest_path_obstacles(grid, k):
+    R, C = len(grid), len(grid[0])
+    if k >= R + C - 2:                       # enough removals to walk the Manhattan path
+        return R + C - 2
+    best = [[-1] * C for _ in range(R)]      # most removals left on any arrival so far
+    best[0][0] = k
+    q = deque([(0, 0, k)])
+    steps = 0
+    while q:
+        for _ in range(len(q)):              # one BFS layer = one more step
+            r, c, left = q.popleft()
+            if r == R - 1 and c == C - 1:
+                return steps
+            for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+                if 0 <= nr < R and 0 <= nc < C:
+                    nl = left - grid[nr][nc]
+                    if nl > best[nr][nc]:    # only useful if it arrives with more removals left
+                        best[nr][nc] = nl
+                        q.append((nr, nc, nl))
+        steps += 1
+    return -1
+''',
+        "tests": [
+            _bt("shortest_path_obstacles([[0, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 0]], 0)", _obst_dp([[0, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 0]], 0)),
+            _bt("shortest_path_obstacles([[0, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 0]], 1)", _obst_dp([[0, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 0]], 1)),
+            _bt("shortest_path_obstacles([[0, 1, 1], [1, 1, 0], [1, 0, 0]], 1)", _obst_dp([[0, 1, 1], [1, 1, 0], [1, 0, 0]], 1), hidden=True),
+            _bt("shortest_path_obstacles([[0, 0, 0], [1, 1, 0], [0, 0, 0], [0, 1, 1], [0, 0, 0]], 1)", _obst_dp([[0, 0, 0], [1, 1, 0], [0, 0, 0], [0, 1, 1], [0, 0, 0]], 1), hidden=True),
+            _bt("shortest_path_obstacles([[0]], 0)", 0, hidden=True),
+            _bt("shortest_path_obstacles([[0, 1, 0, 0, 0], [0, 1, 0, 1, 0], [0, 0, 0, 1, 0]], 0)", _obst_dp([[0, 1, 0, 0, 0], [0, 1, 0, 1, 0], [0, 0, 0, 1, 0]], 0), hidden=True),
+            _bt("[shortest_path_obstacles(g, k) for g, k in " + repr(_OBST_SMALL) + "]", [_obst_dp(g, k_) for g, k_ in _OBST_SMALL], hidden=True),
+            _bt(_bc("shortest_path_obstacles", _OBST_BIG, 5), _OBST_BIG_EXP, hidden=True),
+            _bt(_bc("shortest_path_obstacles", _OBST_BIG, 1600), 78, hidden=True),
+        ],
+        "answer": r"""**Approach.** A cell alone is not a state: arriving with more removals left is strictly more useful. BFS over states `(r, c, removals_left)`. Every move costs one step, so BFS layers are step counts, and the first time the target is dequeued gives the answer.
+
+**Pruning.** Keep `best[r][c]`, the most removals left on any arrival so far. A later arrival (more steps) with fewer or equal removals left is dominated, so enqueue only if it beats `best`. That caps the work at $O(RCk)$ states but is usually far fewer.
+
+**Shortcut.** If $k \ge R + C - 2$, the Manhattan path is always feasible, so return $R + C - 2$.
+
+**Complexity.** $O(R\,C\,k)$ time and space in the worst case.
+
+**Pitfalls.**
+- Marking cells visited by `(r, c)` only. A cheap-but-long arrival then blocks a better one: an earlier arrival that spent its removals hides a later one that saved them.
+- Charging a removal when stepping onto an empty cell, or not charging when stepping onto an obstacle.
+- Dijkstra on "obstacles used" minimises the wrong objective. The objective is steps, subject to removals $\le k$.
+
+**Pattern.** "Shortest path with a resource budget" (keys collected, fuel, stops) means augmenting the state with the resource. Cheapest flights within $k$ stops is the weighted version of the same idea.""",
+        "hints": ["Position alone is not enough state: track how many removals you have left.",
+                  "BFS over (row, col, left); for each cell remember the most removals left on arrival and skip arrivals that do not beat it."],
+        "links": [{"label": "LeetCode 1293", "url": "https://leetcode.com/problems/shortest-path-in-a-grid-with-obstacles-elimination/"}, _B_LINK_FREQ],
+    },
+    # ------------------------------------------------------------------ Graphs: advanced DFS (new concept)
+    {
+        "id": "dsa-b-critical-connections",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: advanced DFS",
+        "title": "Critical connections: bridges via Tarjan low-link",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `critical_connections(n: int, connections: List[List[int]]) -> List[List[int]]`.
+
+The undirected, connected graph has servers `0..n-1` and the given links (no duplicates, no self-loops). A link is **critical** if removing it disconnects the graph. Return every critical link, in any order and with either endpoint first.
+
+**Example**
+```
+critical_connections(5, [[0, 1], [1, 2], [2, 0], [1, 3], [3, 4]])  ->  [[1, 3], [3, 4]]
+# 0-1-2 is a cycle; 1-3 and 3-4 are bridges
+```
+
+**Constraints:** $2 \le n \le 600$, $n - 1 \le$ `len(connections)` $\le 3000$. Target $O(V + E)$.""",
+        "starter": "def critical_connections(n, connections):\n    pass\n",
+        "solution": r'''def critical_connections(n, connections):
+    adj = [[] for _ in range(n)]
+    for i, (u, v) in enumerate(connections):
+        adj[u].append((v, i))
+        adj[v].append((u, i))
+    disc = [-1] * n            # discovery time
+    low = [0] * n              # lowest discovery time reachable via tree edges + one back edge
+    bridges, timer = [], 0
+    for root in range(n):
+        if disc[root] != -1:
+            continue
+        disc[root] = low[root] = timer
+        timer += 1
+        stack = [(root, -1, iter(adj[root]))]      # iterative DFS: (node, edge used to enter, iterator)
+        while stack:
+            u, in_edge, it = stack[-1]
+            for v, ei in it:
+                if ei == in_edge:
+                    continue                       # do not go back along the same edge
+                if disc[v] == -1:
+                    disc[v] = low[v] = timer
+                    timer += 1
+                    stack.append((v, ei, iter(adj[v])))
+                    break
+                low[u] = min(low[u], disc[v])      # back edge
+            else:                                  # u is finished
+                stack.pop()
+                if stack:
+                    p = stack[-1][0]
+                    low[p] = min(low[p], low[u])
+                    if low[u] > disc[p]:           # u's subtree cannot climb above p
+                        bridges.append([p, u])
+    return bridges
+''',
+        "tests": [
+            _bk("critical_connections(5, [[0, 1], [1, 2], [2, 0], [1, 3], [3, 4]])",
+                "sorted(sorted(e) for e in out) == " + repr(_bridges_brute(5, [[0, 1], [1, 2], [2, 0], [1, 3], [3, 4]]))),
+            _bk("critical_connections(2, [[1, 0]])", "sorted(sorted(e) for e in out) == [[0, 1]]"),
+            _bk("critical_connections(4, [[0, 1], [1, 2], [2, 3], [3, 0]])", "out == [] or list(out) == []", hidden=True),
+            _bk("critical_connections(6, [[0, 1], [1, 2], [2, 0], [2, 3], [3, 4], [4, 5], [5, 3]])",
+                "sorted(sorted(e) for e in out) == " + repr(_bridges_brute(6, [[0, 1], [1, 2], [2, 0], [2, 3], [3, 4], [4, 5], [5, 3]])), hidden=True),
+        ] + [
+            _bk(_bc("critical_connections", n_, e_), "sorted(sorted(e) for e in out) == " + repr(_bridges_brute(n_, e_)), hidden=True)
+            for n_, e_ in _BR_RAND
+        ] + [
+            _bk(_bc("critical_connections", 600, _BR_PATH), "len(out) == 599 and sorted(sorted(e) for e in out) == " + repr(sorted(sorted(e) for e in _BR_PATH)), hidden=True),
+        ],
+        "answer": r"""**Approach (Tarjan's low-link).** Run a DFS that records `disc[u]`, the discovery time. Define `low[u]` as the smallest discovery time reachable from $u$'s DFS subtree using tree edges plus **one** back edge:
+$$\text{low}[u] = \min\big(\text{disc}[u],\ \text{disc}[w] \text{ for back edges } u\!-\!w,\ \text{low}[c] \text{ for tree children } c\big).$$
+Tree edge $p - u$ is a **bridge** iff $\text{low}[u] > \text{disc}[p]$: nothing in $u$'s subtree reaches $p$ or anything above it except through that edge.
+
+**Details.**
+- Skip only the edge you entered by. Skipping by edge id instead of by parent node also handles parallel edges.
+- An articulation point uses $\ge$ instead: non-root $p$ is a cut vertex iff some child has $\text{low}[c] \ge \text{disc}[p]$; the root is one iff it has $\ge 2$ children.
+
+**Complexity.** $O(V + E)$ time and space.
+
+**Pitfalls.**
+- Using $\ge$ for bridges reports every tree edge on a cycle.
+- Treating the parent edge as a back edge sets `low[u] <= disc[p]` and hides every bridge.
+- Recursive DFS overflows Python's stack on long paths (LeetCode allows $n = 10^5$), so write it iteratively, as in the reference.
+- The brute force (delete each edge, test connectivity) is $O(E(V+E))$.
+
+**Related.** Biconnected components, 2-edge-connected components (contract them and the bridges form a tree), and Tarjan's SCC algorithm, which uses the same `low` idea on directed graphs.""",
+        "hints": ["DFS with discovery times; low[u] = earliest discovery time reachable from u's subtree using one back edge.",
+                  "Tree edge (p, u) is a bridge iff low[u] > disc[p]. Do not count the edge back to the parent as a back edge."],
+        "links": [{"label": "LeetCode 1192", "url": "https://leetcode.com/problems/critical-connections-in-a-network/"},
+                  {"label": "Bridge (graph theory)", "url": "https://en.wikipedia.org/wiki/Bridge_(graph_theory)"}, _B_LINK_FREQ],
+    },
+    {
+        "id": "dsa-b-reconstruct-itinerary",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: advanced DFS",
+        "title": "Reconstruct itinerary (Hierholzer's Euler path)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _B_SRC_NEETCODE,
+        "prompt": r"""Implement `find_itinerary(tickets: List[List[str]]) -> List[str]`.
+
+Each ticket `[from, to]` is one directed flight. Build a route that starts at `"JFK"` and uses **every ticket exactly once** (duplicate tickets are separate flights). At least one such route exists. If several exist, return the lexicographically smallest one when compared as a list of airport codes.
+
+**Example**
+```
+find_itinerary([["JFK", "ZZZ"], ["JFK", "BBB"], ["BBB", "JFK"]])
+  ->  ["JFK", "BBB", "JFK", "ZZZ"]
+find_itinerary([["JFK", "AAA"], ["JFK", "BBB"], ["BBB", "JFK"]])
+  ->  ["JFK", "BBB", "JFK", "AAA"]
+# "AAA" < "BBB", but flying to AAA first strands you with two tickets unused
+```
+
+**Constraints:** $1 \le$ tickets $\le 300$, airport codes are 3 uppercase letters.""",
+        "starter": "def find_itinerary(tickets):\n    pass\n",
+        "solution": r'''def find_itinerary(tickets):
+    adj = defaultdict(list)
+    for a, b in sorted(tickets, reverse=True):
+        adj[a].append(b)                  # reverse-sorted, so pop() gives the smallest destination
+    stack, route = ["JFK"], []
+    while stack:
+        while adj[stack[-1]]:             # keep flying greedily until stuck
+            stack.append(adj[stack[-1]].pop())
+        route.append(stack.pop())         # stuck: this airport is final among what remains
+    return route[::-1]
+''',
+        "tests": [
+            _bt('find_itinerary([["JFK", "ZZZ"], ["JFK", "BBB"], ["BBB", "JFK"]])', _itin_brute([["JFK", "ZZZ"], ["JFK", "BBB"], ["BBB", "JFK"]])),
+            _bt('find_itinerary([["JFK", "AAA"], ["JFK", "BBB"], ["BBB", "JFK"]])', _itin_brute([["JFK", "AAA"], ["JFK", "BBB"], ["BBB", "JFK"]])),
+            _bt('find_itinerary([["JFK", "KUL"], ["JFK", "NRT"], ["NRT", "JFK"]])', _itin_brute([["JFK", "KUL"], ["JFK", "NRT"], ["NRT", "JFK"]]), hidden=True),
+            _bt('find_itinerary([["MUC", "LHR"], ["JFK", "MUC"], ["SFO", "SJC"], ["LHR", "SFO"]])', _itin_brute([["MUC", "LHR"], ["JFK", "MUC"], ["SFO", "SJC"], ["LHR", "SFO"]]), hidden=True),
+            _bt('find_itinerary([["JFK", "ATL"], ["ATL", "JFK"], ["JFK", "ATL"], ["ATL", "JFK"]])', _itin_brute([["JFK", "ATL"], ["ATL", "JFK"], ["JFK", "ATL"], ["ATL", "JFK"]]), hidden=True),
+            _bt('find_itinerary([["JFK", "AAA"], ["AAA", "JFK"], ["JFK", "BBB"], ["BBB", "CCC"], ["CCC", "BBB"], ["BBB", "AAA"], ["AAA", "DDD"]])',
+                _itin_brute([["JFK", "AAA"], ["AAA", "JFK"], ["JFK", "BBB"], ["BBB", "CCC"], ["CCC", "BBB"], ["BBB", "AAA"], ["AAA", "DDD"]]), hidden=True),
+            _bt("[find_itinerary(t) for t in " + repr(_ITIN_RAND) + "]", [_itin_brute(t) for t in _ITIN_RAND], hidden=True),
+            _bt(_bc("find_itinerary", _ITIN_MED), _itin_brute(_ITIN_MED), hidden=True),
+        ],
+        "answer": r"""**Approach (Hierholzer).** Using every edge exactly once is an **Euler path**. Walk greedily from `JFK`, always taking the smallest unused ticket. When you get stuck at an airport, append it to the route and backtrack, so airports are emitted in **post-order**. Reverse the route at the end.
+
+**Why the post-order fixes the greedy.** An airport is emitted only when it has no unused tickets left, so it is correct to place it after everything still pending. If the smallest choice led into a dead end (`KUL`), that dead end is emitted first, and the reversal moves it to the end of the route.
+
+**Complexity.** $O(E \log E)$ for sorting, then $O(E)$ for the walk.
+
+**Pitfalls.**
+- Pure greedy without post-order fails on dead ends.
+- Recording airports in pre-order gives a sequence that is not a valid route.
+- Duplicate tickets must stay as separate edges.
+- Plain backtracking DFS in lexicographic order is correct but exponential in the worst case.
+- Python recursion depth equals the number of tickets; the stack version avoids that.
+
+**Existence (directed).** An Euler path exists iff every node has in-degree = out-degree, except possibly a start with out − in = 1 and an end with in − out = 1, and all edges are in one connected component. The undirected version uses odd-degree counts (0 or 2). Related: de Bruijn sequences (Cracking the Safe, LC 753) and genome assembly.""",
+        "hints": ["You must use every edge exactly once: this is an Euler path problem.",
+                  "Walk greedily to the smallest destination; when an airport has no tickets left, emit it (post-order) and backtrack; reverse at the end."],
+        "links": [{"label": "LeetCode 332", "url": "https://leetcode.com/problems/reconstruct-itinerary/"},
+                  {"label": "Eulerian path", "url": "https://en.wikipedia.org/wiki/Eulerian_path"}, _B_LINK_NEETCODE],
+    },
+    # ------------------------------------------------------------------ Graphs: union-find & MST
+    {
+        "id": "dsa-b-evaluate-division",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Graphs: union-find & MST",
+        "title": "Evaluate division (weighted union-find)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `calc_equation(equations: List[List[str]], values: List[float], queries: List[List[str]]) -> List[float]`.
+
+`equations[i] = [a, b]` with `values[i] = v` states that $a / b = v$ (all values positive, no contradictions). For each query `[c, d]`, return $c / d$ if it follows from the equations, otherwise `-1.0`. A variable that never appears in any equation is unknown (`x / x` is `-1.0` for unknown `x`, `1.0` for known `x`).
+
+**Example**
+```
+calc_equation([["p", "q"], ["q", "r"]], [4.0, 0.5],
+              [["p", "r"], ["r", "q"], ["p", "s"], ["q", "q"], ["s", "s"]])
+  ->  [2.0, 2.0, -1.0, 1.0, -1.0]      # p/r = 4 * 0.5; s never appears
+```
+
+**Constraints:** up to 500 equations and queries, values in $(0, 20]$. Answers are checked to $10^{-5}$.""",
+        "starter": "def calc_equation(equations, values, queries):\n    pass\n",
+        "solution": r'''def calc_equation(equations, values, queries):
+    parent, ratio = {}, {}                 # ratio[x] = x / parent[x]
+
+    def find(x):                           # returns root; afterwards ratio[x] = x / root
+        path = []
+        while parent[x] != x:
+            path.append(x)
+            x = parent[x]
+        root = x
+        for node in reversed(path):        # nodes nearest the root first
+            p = parent[node]
+            if p != root:
+                ratio[node] *= ratio[p]    # ratio[p] is already relative to root
+            parent[node] = root
+        return root
+
+    for (a, b), v in zip(equations, values):
+        for x in (a, b):
+            if x not in parent:
+                parent[x], ratio[x] = x, 1.0
+        ra, rb = find(a), find(b)
+        if ra != rb:                       # a = ratio[a]*ra, b = ratio[b]*rb, a/b = v
+            parent[ra] = rb
+            ratio[ra] = v * ratio[b] / ratio[a]
+
+    out = []
+    for c, d in queries:
+        if c not in parent or d not in parent or find(c) != find(d):
+            out.append(-1.0)
+        else:
+            out.append(ratio[c] / ratio[d])
+    return out
+''',
+        "tests": [
+            _bt('calc_equation([["p", "q"], ["q", "r"]], [4.0, 0.5], [["p", "r"], ["r", "q"], ["p", "s"], ["q", "q"], ["s", "s"]])',
+                _div_bfs([["p", "q"], ["q", "r"]], [4.0, 0.5], [["p", "r"], ["r", "q"], ["p", "s"], ["q", "q"], ["s", "s"]]), tol=1e-5),
+            _bt('calc_equation([["a", "b"], ["b", "c"]], [2.0, 3.0], [["a", "c"], ["c", "b"], ["a", "e"], ["a", "a"], ["x", "x"]])',
+                _div_bfs([["a", "b"], ["b", "c"]], [2.0, 3.0], [["a", "c"], ["c", "b"], ["a", "e"], ["a", "a"], ["x", "x"]]), hidden=True, tol=1e-5),
+            _bt('calc_equation([["x", "y"], ["z", "w"]], [4.0, 0.5], [["y", "x"], ["x", "w"], ["w", "z"]])',
+                _div_bfs([["x", "y"], ["z", "w"]], [4.0, 0.5], [["y", "x"], ["x", "w"], ["w", "z"]]), tol=1e-5),
+            _bt('calc_equation([["a", "b"], ["c", "d"], ["b", "c"]], [1.5, 2.5, 4.0], [["a", "d"], ["d", "a"], ["c", "a"]])',
+                _div_bfs([["a", "b"], ["c", "d"], ["b", "c"]], [1.5, 2.5, 4.0], [["a", "d"], ["d", "a"], ["c", "a"]]), hidden=True, tol=1e-5),
+            _bt(_bc("calc_equation", *_DIV_RAND), _div_bfs(*_DIV_RAND), hidden=True, tol=1e-5),
+            _bt('calc_equation([["v%d" % i, "v%d" % (i + 1)] for i in range(400)], [1.01] * 400, [["v0", "v400"], ["v400", "v0"], ["v123", "v123"]])',
+                [1.01 ** 400, 1.01 ** -400, 1.0], hidden=True, tol=1e-5),
+        ],
+        "answer": r"""**Approach 1 (weighted union-find).** Each variable keeps `parent` and `ratio = x / parent`. `find(x)` compresses the path, multiplying ratios along it, so that afterwards `ratio[x] = x / root`. To add $a/b = v$, find the roots $r_a, r_b$. With $a = \rho_a r_a$ and $b = \rho_b r_b$, attach $r_a$ under $r_b$ with
+$$\frac{r_a}{r_b} = v\,\frac{\rho_b}{\rho_a}.$$
+A query $c/d$ is $\rho_c/\rho_d$ if both share a root, else $-1$.
+
+**Approach 2 (graph search).** Add edges $a \to b$ with weight $v$ and $b \to a$ with $1/v$. Answer each query with BFS/DFS, multiplying weights along the path. That costs $O(Q(V+E))$ total, fine at these sizes, and it is the version to state first.
+
+**Complexity.** Union-find: about $O((E + Q)\,\alpha)$. BFS per query: $O(V + E)$ each.
+
+**Pitfalls.**
+- Path compression without multiplying the ratios.
+- Inverting the attach formula ($v$ vs $1/v$).
+- Unknown variables (including `x / x`) must return $-1$, not 1.
+- Deep chains with a recursive `find` hit the recursion limit (the 400-link test).
+- Float drift on long chains is harmless at $10^{-5}$ relative tolerance.
+
+**Generalises.** Union-find over a group: here the multiplicative group of positive reals; parity (XOR) union-find for bipartiteness and "same/different" constraints works the same way. Equations with inconsistencies are detected when the roots already match but the ratio disagrees.""",
+        "hints": ["Variables connected by equations form components; inside a component every ratio is determined.",
+                  "Union-find where each node stores its ratio to its parent; multiply ratios during path compression."],
+        "links": [{"label": "LeetCode 399", "url": "https://leetcode.com/problems/evaluate-division/"}, _B_LINK_FREQ],
+    },
+    # ------------------------------------------------------------------ DP: intervals & advanced
+    {
+        "id": "dsa-b-partition-k-subsets",
+        "timeout": 40,
+        "type": "code",
+        "track": "dsa",
+        "concept": "DP: intervals & advanced",
+        "title": "Partition into k equal-sum subsets (bitmask DP)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _B_SRC_FREQ,
+        "prompt": r"""Implement `can_partition_k_subsets(nums: List[int], k: int) -> bool`.
+
+Return whether `nums` can be split into `k` non-empty groups (every element in exactly one group) whose sums are all equal.
+
+**Example**
+```
+can_partition_k_subsets([2, 1, 4, 5, 6], 3)  ->  True     # (6), (2, 4), (1, 5)
+can_partition_k_subsets([2, 2, 2, 3], 3)     ->  False    # target 3, but no 2 can be completed
+```
+
+**Constraints:** $1 \le k \le n \le 16$, $1 \le$ `nums[i]` $\le 10^4$. Target $O(n\,2^n)$.""",
+        "starter": "def can_partition_k_subsets(nums, k):\n    pass\n",
+        "solution": r'''def can_partition_k_subsets(nums, k):
+    total = sum(nums)
+    if total % k:
+        return False
+    target = total // k
+    nums = sorted(nums)
+    if nums[-1] > target:
+        return False
+    n = len(nums)
+    fill = [-1] * (1 << n)      # fill[mask]: sum of used numbers mod target (-1: unreachable)
+    fill[0] = 0
+    for mask in range(1 << n):
+        if fill[mask] < 0:
+            continue
+        for i in range(n):
+            if mask >> i & 1:
+                continue
+            if fill[mask] + nums[i] > target:
+                break           # sorted: every later number overflows the open group too
+            nxt = mask | 1 << i
+            if fill[nxt] < 0:
+                fill[nxt] = (fill[mask] + nums[i]) % target
+    return fill[(1 << n) - 1] == 0
+''',
+        "tests": [
+            _bt("can_partition_k_subsets([2, 1, 4, 5, 6], 3)", _pk_assign([2, 1, 4, 5, 6], 3)),
+            _bt("can_partition_k_subsets([2, 2, 2, 3], 3)", _pk_assign([2, 2, 2, 3], 3)),
+            _bt("[can_partition_k_subsets(a, k) for a, k in [([4, 3, 2, 3, 5, 2, 1], 4), ([1, 2, 3, 4], 3), ([5], 1), ([2, 2, 2, 2], 3)]]",
+                [_pk_assign(a, k_) for a, k_ in [([4, 3, 2, 3, 5, 2, 1], 4), ([1, 2, 3, 4], 3), ([5], 1), ([2, 2, 2, 2], 3)]], hidden=True),
+            _bt("can_partition_k_subsets([2, 2, 2, 2, 3, 3], 3)", _pk_assign([2, 2, 2, 2, 3, 3], 3), hidden=True),
+            _bt("[can_partition_k_subsets(a, k) for a, k in " + repr(_PK_SMALL) + "]", [_pk_assign(a, k_) for a, k_ in _PK_SMALL], hidden=True),
+            _bt(_bc("can_partition_k_subsets", _PK_BIG_YES, 4), _pk_cover(_PK_BIG_YES, 4), hidden=True),
+            _bt(_bc("can_partition_k_subsets", _PK_BIG_NO, 4), _pk_cover(_PK_BIG_NO, 4), hidden=True),
+            _bt(_bc("can_partition_k_subsets", _PK_BIG_NO2, 6), _pk_cover(_PK_BIG_NO2, 6), hidden=True),
+        ],
+        "answer": r"""**Approach (bitmask DP).** Fill the groups one after another. Given the set of used elements `mask`, the state of the *open* group is determined: its sum is `sum(mask) mod target`, because every earlier group is exactly full. So `fill[mask]` is a single number. An element may be added only if it fits in the open group, and the answer is whether the full mask is reachable with `fill == 0`. Sorting lets the inner loop `break` at the first element that does not fit.
+
+**Complexity.** $O(n\,2^n)$ time and $O(2^n)$ space. For $n = 16$ that is about $10^6$ transitions.
+
+**Quick rejections.** Reject if `total % k != 0` or if `max(nums) > total / k`.
+
+**Backtracking alternative.** Fill buckets with the largest numbers first, and break symmetry by never trying the same value twice at one level and never placing the first item of a group in more than one empty bucket. It is fast in practice but exponential worst case. Memoising it on the used-mask gives the DP above.
+
+**Pitfalls.**
+- Checking `fill + x <= target` against the *total* used sum instead of the open-group remainder.
+- Forgetting that a group closes exactly at `target` and the next one starts at 0, which is what the modulo does.
+- $k^n$ bucket enumeration is far too slow at $n = 16$.
+
+**Family.** Matchsticks to square ($k = 4$), fair cookie distribution, and TSP (`dsa-b-tsp-bitmask`), which also keeps "which items are used" as the state.""",
+        "hints": ["Check total % k and max(nums) first; target = total // k.",
+                  "State = set of used elements (a bitmask); the open group's sum is then sum(used) mod target, so one number per mask suffices."],
+        "links": [{"label": "LeetCode 698", "url": "https://leetcode.com/problems/partition-to-k-equal-sum-subsets/"}, _B_LINK_FREQ],
+    },
+    {
+        "id": "dsa-b-job-scheduling",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "DP: intervals & advanced",
+        "title": "Weighted interval scheduling (max profit job scheduling)",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": _B_SRC_GRIND,
+        "prompt": r"""Implement `job_scheduling(start_time: List[int], end_time: List[int], profit: List[int]) -> int`.
+
+Job `i` runs from `start_time[i]` to `end_time[i]` and pays `profit[i]`. Choose jobs that do not overlap to maximise the total profit. A job that ends at time `t` is compatible with one that starts at `t`.
+
+**Example**
+```
+job_scheduling([1, 2, 4, 6], [3, 5, 6, 8], [20, 30, 25, 10])  ->  55
+# jobs 0, 2, 3 (1-3, 4-6, 6-8); job 1 alone overlaps both 0 and 2
+```
+
+**Constraints:** $1 \le n \le 5\cdot 10^4$, $1 \le$ start $<$ end $\le 10^9$, profit in $[1, 10^4]$. Target $O(n \log n)$.""",
+        "starter": "def job_scheduling(start_time, end_time, profit):\n    pass\n",
+        "solution": r'''def job_scheduling(start_time, end_time, profit):
+    jobs = sorted(zip(end_time, start_time, profit))
+    ends = [e for e, _, _ in jobs]
+    best = [0] * (len(jobs) + 1)          # best[i]: max profit using only the first i jobs by end time
+    for i, (e, s, p) in enumerate(jobs):
+        j = bisect.bisect_right(ends, s, 0, i)     # jobs ending at or before s
+        best[i + 1] = max(best[i], best[j] + p)    # skip job i, or take it after a compatible prefix
+    return best[-1]
+''',
+        "tests": [
+            _bt("job_scheduling([1, 2, 4, 6], [3, 5, 6, 8], [20, 30, 25, 10])", _job_brute([1, 2, 4, 6], [3, 5, 6, 8], [20, 30, 25, 10])),
+            _bt("job_scheduling([1, 1, 1], [2, 3, 4], [5, 6, 4])", _job_brute([1, 1, 1], [2, 3, 4], [5, 6, 4])),
+            _bt("job_scheduling([1, 2, 3, 3], [3, 4, 5, 6], [50, 10, 40, 70])", _job_brute([1, 2, 3, 3], [3, 4, 5, 6], [50, 10, 40, 70]), hidden=True),
+            _bt("job_scheduling([1, 2, 3, 4, 6], [3, 5, 10, 6, 9], [20, 20, 100, 70, 60])", _job_brute([1, 2, 3, 4, 6], [3, 5, 10, 6, 9], [20, 20, 100, 70, 60]), hidden=True),
+            _bt("job_scheduling([1, 3, 3], [3, 4, 5], [5, 5, 1])", _job_brute([1, 3, 3], [3, 4, 5], [5, 5, 1]), hidden=True),
+            _bt("[job_scheduling(s, e, p) for s, e, p in " + repr(_JOB_SMALL) + "]", [_job_brute(*j) for j in _JOB_SMALL], hidden=True),
+            _bt(_bc("job_scheduling", *_JOB_BIG), _JOB_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** Sort the jobs by end time. Let `best[i]` be the best profit using only the first $i$ jobs. For job $i$, either skip it (`best[i]`) or take it and add the best over jobs that end by its start. Those jobs form a *prefix* of the sorted order, located by binary search:
+$$\text{best}[i+1] = \max\big(\text{best}[i],\ \text{best}[j] + p_i\big),\quad j = \#\{\text{jobs with end} \le s_i\}.$$
+
+**Complexity.** $O(n \log n)$ time (sort plus one binary search per job), $O(n)$ space.
+
+**Pitfalls.**
+- `bisect_left` vs `bisect_right`. Touching jobs (end = start) are compatible here, so count ends $\le s$ with `bisect_right`.
+- Searching over all ends instead of the first $i$: since each end exceeds its own start it gives the same result, but passing `hi = i` makes the intent explicit.
+- Greedy by end time (the unweighted activity-selection rule) or by profit density is wrong once profits differ.
+- The $O(n^2)$ DP over all earlier compatible jobs is the baseline, but too slow at $5\cdot 10^4$.
+
+**Variants.**
+- Mirror form: sort by start and run `dp[i] = max(dp[i+1], p_i + dp[next compatible])` from the right.
+- Maximum non-overlapping intervals with unit profits reduces to the greedy (`dsa-a-non-overlapping`).
+- With $k$ machines the problem becomes min-cost flow.
+- Same shape: "max events attended with value", and LIS-style DP with binary search.""",
+        "hints": ["Sort by end time; the jobs compatible with job i (ending by its start) form a prefix of that order.",
+                  "best[i+1] = max(best[i], best[j] + profit_i) with j found by bisect_right on the end times."],
+        "links": [{"label": "LeetCode 1235", "url": "https://leetcode.com/problems/maximum-profit-in-job-scheduling/"}, _B_LINK_GRIND],
+    },
+]
+
+ITEMS += NEW_GRAPH_ITEMS

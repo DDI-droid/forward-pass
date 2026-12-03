@@ -1,4 +1,4 @@
-# Forward Pass content: track "bayes" (Bayesian & probabilistic ML: VI, MCMC, GPs, uncertainty, calibration).
+# Forward Pass content: track "bayes" (Bayesian & probabilistic ML: VI, MCMC, GPs, graphical models, uncertainty, calibration).
 
 ITEMS = [
     # ------------------------------------------------------------------ code: Gaussian models & GPs
@@ -139,6 +139,72 @@ gp_log_marginal([[0.]], [1.], 1.0, 1.0, 0.25)  ->  -1.4305103088617774
 Gradient for hyperparameters: $\partial_\theta\log p=\frac12\mathrm{tr}\big((\alpha\alpha^\top-K_y^{-1})\partial_\theta K_y\big)$, with $\alpha=K_y^{-1}y$.
 
 Pitfalls: computing `np.linalg.det` directly underflows or overflows for moderate $n$; use $2\sum\log L_{ii}$ (or `slogdet`). The surface is non-convex, with local optima such as "everything is noise" (long $\ell$, large $\sigma_n$) vs "interpolate" (short $\ell$). Use restarts or sensible priors on hyperparameters. Cost $O(n^3)$.""",
+    },
+    {
+        "id": "bay-expected-improvement",
+        "type": "code",
+        "track": "bayes",
+        "concept": "Bayesian linear models & GPs",
+        "title": "Expected improvement for Bayesian optimization",
+        "difficulty": "easy",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/1807.02811",
+        "prompt": r"""In Bayesian optimization (maximization) a GP posterior gives, at each candidate $x$, $f(x)\sim\mathcal N(\mu(x),\sigma^2(x))$. With incumbent value `best` and exploration margin $\xi\ge0$, the expected improvement is
+$$\mathrm{EI}(x)=\mathbb E\big[\max(f(x)-\text{best}-\xi,\,0)\big].$$
+Implement `expected_improvement(mu, sigma, best, xi=0.0)` for arrays `mu`, `sigma` (shape `(k,)`, $\sigma\ge0$), returning a float array `(k,)` in closed form:
+$$\mathrm{EI}=\Delta\,\Phi(\Delta/\sigma)+\sigma\,\varphi(\Delta/\sigma),\qquad\Delta=\mu-\text{best}-\xi,$$
+with $\mathrm{EI}=\max(\Delta,0)$ when $\sigma=0$. NumPy has no `erf`; use `math.erf` for $\Phi(z)=\frac12(1+\mathrm{erf}(z/\sqrt2))$.
+
+**Example**
+```
+expected_improvement(np.array([0.0, 0.5, 1.0]), np.array([1.0, 0.1, 0.0]), 0.4)
+-> array([0.2304, 0.1083, 0.6])
+```""",
+        "starter": "def expected_improvement(mu, sigma, best, xi=0.0):\n    import numpy as np\n    import math\n    pass\n",
+        "solution": """def expected_improvement(mu, sigma, best, xi=0.0):
+    import numpy as np
+    import math
+    mu = np.asarray(mu, float)
+    sigma = np.asarray(sigma, float)
+    out = np.zeros_like(mu)
+    for i in range(len(mu)):
+        d = mu[i] - best - xi
+        s = sigma[i]
+        if s <= 0:
+            out[i] = max(d, 0.0)
+            continue
+        z = d / s
+        cdf = 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+        pdf = math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+        out[i] = d * cdf + s * pdf
+    return out
+""",
+        "tests": [
+            {"call": "expected_improvement(np.array([0.0, 0.5, 1.0]), np.array([1.0, 0.1, 0.0]), 0.4)", "expect": "np.array([0.2304388369823789, 0.10833154706029445, 0.6])", "tol": 1e-8},
+            {"call": "expected_improvement(np.array([0.0]), np.array([1.0]), 0.0)", "expect": "np.array([0.39894228027845796])", "tol": 1e-8},
+            {"call": "expected_improvement(np.array([1.0, 0.8]), np.array([0.05, 0.6]), 1.0)", "check": "np.allclose(out, [0.0199471140139229, 0.15254166861089108], atol=1e-8) and int(np.argmax(out)) == 1", "hidden": True},
+            {"call": "expected_improvement(np.array([0.2, 2.0, -1.0]), np.array([0.0, 0.5, 2.0]), 1.0, xi=0.1)", "expect": "np.array([0.0, 0.9071377919429141, 0.15136026283990628])", "tol": 1e-8, "hidden": True},
+        ],
+        "answer": r"""**Derivation.** With $f=\mu+\sigma Z$, the improvement is positive when $Z>-\Delta/\sigma$:
+$$\mathbb E[(\Delta+\sigma Z)\mathbb 1\{Z>-\Delta/\sigma\}]=\Delta\,\Phi(\Delta/\sigma)+\sigma\,\varphi(\Delta/\sigma),$$
+using $\int_{-c}^\infty z\varphi(z)\,dz=\varphi(c)$. The tests check against direct numerical integration. $O(k)$.
+
+**Exploration vs exploitation.** EI increases in both $\Delta$ (exploit: high mean) and $\sigma$ (explore: high uncertainty). In test 3 a point whose mean is *below* the incumbent beats one sitting at it, because of its larger $\sigma$. At an already-evaluated noiseless point $\sigma=0$ and $\mu\le$ best, so EI is 0 and BO never re-samples it. $\xi>0$ demands a margin and pushes toward exploration.
+
+**Alternatives.**
+- Probability of improvement $\Phi(\Delta/\sigma)$: ignores the size of the gain and is too greedy.
+- GP-UCB $\mu+\sqrt{\beta_t}\,\sigma$: has regret guarantees (Srinivas et al.).
+- Thompson sampling: maximize one posterior sample.
+- Knowledge gradient and entropy search: value of information.
+
+**Practice.**
+- With noisy observations, "best" should be the best posterior mean, not the best noisy $y$ (noisy EI).
+- Maximize EI with multistart L-BFGS: it is cheap but multimodal.
+- Batch BO needs q-EI or fantasized observations.
+- The GP's hyperparameters (fit by marginal likelihood) matter more than the choice of acquisition function.
+
+Pitfalls: dividing by $\sigma=0$; using $\Phi(\Delta)$ instead of $\Phi(\Delta/\sigma)$; flipping the sign of $\Delta$ (that is the minimization convention).""",
+        "links": [{"label": "Frazier, A Tutorial on Bayesian Optimization (arXiv 1807.02811)", "url": "https://arxiv.org/abs/1807.02811"}],
     },
     # ------------------------------------------------------------------ code: MCMC
     {
@@ -458,46 +524,135 @@ In $d$ dimensions: $\log p(y)\approx f(w^\star)+\frac d2\log2\pi-\frac12\log|{-\
 
 Pitfalls: `log(sigmoid(z))` overflows/underflows for large $|z|$; forgetting the prior term in the Hessian; reporting the curvature of the likelihood only.""",
     },
-    # ------------------------------------------------------------------ code: uncertainty
+    # ------------------------------------------------------------------ code: hierarchical models
     {
-        "id": "bay-ensemble-variance",
+        "id": "bay-hierarchical-shrinkage",
         "type": "code",
         "track": "bayes",
-        "concept": "Uncertainty in deep learning",
-        "title": "Deep-ensemble regression: aleatoric vs epistemic variance",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""An ensemble of $M$ Gaussian regressors predicts, for each of $n$ inputs, a mean $\mu_m(x)$ and variance $\sigma_m^2(x)$. The ensemble prediction is the uniform mixture.
+        "concept": "Posteriors & predictives",
+        "title": "Hierarchical normal model: partial pooling and the marginal likelihood of τ",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://www.cs.cmu.edu/~epxing/Class/10708-20/files/homework2.pdf",
+        "prompt": r"""Group estimates $y_j\sim\mathcal N(\theta_j,\sigma_j^2)$ with known $\sigma_j$, group effects $\theta_j\sim\mathcal N(\mu,\tau^2)$, flat prior on $\mu$, and $\tau\ge0$ fixed (the eight-schools model).
 
-Implement `ensemble_regression(mus, sigma2s)` (both shape `(M, n)`) returning `(mean, aleatoric, epistemic, total)`, each an `(n,)` array:
-$$\text{mean}=\frac1M\sum_m\mu_m,\quad\text{aleatoric}=\frac1M\sum_m\sigma_m^2,\quad\text{epistemic}=\frac1M\sum_m(\mu_m-\text{mean})^2,\quad\text{total}=\text{aleatoric}+\text{epistemic}.$$
+Implement `hier_normal(y, sigma, tau)` returning `(mu_hat, theta_mean, log_marg)`:
+- `mu_hat` $=\dfrac{\sum_jw_jy_j}{\sum_jw_j}$ with $w_j=\dfrac1{\sigma_j^2+\tau^2}$ (the posterior mean of $\mu$ given $\tau$);
+- `theta_mean[j]` $=\mathbb E[\theta_j\mid y,\tau]=\dfrac{\tau^2y_j+\sigma_j^2\,\hat\mu}{\sigma_j^2+\tau^2}$ (array; also valid at $\tau=0$);
+- `log_marg` $=\log p(y\mid\tau)$ with $\mu$ integrated out under the flat prior:
+$$-\tfrac{J-1}2\log2\pi+\tfrac12\log V_\mu-\tfrac12\sum_j\log(\sigma_j^2+\tau^2)-\tfrac12\sum_jw_j(y_j-\hat\mu)^2,\qquad V_\mu=\Big(\sum_jw_j\Big)^{-1}.$$
 
 **Example**
 ```
-ensemble_regression([[1.0, 0.0], [3.0, 0.0]], [[0.5, 1.0], [1.5, 3.0]])
--> (array([2., 0.]), array([1., 2.]), array([1., 0.]), array([2., 2.]))
+hier_normal([1.0, 3.0], [1.0, 1.0], 1.0)  ->  (2.0, array([1.5, 2.5]), -2.1120857137882654)
 ```""",
-        "starter": "def ensemble_regression(mus, sigma2s):\n    import numpy as np\n    pass\n",
-        "solution": """def ensemble_regression(mus, sigma2s):
+        "starter": "def hier_normal(y, sigma, tau):\n    import numpy as np\n    pass\n",
+        "solution": """def hier_normal(y, sigma, tau):
     import numpy as np
-    mus = np.asarray(mus, float)
-    s2 = np.asarray(sigma2s, float)
-    mean = mus.mean(axis=0)
-    aleatoric = s2.mean(axis=0)
-    epistemic = mus.var(axis=0)          # population variance (ddof=0)
-    return mean, aleatoric, epistemic, aleatoric + epistemic
+    y = np.asarray(y, float)
+    v = np.asarray(sigma, float) ** 2 + tau ** 2
+    w = 1.0 / v
+    mu = float(np.sum(w * y) / np.sum(w))
+    theta = (tau ** 2 * y + (v - tau ** 2) * mu) / v      # shrink each y_j toward mu by sigma_j^2 / v_j
+    J = len(y)
+    log_marg = (-0.5 * (J - 1) * np.log(2 * np.pi) - 0.5 * np.log(np.sum(w))
+                - 0.5 * np.sum(np.log(v)) - 0.5 * np.sum(w * (y - mu) ** 2))
+    return mu, theta, float(log_marg)
+""",
+        "setup": """_Y8 = [28., 8., -3., 7., -1., 1., 18., 12.]
+_S8 = [15., 10., 16., 11., 9., 11., 10., 18.]
 """,
         "tests": [
-            {"call": "ensemble_regression([[1.0, 0.0], [3.0, 0.0]], [[0.5, 1.0], [1.5, 3.0]])", "expect": "(np.array([2., 0.]), np.array([1., 2.]), np.array([1., 0.]), np.array([2., 2.]))"},
-            {"call": "ensemble_regression([[1.0, 2.0]], [[0.3, 0.4]])", "expect": "(np.array([1., 2.]), np.array([0.3, 0.4]), np.array([0., 0.]), np.array([0.3, 0.4]))"},
-            {"call": "ensemble_regression([[0.2, 1.0, -1.0], [0.4, 1.5, 1.0], [0.0, 0.5, 0.0]], [[0.1, 0.2, 0.3], [0.1, 0.4, 0.3], [0.4, 0.3, 0.3]])", "expect": "(np.array([0.2, 1.0, 0.0]), np.array([0.2, 0.3, 0.3]), np.array([0.02666666666666667, 0.16666666666666666, 0.6666666666666666]), np.array([0.2266666666666667, 0.4666666666666667, 0.9666666666666666]))", "hidden": True},
+            {"call": "hier_normal([1.0, 3.0], [1.0, 1.0], 1.0)", "expect": "(2.0, np.array([1.5, 2.5]), -2.1120857137882654)", "tol": 1e-8},
+            {"call": "hier_normal(_Y8, _S8, 10.0)", "expect": "(8.126472185571574, np.array([14.241403820780322, 8.063236092785786, 5.001058650298657, 7.616756264498463, 3.0842223592889346, 4.901824137801629, 13.063236092785786, 9.040040066332994]), -28.264982712812532)", "tol": 1e-7},
+            {"call": "hier_normal(_Y8, _S8, 0.0)", "check": "abs(out[0] - 7.685616724956035) < 1e-7 and np.allclose(out[1], 7.685616724956035, atol=1e-7) and abs(out[2] - (-27.35119072880912)) < 1e-7", "hidden": True},
+            {"call": "hier_normal(_Y8, _S8, 5.0)", "expect": "(7.850983233901381, np.array([9.865884910511244, 7.880786587121105, 6.885593266472434, 7.705266926726489, 5.763487188169924, 6.677869666452517, 9.880786587121108, 8.148190738636242]), -27.572317138798226)", "tol": 1e-7, "hidden": True},
+            {"call": "[hier_normal(_Y8, _S8, t)[2] for t in (0.0, 1.0, 2.0)]", "expect": "[-27.35119072880912, -27.35931778376079, -27.384211837039267]", "tol": 1e-7, "hidden": True},
         ],
-        "answer": r"""It is the **law of total variance** with the member index $m$ as the latent variable: $\mathrm{Var}(y)=\mathbb E_m[\mathrm{Var}(y\mid m)]+\mathrm{Var}_m(\mathbb E[y\mid m])$. The first term is the average predicted noise (aleatoric); the second is disagreement between members (epistemic). The total is exactly the variance of the uniform Gaussian mixture. $O(Mn)$.
+        "answer": r"""**Shrinkage.** $\mathbb E[\theta_j\mid y,\tau]=(1-B_j)\,y_j+B_j\,\hat\mu$ with $B_j=\sigma_j^2/(\sigma_j^2+\tau^2)$. Noisy groups (large $\sigma_j$) are pulled harder toward the pooled mean. $\tau=0$ is **complete pooling** (every $\theta_j=\hat\mu$, the precision-weighted mean 7.69 for eight schools); $\tau\to\infty$ is **no pooling** ($\theta_j=y_j$). In between is **partial pooling**: at $\tau=10$ school A's 28 becomes 14.2. Expected values in the tests come from direct numerical integration over $\mu$.
 
-Pitfalls: using `ddof=1` (the mixture variance uses $1/M$); averaging standard deviations instead of variances; reporting only the mean of the $\sigma_m^2$, which ignores disagreement and is overconfident off-distribution.
+**Marginal likelihood of $\tau$.** Integrating out $\theta$ gives $y_j\sim\mathcal N(\mu,\sigma_j^2+\tau^2)$, and integrating out $\mu$ gives the formula; the $\frac12\log V_\mu$ term is the Occam factor from the flat prior on $\mu$. Empirical Bayes picks $\hat\tau=\arg\max\log p(y\mid\tau)$. For eight schools it is maximized at $\tau=0$ (last test), so type-II ML says "complete pooling", even though $\tau=10$ is only about 0.9 nats worse. Plugging in a point estimate of $\tau$ throws away exactly this uncertainty. Full Bayes puts a prior on $\tau$ (e.g. half-Cauchy) and averages: the BDA recommendation.
 
-Deep ensembles (Lakshminarayanan et al., 2017) train each member with a Gaussian NLL head from a different random init. Members agree near the training data and disagree away from it, so the epistemic term flags out-of-distribution inputs, though there is no guarantee members disagree everywhere they should. For a single member ($M=1$) epistemic is 0 by construction, which is the core problem with single-model uncertainty.""",
+**Connections.**
+- With equal $\sigma_j$ and $J\ge3$, the empirical-Bayes version is the James–Stein estimator, which dominates the per-group MLE in total squared error.
+- For MCMC, the centered form ($\theta_j$ given $\mu,\tau$) creates Neal's funnel as $\tau\to0$. Sample the non-centered form $\theta_j=\mu+\tau\eta_j$, $\eta_j\sim\mathcal N(0,1)$.
+- The same structure appears in multi-task and meta-learning priors and in random-effects models.
+
+Pitfalls: weighting by $1/\sigma_j^2$ instead of $1/(\sigma_j^2+\tau^2)$ for $\hat\mu$; shrinking toward 0 instead of $\hat\mu$; dropping the $\frac12\log V_\mu$ term (it changes $\hat\tau$).""",
+        "links": [
+            {"label": "CMU 10-708 S20 HW2 (hierarchical model)", "url": "https://www.cs.cmu.edu/~epxing/Class/10708-20/files/homework2.pdf"},
+            {"label": "Murphy, Probabilistic ML: An Introduction", "url": "https://probml.github.io/pml-book/book1.html"},
+        ],
     },
+    # ------------------------------------------------------------------ code: graphical models
+    {
+        "id": "bay-hmm-forward-backward",
+        "type": "code",
+        "track": "bayes",
+        "concept": "Graphical models & exact inference",
+        "title": "HMM forward-backward with scaling",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://probml.github.io/pml-book/book2.html",
+        "prompt": r"""A hidden Markov model has $K$ states and $M$ symbols: initial distribution `pi` $(K,)$, transitions `A` $(K,K)$ with `A[i, j]` $=p(z_{t+1}=j\mid z_t=i)$, emissions `B` $(K,M)$ with `B[k, o]` $=p(x_t=o\mid z_t=k)$.
+
+Implement `hmm_forward_backward(pi, A, B, obs)` for an observation list `obs` of $T\ge1$ ints. Return `(loglik, post)`:
+- `loglik`: $\log p(x_{1:T})$ (natural log, float);
+- `post`: float array $(T,K)$ with `post[t, k]` $=p(z_t=k\mid x_{1:T})$ (smoothed, not filtered).
+
+$T$ can be several thousand, so raw forward probabilities underflow to 0: normalize each step (scaling) or work in log space.
+
+**Example**
+```
+pi = [0.6, 0.4]; A = [[0.7, 0.3], [0.4, 0.6]]
+B = [[0.5, 0.4, 0.1], [0.1, 0.3, 0.6]]
+hmm_forward_backward(pi, A, B, [0, 1, 2])
+-> (-3.3165, array([[0.8765, 0.1235], [0.6229, 0.3771], [0.2121, 0.7879]]))
+```""",
+        "starter": "def hmm_forward_backward(pi, A, B, obs):\n    import numpy as np\n    pass\n",
+        "solution": """def hmm_forward_backward(pi, A, B, obs):
+    import numpy as np
+    pi = np.asarray(pi, float)
+    A = np.asarray(A, float)
+    B = np.asarray(B, float)
+    T, K = len(obs), len(pi)
+    alpha = np.zeros((T, K))
+    c = np.zeros(T)
+    a = pi * B[:, obs[0]]
+    c[0] = a.sum()
+    alpha[0] = a / c[0]
+    for t in range(1, T):
+        a = (alpha[t - 1] @ A) * B[:, obs[t]]   # predict with A, then weight by the emission
+        c[t] = a.sum()
+        alpha[t] = a / c[t]
+    beta = np.ones((T, K))
+    for t in range(T - 2, -1, -1):
+        beta[t] = A @ (B[:, obs[t + 1]] * beta[t + 1]) / c[t + 1]
+    post = alpha * beta
+    post /= post.sum(axis=1, keepdims=True)
+    return float(np.log(c).sum()), post
+""",
+        "tests": [
+            {"call": "hmm_forward_backward([0.6, 0.4], [[0.7, 0.3], [0.4, 0.6]], [[0.5, 0.4, 0.1], [0.1, 0.3, 0.6]], [0, 1, 2])", "expect": "(-3.316488653735201, np.array([[0.8765159867695701, 0.12348401323043005], [0.6229327453142228, 0.3770672546857774], [0.2121278941565601, 0.78787210584344]]))", "tol": 1e-9},
+            {"call": "hmm_forward_backward([0.6, 0.4], [[0.7, 0.3], [0.4, 0.6]], [[0.5, 0.4, 0.1], [0.1, 0.3, 0.6]], [2])", "expect": "(-1.2039728043259361, np.array([[0.2, 0.8]]))", "tol": 1e-9},
+            {"call": "hmm_forward_backward([0.5, 0.3, 0.2], [[0.8, 0.15, 0.05], [0.1, 0.6, 0.3], [0.25, 0.25, 0.5]], [[0.9, 0.1], [0.3, 0.7], [0.5, 0.5]], [0, 1, 1, 0, 1, 1, 1])", "expect": "(-5.39897037861094, np.array([[0.4419980264732566, 0.31424629730387127, 0.24375567622286834], [0.08731432739232753, 0.6641893180353247, 0.2484963545723445], [0.051540030478999646, 0.6261207836563089, 0.3223391858646875], [0.1550908462205749, 0.45593095404128353, 0.38897819973813746], [0.03445131312357655, 0.6655330189981625, 0.3000156678782573], [0.018153166440284835, 0.6801138397090577, 0.30173299385065466], [0.03540453676470442, 0.6189134206946758, 0.34568204254061596]]))", "tol": 1e-9, "hidden": True},
+            {"call": "hmm_forward_backward([0.2, 0.5, 0.3], [[0.2, 0.5, 0.3]] * 3, [[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.3, 0.3, 0.4]], [t % 3 for t in range(4000)])", "check": "abs(out[0] - (-4473.234831787156)) < 1e-6 and out[1].shape == (4000, 3) and np.allclose(out[1][3997], [0.0930232558139535, 0.6976744186046512, 0.20930232558139533]) and np.allclose(out[1][3998], [0.06896551724137932, 0.5172413793103449, 0.41379310344827586]) and np.allclose(out[1][0], [0.5, 0.1785714285714286, 0.32142857142857145])", "hidden": True},
+        ],
+        "answer": r"""**Forward** (filtering): $\hat\alpha_t\propto(\hat\alpha_{t-1}A)\odot B_{:,x_t}$, with normalizer $c_t=p(x_t\mid x_{<t})$, so $\log p(x_{1:T})=\sum_t\log c_t$. **Backward**: $\hat\beta_t=A(B_{:,x_{t+1}}\odot\hat\beta_{t+1})/c_{t+1}$. **Smoothing**: $p(z_t\mid x_{1:T})\propto\hat\alpha_t\odot\hat\beta_t$. Cost $O(TK^2)$ time and $O(TK)$ memory, versus $K^T$ for summing over paths. The tests check against brute-force enumeration of all paths.
+
+**Why it works:** the chain structure lets the sum over $z_{1:T}$ factor into messages (sum-product on a chain). Swapping $\sum$ and $\prod$ is the whole trick. Max-product with the same recursion is **Viterbi** (MAP path), and expected transition counts $\xi_t(i,j)\propto\hat\alpha_t(i)A_{ij}B_{j,x_{t+1}}\hat\beta_{t+1}(j)$ give the E-step of **Baum–Welch** (EM).
+
+**Scaling vs log space:** both avoid underflow ($p(x_{1:4000})\approx e^{-4473}$ is 0 in float64). Scaling is cheaper (no log-sum-exp per entry) and the normalizers give the likelihood for free.
+
+Pitfalls:
+- `A @ alpha` instead of `alpha @ A`: uses $p(z_t\mid z_{t+1})$, which is wrong for asymmetric $A$.
+- Returning the forward (filtered) $\hat\alpha_t$ as the posterior. Filtering is right only at $t=T$.
+- Forgetting to divide $\beta$ by the same $c_{t+1}$, which mismatches the scales.
+
+The last test uses identical rows in $A$ (the states are i.i.d.), where the answer is known in closed form. Linear-Gaussian chains replace these sums with Gaussian integrals: the Kalman filter and RTS smoother.""",
+        "links": [{"label": "Murphy, Probabilistic ML: Advanced Topics", "url": "https://probml.github.io/pml-book/book2.html"}],
+    },
+    # ------------------------------------------------------------------ code: uncertainty
     {
         "id": "bay-bald-entropy",
         "type": "code",
@@ -652,6 +807,84 @@ split_conformal(np.arange(9.), np.arange(9.) + np.array([0.5, -1.0, 0.2, 2.0, -0
 
 Limits: absolute-residual scores give constant-width intervals (no adaptivity to heteroscedastic noise; use CQR or normalized scores $|y-\hat y|/\hat\sigma(x)$). Coverage is marginal, not conditional on $x$. Exchangeability breaks under distribution shift. Pitfall: float error in $k$, e.g. `10 * (1 - 0.7)` is `3.0000000000000004` and its ceiling is 4, hence the epsilon guard.""",
     },
+    {
+        "id": "bay-conformal-sets",
+        "type": "code",
+        "track": "bayes",
+        "concept": "Calibration & conformal",
+        "title": "Conformal prediction sets for classification (LAC and APS)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/2107.07511",
+        "prompt": r"""Implement `conformal_sets(P_cal, y_cal, P_test, alpha, method)` for split conformal classification. `P_cal` $(n,K)$ and `P_test` $(m,K)$ are predicted class probabilities, `y_cal` $(n,)$ are true labels, and `method` is `"lac"` or `"aps"`.
+
+Score $s(p,y)$ of label $y$ for a probability vector $p$:
+- `"lac"`: $s=1-p_y$;
+- `"aps"`: $s=\sum_{k:\,p_k\ge p_y}p_k$ (the mass of all labels at least as likely as $y$, ties included).
+
+Let $k=\lceil(n+1)(1-\alpha)\rceil$ (use `math.ceil((n + 1) * (1 - alpha) - 1e-9)`), and $\hat q$ = the $k$-th smallest calibration score, or $\infty$ if $k>n$. Return `(qhat, sets)` with `sets[i]` = sorted list of labels $y$ with $s(P_{\text{test},i},y)\le\hat q$.
+
+**Example**
+```
+P_cal = [[0.6,0.3,0.1],[0.2,0.7,0.1],[0.3,0.3,0.4],[0.5,0.25,0.25]]; y_cal = [0,1,2,1]
+conformal_sets(P_cal, y_cal, [[0.5,0.3,0.2],[0.1,0.1,0.8]], 0.2, "lac")   -> (0.75, [[0, 1], [2]])
+conformal_sets(P_cal, y_cal, [[0.5,0.3,0.2],[0.15,0.2,0.65]], 0.4, "aps") -> (0.7, [[0], [2]])
+```""",
+        "starter": "def conformal_sets(P_cal, y_cal, P_test, alpha, method):\n    import numpy as np\n    import math\n    pass\n",
+        "solution": """def conformal_sets(P_cal, y_cal, P_test, alpha, method):
+    import numpy as np
+    import math
+    Pc = np.asarray(P_cal, float)
+    Pt = np.asarray(P_test, float)
+    yc = np.asarray(y_cal, int)
+    def score_all(P):
+        # (rows, K) matrix of scores for every candidate label
+        if method == "lac":
+            return 1.0 - P
+        ge = P[:, None, :] >= P[:, :, None]          # ge[r, y, k] = p_k >= p_y
+        return (ge * P[:, None, :]).sum(axis=2)
+    cal = score_all(Pc)[np.arange(len(yc)), yc]
+    n = len(cal)
+    k = math.ceil((n + 1) * (1 - alpha) - 1e-9)
+    q = float('inf') if k > n else float(np.sort(cal)[k - 1])
+    S = score_all(Pt)
+    sets = [[int(j) for j in np.nonzero(row <= q)[0]] for row in S]
+    return q, sets
+""",
+        "setup": """def _synth():
+    rng = np.random.default_rng(3)
+    P = rng.dirichlet(np.full(5, 0.5), size=2500)
+    y = np.array([rng.choice(5, p=p) for p in P])
+    return P[:500], y[:500], P[500:], y[500:]
+
+def _summary(method):
+    Pc, yc, Pt, yt = _synth()
+    q, sets = conformal_sets(Pc, yc, Pt, 0.1, method)
+    cov = float(np.mean([yt[i] in sets[i] for i in range(len(yt))]))
+    size = float(np.mean([len(s) for s in sets]))
+    return q, cov, size, sum(len(s) == 0 for s in sets), sets[:4]
+""",
+        "tests": [
+            {"call": "conformal_sets([[0.6,0.3,0.1],[0.2,0.7,0.1],[0.3,0.3,0.4],[0.5,0.25,0.25]], [0,1,2,1], [[0.5,0.3,0.2],[0.1,0.1,0.8]], 0.2, 'lac')", "expect": "(0.75, [[0, 1], [2]])"},
+            {"call": "conformal_sets([[0.6,0.3,0.1],[0.2,0.7,0.1],[0.3,0.3,0.4],[0.5,0.25,0.25]], [0,1,2,1], [[0.5,0.3,0.2],[0.15,0.2,0.65]], 0.4, 'aps')", "expect": "(0.7, [[0], [2]])"},
+            {"call": "_summary('lac')", "expect": "(0.8777048107388428, 0.8845, 2.435, 0, [[0, 1, 3], [1, 2, 3], [1, 2], [0, 2, 3]])", "tol": 1e-9, "hidden": True},
+            {"call": "_summary('aps')", "expect": "(0.9733493116597083, 0.9, 2.86, 4, [[0, 1, 3], [1, 2, 3], [1, 2, 3], [0, 2, 3]])", "tol": 1e-9, "hidden": True},
+            {"call": "conformal_sets([[0.6,0.3,0.1],[0.2,0.7,0.1],[0.3,0.3,0.4],[0.5,0.25,0.25]], [0,1,2,1], [[0.9,0.05,0.05]], 0.1, 'lac')", "expect": "(float('inf'), [[0, 1, 2]])", "hidden": True},
+        ],
+        "answer": r"""Score every calibration point at its true label, take the conformal quantile, then keep every candidate label whose score is under it. $O((n+m)K^2)$ as written (the APS tie mask), or $O((n+m)K\log K)$ with sorting.
+
+**Guarantee.** Same as for regression: the test score is exchangeable with the calibration scores, so $P(y\in C(x))\ge1-\alpha$ marginally, for any model, even a bad one. A bad model gives large sets, not lost coverage. In the hidden synthetic test (500 calibration points, $\alpha=0.1$) LAC covers 88.5% and APS 90.0% on 2000 test points. These are within the $\mathrm{Beta}(k,n+1-k)$ spread of a single calibration draw.
+
+**LAC vs APS.**
+- **LAC** ("least ambiguous", Sadinle et al. 2019) thresholds each probability at $1-\hat q$. It has the smallest average set size (2.44 vs 2.86 here) but tends to under-cover hard inputs and over-cover easy ones.
+- **APS** (Romano et al. 2020) accumulates mass in order of likelihood, so sets grow when the model is uncertain. That improves conditional coverage at the cost of larger sets.
+- This deterministic APS can return an **empty set** when the top label alone has mass above $\hat q$ (4 cases above). The randomized APS of Romano et al. fixes this and makes coverage exact; RAPS adds a penalty on set size.
+
+**Uses.** Answer sets for LLM multiple-choice QA, abstention (set size $>1$ means defer), triage. The probabilities need not be calibrated, but better-calibrated and sharper models give smaller sets.
+
+Pitfalls: scoring the predicted class instead of the true label on the calibration set; $\lceil n(1-\alpha)\rceil$ instead of $(n+1)$; strict $>$ in the APS mass (that drops the label's own probability).""",
+        "links": [{"label": "Angelopoulos & Bates, Gentle Intro to Conformal Prediction (arXiv 2107.07511)", "url": "https://arxiv.org/abs/2107.07511"}],
+    },
     # ------------------------------------------------------------------ recall / math: foundations
     {
         "id": "bay-posterior-vs-predictive",
@@ -678,6 +911,97 @@ Also: MAP is not invariant to reparameterization (a mode of a density moves unde
             "with a Beta(1,1) prior the predictive is (k+1)/(n+2) = 4/5 (rule of succession)",
             "the marginal likelihood is used for model comparison and empirical-Bayes hyperparameters and embodies Bayesian Occam's razor",
         ],
+    },
+    {
+        "id": "bay-decision-theory",
+        "type": "math",
+        "track": "bayes",
+        "concept": "Posteriors & predictives",
+        "title": "Bayes actions: posterior mean, median, mode, and cost thresholds",
+        "difficulty": "easy",
+        "priority": 2,
+        "source": "https://probml.github.io/pml-book/book1.html",
+        "prompt": r"""A Bayes action minimizes posterior expected loss, $a^\star=\arg\min_a\mathbb E_{p(\theta\mid D)}L(\theta,a)$.
+(a) Derive $a^\star$ for squared loss, absolute loss, and 0-1 loss (and its continuous limit).
+(b) The posterior is $\mathrm{Exponential}(\text{rate }2)$. Give all three Bayes actions.
+(c) A binary classifier outputs $p=p(y=1\mid x)$. A false negative costs $c_{FN}$, a false positive $c_{FP}$, a correct decision 0. Derive the decision threshold; evaluate it for $c_{FN}=9c_{FP}$. Add a reject option with cost $c_r$: when should the model abstain?
+(d) Why does this make calibration matter, and why is MAP a questionable summary?""",
+        "answer": r"""**(a)**
+- *Squared:* $\frac{d}{da}\mathbb E(\theta-a)^2=2(a-\mathbb E\theta)=0\Rightarrow$ **posterior mean**.
+- *Absolute:* $\frac{d}{da}\mathbb E|\theta-a|=P(\theta<a)-P(\theta>a)=0\Rightarrow$ **posterior median**.
+- *0-1* ($L=\mathbb 1[\theta\ne a]$, discrete): expected loss $1-p(a\mid D)$, minimized by the **posterior mode** (MAP). For continuous $\theta$, use $L=\mathbb 1[|\theta-a|>\epsilon]$ with $\epsilon\to0$ to get the mode.
+
+**(b)** Exponential(2): mean $=1/2$; median $=\ln2/2\approx0.347$; mode $=0$. Three losses, three answers. The mode at the boundary is a poor summary of a skewed posterior.
+
+**(c)** Predicting 1 costs $(1-p)c_{FP}$; predicting 0 costs $p\,c_{FN}$. Predict 1 iff
+$$p>\frac{c_{FP}}{c_{FP}+c_{FN}}.$$
+With $c_{FN}=9c_{FP}$ the threshold is **0.1**, not 0.5. With a reject option of cost $c_r$ (and 0-1 costs), predict the most likely class if $\max_kp_k\ge1-c_r$, otherwise abstain. This is Chow's rule, the basis of selective prediction.
+
+**(d)** Thresholds like 0.1 assume $p$ is a real probability: a miscalibrated model (e.g. overconfident) makes the expected-cost argument wrong. Calibration (temperature scaling, conformal) is what makes decision theory usable on model outputs.
+
+MAP is the Bayes action only for 0-1 loss. It ignores posterior mass and is not invariant to reparameterization: the mode of $p(\theta)$ and of $p(\log\theta)$ are not related by the same transform, because the Jacobian moves the mode. Posterior means of functions and predictive distributions do not have this problem.
+
+The general lesson: inference (the posterior) and decisions (the loss) are separate steps, and the same posterior can justify different actions.""",
+        "key_points": [
+            "squared loss → posterior mean; absolute loss → posterior median; 0-1 loss → posterior mode (MAP)",
+            "for an Exponential(rate 2) posterior: mean 0.5, median ln2/2 ≈ 0.347, mode 0",
+            "asymmetric costs: predict positive iff p > c_FP/(c_FP + c_FN), which is 0.1 when c_FN = 9 c_FP",
+            "reject option (Chow's rule): abstain when max_k p_k < 1 − c_r",
+            "thresholds assume calibrated probabilities; MAP is not reparameterization-invariant, unlike posterior expectations",
+        ],
+        "links": [{"label": "Murphy, Probabilistic ML: An Introduction (ch. 5)", "url": "https://probml.github.io/pml-book/book1.html"}],
+    },
+    {
+        "id": "bay-bayes-factor-coin",
+        "type": "puzzle",
+        "track": "bayes",
+        "concept": "Laplace & model evidence",
+        "title": "Bayes factor: fair coin vs unknown bias",
+        "difficulty": "easy",
+        "priority": 2,
+        "source": "https://www.inference.org.uk/mackay/itila/book.html",
+        "prompt": r"""A coin is flipped 10 times and a particular sequence with 9 heads and 1 tail is observed. Model $M_0$: the coin is fair. Model $M_1$: the bias $\theta$ has a uniform prior on $[0,1]$. Compute the Bayes factor $p(D\mid M_1)/p(D\mid M_0)$, to two decimal places.""",
+        "final_answer": "9.31",
+        "accept": ["9.31", "512/55", "9.309"],
+        "answer_tol": 0.006,
+        "answer": r"""$p(D\mid M_0)=2^{-10}=1/1024$. $p(D\mid M_1)=\int_0^1\theta^9(1-\theta)\,d\theta=B(10,2)=\frac{9!\,1!}{11!}=\frac1{110}$. Bayes factor $=1024/110=512/55\approx9.31$, positive evidence for a biased coin.
+
+**Occam's razor at work.** For 5 heads out of 10, $p(D\mid M_1)=B(6,6)=\frac{5!\,5!}{11!}=\frac1{2772}$, and the factor is $1024/2772\approx0.37$, favouring the fair coin. $M_1$ spreads its prior predictive over every head count ($1/11$ each for $k=0..10$), so it cannot match $M_0$'s concentrated prediction when the data look fair. That is the Bayesian Occam factor, with no explicit complexity penalty.
+
+**Caveats.** Bayes factors depend on the prior width even with lots of data: a vaguer prior on $\theta$ under $M_1$ would always favour $M_0$ more. This is Lindley's paradox, and the reason improper priors cannot be used for model comparison. Laplace/BIC approximate $\log p(D\mid M)$ as $\log p(D\mid\hat\theta)-\frac d2\log n$ for large $n$.""",
+        "links": [{"label": "MacKay, Information Theory, Inference, and Learning Algorithms (ch. 3, 28)", "url": "https://www.inference.org.uk/mackay/itila/book.html"}],
+    },
+    {
+        "id": "bay-probit-predictive",
+        "type": "math",
+        "track": "bayes",
+        "concept": "Laplace & model evidence",
+        "title": "Probit approximation to the Bayesian logistic predictive",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://probml.github.io/pml-book/book1.html",
+        "prompt": r"""After a Laplace (or any Gaussian) approximation of a logistic model, the logit at a test input is $a=w^\top x\sim\mathcal N(\mu,s^2)$, and the predictive $p(y=1\mid x)=\int\sigma(a)\,\mathcal N(a\mid\mu,s^2)\,da$ has no closed form.
+(a) Approximate $\sigma(a)\approx\Phi(\lambda a)$, choosing $\lambda$ by matching slopes at 0.
+(b) Show $\int\Phi(\lambda a)\,\mathcal N(a\mid\mu,s^2)\,da=\Phi\big(\mu/\sqrt{\lambda^{-2}+s^2}\big)$, and conclude $p\approx\sigma(\kappa\mu)$ with $\kappa=(1+\pi s^2/8)^{-1/2}$.
+(c) Evaluate for $\mu=2$, $s^2=4$ and compare with the plug-in $\sigma(\mu)$ (exact value: 0.7752).
+(d) What does this do to accuracy and to confidence, and how does it relate to temperature scaling?""",
+        "answer": r"""**(a)** $\sigma'(0)=\frac14$ and $\frac{d}{da}\Phi(\lambda a)|_0=\lambda\varphi(0)=\lambda/\sqrt{2\pi}$. Setting these equal gives $\lambda=\sqrt{2\pi}/4$, i.e. $\lambda^2=\pi/8$.
+
+**(b)** Write $\Phi(\lambda a)=P(Z\le\lambda a)$ with $Z\sim\mathcal N(0,1)$ independent of $a$. Then
+$$\int\Phi(\lambda a)\,\mathcal N(a\mid\mu,s^2)\,da=P(Z/\lambda-a\le0),\qquad Z/\lambda-a\sim\mathcal N(-\mu,\lambda^{-2}+s^2),$$
+so it equals $\Phi\big(\mu/\sqrt{\lambda^{-2}+s^2}\big)=\Phi\big(\lambda\mu/\sqrt{1+\lambda^2s^2}\big)\approx\sigma\big(\mu/\sqrt{1+\pi s^2/8}\big)=\sigma(\kappa\mu)$, mapping back with the same $\lambda$.
+
+**(c)** $\kappa=(1+\pi/2)^{-1/2}=0.624$, $\sigma(1.247)=0.777$, vs plug-in $\sigma(2)=0.881$. The exact integral is 0.775: the approximation is good to 0.002, while the plug-in overstates confidence by 0.1.
+
+**(d)** $\kappa>0$ never changes the sign of $\mu$, so the 0.5 decision boundary and accuracy are unchanged. The predictive is **moderated** toward 0.5, more where $s^2(x)$ is large, i.e. far from the data, where $x^\top\Sigma x$ grows. It acts as an **input-dependent temperature** $1/\kappa(x)$. Temperature scaling uses one global $T$, so it cannot be less confident only off-distribution. This is why last-layer Laplace with a linearized predictive improves calibration and OOD behaviour (Laplace Redux, 2021). Multiclass heuristic: $\mathrm{softmax}\big(\mu_k/\sqrt{1+\frac\pi8\Sigma_{kk}}\big)$.""",
+        "key_points": [
+            "match slopes at 0: σ'(0) = 1/4 = λ/√(2π), so λ² = π/8",
+            "∫Φ(λa)N(a|μ,s²)da = P(Z/λ − a ≤ 0) = Φ(μ/sqrt(λ⁻² + s²)) because Z/λ − a is Gaussian",
+            "mapping back gives p ≈ σ(κμ), κ = (1 + πs²/8)^{−1/2}",
+            "μ = 2, s² = 4: κ ≈ 0.624, p ≈ 0.777 vs exact 0.775 and plug-in 0.881",
+            "the sign of μ is unchanged (same decisions and accuracy) but confidence shrinks more where s² is large: an input-dependent temperature, unlike global temperature scaling",
+        ],
+        "links": [{"label": "Murphy, Probabilistic ML: An Introduction", "url": "https://probml.github.io/pml-book/book1.html"}],
     },
     # ------------------------------------------------------------------ VI
     {
@@ -767,6 +1091,84 @@ The same pattern shows up in simulation-based inference (neural posterior estima
             "inference becomes one forward pass, memory is O(|φ|) instead of O(N), and it generalizes to new points",
             "new error: the amortization gap (encoder output vs the per-point optimal q), on top of the family's approximation gap",
             "reduce it with semi-amortized refinement (a few per-point SVI steps from the encoder init), bigger encoders, or richer families / IWAE",
+        ],
+    },
+    {
+        "id": "bay-iwae-bound",
+        "type": "math",
+        "track": "bayes",
+        "concept": "Variational inference",
+        "title": "Importance-weighted bounds: tighter with K, but not free",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/1509.00519",
+        "prompt": r"""For a latent-variable model $p(x,z)$ and proposal $q(z\mid x)$, let $w_k=p(x,z_k)/q(z_k\mid x)$ with $z_1,\dots,z_K\sim q$ i.i.d., and
+$$\mathcal L_K=\mathbb E\Big[\log\frac1K\sum_{k=1}^Kw_k\Big].$$
+Show (a) $\mathcal L_1$ is the ELBO; (b) $\mathcal L_K\le\log p(x)$; (c) $\mathcal L_K\le\mathcal L_{K+1}$; (d) the gap to $\log p(x)$ is approximately $\frac{\mathrm{Var}(w)}{2Kp(x)^2}$ for large $K$. (e) Is a tighter bound always better for training an encoder?""",
+        "answer": r"""**(a)** $K=1$: $\mathbb E_q[\log p(x,z)-\log q(z\mid x)]$, the ELBO.
+
+**(b)** $\mathbb E_q[w]=\int p(x,z)\,dz=p(x)$, so each average $\bar w_K=\frac1K\sum_kw_k$ is unbiased for $p(x)$. By Jensen, $\mathbb E\log\bar w_K\le\log\mathbb E\bar w_K=\log p(x)$.
+
+**(c)** (Burda et al.) Pick a uniformly random subset $I$ of size $K$ from $K+1$ samples. Then $\bar w_{K+1}=\mathbb E_I\big[\frac1K\sum_{i\in I}w_i\big]$, and by Jensen
+$$\mathcal L_{K+1}=\mathbb E\log\mathbb E_I\Big[\tfrac1K\textstyle\sum_{i\in I}w_i\Big]\ge\mathbb E\,\mathbb E_I\log\Big[\tfrac1K\textstyle\sum_{i\in I}w_i\Big]=\mathcal L_K.$$
+If the weights are bounded, the strong law gives $\bar w_K\to p(x)$, so $\mathcal L_K\to\log p(x)$.
+
+**(d)** Delta method: $\log\bar w\approx\log p+\frac{\bar w-p}p-\frac{(\bar w-p)^2}{2p^2}$, so $\mathbb E\log\bar w\approx\log p-\frac{\mathrm{Var}(w)}{2Kp^2}$. The gap shrinks like $1/K$, scaled by the relative variance of the importance weights, a $\chi^2$-type divergence between $q$ and the posterior. Heavy-tailed weights from a poor $q$ make convergence slow. IWAE can also be read as ordinary VI with an implicit, richer proposal (Cremer et al. 2017).
+
+**(e) No.** Rainforth et al. (2018) showed the signal-to-noise ratio of the standard **inference-network** gradient estimator *decreases* like $1/\sqrt K$ as $K$ grows (the gradient's expectation shrinks faster than its noise), while the generative network's SNR improves like $\sqrt K$. Large-$K$ IWAE learns a better decoder and a worse encoder. Fixes: different $K$ per network (PIWAE, MIWAE, CIWAE), or **doubly reparameterized gradients** (DReG, Tucker et al. 2019), whose SNR does not degrade.""",
+        "key_points": [
+            "L_1 is the ELBO; E_q[w] = p(x), so Jensen gives L_K ≤ log p(x)",
+            "monotonicity: the (K+1)-sample mean is the average of K-subset means, and Jensen gives L_{K+1} ≥ L_K; L_K → log p(x) as K → ∞ for bounded weights",
+            "gap ≈ Var(w)/(2K p(x)²): it shrinks like 1/K, scaled by the relative variance of the importance weights",
+            "tighter is not always better: the inference-network gradient's SNR decays like 1/√K while the decoder's improves (Rainforth et al. 2018)",
+            "fixes: separate K per network (PIWAE/MIWAE/CIWAE) or doubly reparameterized gradients (DReG)",
+        ],
+        "links": [
+            {"label": "Burda et al., IWAE (arXiv 1509.00519)", "url": "https://arxiv.org/abs/1509.00519"},
+            {"label": "Rainforth et al. (arXiv 1802.04537)", "url": "https://arxiv.org/abs/1802.04537"},
+        ],
+    },
+    {
+        "id": "bay-vi-vs-mcmc",
+        "type": "recall",
+        "track": "bayes",
+        "concept": "Variational inference",
+        "title": "VI vs MCMC: when to use which",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/1601.00670",
+        "prompt": r"""You need a posterior for a Bayesian model. When would you use MCMC and when variational inference? Compare them on (a) what error remains as you spend more compute, (b) speed and scaling to large data, (c) how you check whether the result can be trusted, and (d) what each tends to get wrong about the posterior. Name ways to combine them.""",
+        "answer": r"""**(a) Error.** MCMC is **asymptotically exact**: the Monte Carlo error of an average shrinks like $\mathrm{sd}/\sqrt{\mathrm{ESS}}$ as the chain runs longer. VI solves an optimization problem over a family $\mathcal Q$, and its error is floored by the family. More compute only finds the best $q\in\mathcal Q$, which is still $\mathrm{KL}(q\Vert p)>0$ away unless $\mathcal Q$ contains the posterior.
+
+**(b) Speed and scale.** VI is usually much faster and turns inference into SGD: stochastic VI with minibatches and natural gradients (Hoffman et al. 2013), amortized encoders, GPU-friendly reparameterized gradients. MCMC is sequential, and gradient-based samplers (HMC/NUTS) need full-data gradients per step. Minibatch SG-MCMC scales but is biased without a Metropolis correction.
+
+**(c) Checking.**
+- *MCMC:* $\hat R$, bulk/tail ESS and divergences detect most mixing failures, but not a mode that no chain visited.
+- *VI:* a converged ELBO says nothing about how close $q$ is to the posterior. Use the PSIS diagnostic (Yao et al. 2018): fit a generalized Pareto to the importance ratios $p/q$; $\hat k>0.7$ means $q$ is unreliable, and smaller $\hat k$ lets importance sampling correct $q$.
+- *Both:* simulation-based calibration.
+
+**(d) Failure modes.** Reverse-KL VI is mode-seeking and **under-dispersed**: mean-field matches conditional, not marginal, variances, ignores correlations and picks one mode. Means are usually fine; tails and uncertainty are too narrow. MCMC struggles with multimodality and bad geometry (funnels), and with cost per effective sample.
+
+**When.**
+- *MCMC:* moderate data, scientific inference, when calibrated uncertainty and tails matter (Stan-style workflows).
+- *VI:* huge data or models, inference inside a learning system (VAEs), many repeated inferences (amortization), quick model exploration, or a large-scale ELBO as an approximate evidence.
+
+**Hybrids.**
+- VI to initialize MCMC or estimate its mass matrix.
+- MCMC steps inside the variational family (Salimans et al. 2015).
+- Richer $q$: flows, importance-weighted bounds.
+- Importance-reweighting $q$ (PSIS).
+- SGLD and SGHMC as scalable samplers.""",
+        "key_points": [
+            "MCMC is asymptotically exact (error ~ sd/√ESS shrinks with compute); VI's error is floored by the variational family's approximation gap",
+            "VI is faster and scales via stochastic/natural-gradient VI and amortization; MCMC is sequential and needs full-data gradients (SG-MCMC is biased without MH)",
+            "MCMC has convergence diagnostics (R̂, ESS, divergences); a converged ELBO does not certify q, so use PSIS k̂ (> 0.7 unreliable) or simulation-based calibration",
+            "reverse-KL VI is mode-seeking and under-dispersed (good means, too-narrow uncertainty); MCMC struggles with multimodality and bad geometry",
+            "choose MCMC when calibrated uncertainty matters at moderate scale, VI for large data/models or amortized inference; hybrids include VI-initialized MCMC, MCMC inside VI, and importance reweighting",
+        ],
+        "links": [
+            {"label": "Blei et al., VI: A Review for Statisticians (arXiv 1601.00670)", "url": "https://arxiv.org/abs/1601.00670"},
+            {"label": "Yao et al., Yes, but Did It Work? (arXiv 1802.02538)", "url": "https://arxiv.org/abs/1802.02538"},
         ],
     },
     # ------------------------------------------------------------------ MCMC theory
@@ -1019,6 +1421,7 @@ The trace term penalizes inducing points that explain the prior poorly, so addin
 
 **Regression** (law of total variance over $\theta$):
 $$\mathrm{Var}(y\mid x,D)=\underbrace{\mathbb E_\theta[\sigma^2_\theta(x)]}_{\text{aleatoric}}+\underbrace{\mathrm{Var}_\theta[\mu_\theta(x)]}_{\text{epistemic}}.$$
+For a deep ensemble of $M$ Gaussian heads (Lakshminarayanan et al., 2017) this is exactly the variance of the uniform mixture: average the members' variances (not their standard deviations) and add the $1/M$ population variance of their means. With $M=1$ the epistemic term is 0 by construction.
 **Classification:**
 $$\mathbb H\big[\mathbb E_\theta p(y\mid x,\theta)\big]=\underbrace{\mathbb E_\theta\mathbb H[p(y\mid x,\theta)]}_{\text{aleatoric}}+\underbrace{I(y;\theta\mid x,D)}_{\text{epistemic (BALD)}}.$$
 
@@ -1050,7 +1453,7 @@ $$\mathbb H\big[\mathbb E_\theta p(y\mid x,\theta)\big]=\underbrace{\mathbb E_\t
         "prompt": r"""Calibration scores $s_1,\dots,s_n$ and a test score $s_{n+1}$ are exchangeable (the model was fit on separate data). Let $\hat q$ be the $k$-th smallest calibration score with $k=\lceil(n+1)(1-\alpha)\rceil$, and $C(x)=\{y: s(x,y)\le\hat q\}$. Prove $P(Y_{n+1}\in C(X_{n+1}))\ge1-\alpha$ and give the upper bound when there are no ties. What exactly is guaranteed and what is not? How is the method extended under distribution shift?""",
         "answer": r"""**Proof.** By exchangeability, every ordering of $(s_1,\dots,s_{n+1})$ is equally likely, so the **rank of $s_{n+1}$** among all $n+1$ scores is uniform on $\{1,\dots,n+1\}$ (break ties conservatively). Coverage means $s_{n+1}\le\hat q=s_{(k)}$, the $k$-th smallest calibration score. That holds exactly when $s_{n+1}$ is among the $k$ smallest of the $n+1$ values. Hence
 $$P(Y_{n+1}\in C)\ge\frac k{n+1}=\frac{\lceil(n+1)(1-\alpha)\rceil}{n+1}\ge1-\alpha.$$
-With continuous scores (no ties) the first inequality is an equality, so $P\le1-\alpha+\frac1{n+1}$. If $k>n$ there are not enough points, and $\hat q=\infty$ is the only valid choice.
+With continuous scores (no ties) the first inequality is an equality, so $P\le1-\alpha+\frac1{n+1}$. Example: $n=24$, $\alpha=0.1$ gives $k=\lceil22.5\rceil=23$ and coverage exactly $23/25=0.92$; it equals $1-\alpha$ only when $(n+1)(1-\alpha)$ is an integer ($n=19$, $99$, ...). If $k>n$ there are not enough points, and $\hat q=\infty$ is the only valid choice.
 
 **What is guaranteed:** finite-sample, distribution-free, **marginal** coverage, averaged over the calibration draw and the test point, for any model. A bad model gives wide sets, not wrong coverage.
 
@@ -1070,20 +1473,35 @@ With continuous scores (no ties) the first inequality is an equality, so $P\le1-
             "covariate shift: weighted conformal with likelihood ratios; online drift: adaptive conformal inference",
         ],
     },
+    # ------------------------------------------------------------------ graphical models
     {
-        "id": "bay-conformal-puzzle",
-        "type": "puzzle",
+        "id": "bay-invent-message-passing",
+        "type": "intuition",
         "track": "bayes",
-        "concept": "Calibration & conformal",
-        "title": "Exact coverage of split conformal",
-        "difficulty": "easy",
+        "concept": "Graphical models & exact inference",
+        "title": "Invent message passing (and see where it breaks)",
+        "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""Split conformal regression with $n=24$ calibration points, continuous scores (no ties), and target miscoverage $\alpha=0.1$. You use the $\lceil(n+1)(1-\alpha)\rceil$-th smallest calibration score as the threshold. What is the exact marginal coverage probability?""",
-        "final_answer": "0.92",
-        "accept": ["0.92", "23/25", "92%"],
-        "answer_tol": 1e-9,
-        "answer": r"""$k=\lceil25\times0.9\rceil=\lceil22.5\rceil=23$. The test score's rank among the 25 scores is uniform, and coverage means it lands in the bottom 23, so coverage $=23/25=0.92$.
+        "source": "https://cs.cmu.edu/~epxing/Class/10708-16/lecture.html",
+        "prompt": r"""Discrete variables $x_1-x_2-\cdots-x_n$, each with $K$ states, form a chain: $p(x)\propto\prod_i\psi_i(x_i)\prod_i\psi_{i,i+1}(x_i,x_{i+1})$. Computing one marginal $p(x_n)$ by summing the joint costs $K^n$. Propose an algorithm that computes **all** $n$ marginals in $O(nK^2)$. Then say what it becomes on trees, what controls its cost on general graphs, what people do on graphs with cycles, and what it is when every factor is Gaussian.""",
+        "answer": r"""**Push sums inside products** (distributive law). Eliminate $x_1$ first: $m_{1\to2}(x_2)=\sum_{x_1}\psi_1(x_1)\psi_{12}(x_1,x_2)$, then
+$$m_{i\to i+1}(x_{i+1})=\sum_{x_i}\psi_i(x_i)\,\psi_{i,i+1}(x_i,x_{i+1})\,m_{i-1\to i}(x_i).$$
+Each message is a $K$-vector costing $K^2$. One left-to-right pass gives $p(x_n)$. Adding a right-to-left pass gives every marginal at once, $p(x_i)\propto\psi_i(x_i)\,m_{\to i}(x_i)\,m_{\leftarrow i}(x_i)$, for $2(n-1)K^2$ total: forward-backward. Replace $\sum$ by $\max$ and you get Viterbi (the MAP configuration).
 
-That is above the nominal 0.90 because $k$ is rounded up. The guarantee $1-\alpha\le\text{coverage}\le1-\alpha+\frac1{n+1}=0.94$ holds. Coverage is exactly $1-\alpha$ only when $(n+1)(1-\alpha)$ is an integer, e.g. $n=19$ or $n=99$ at $\alpha=0.1$.""",
+**Trees: belief propagation** (sum-product). Collect messages to a root, then distribute them back out. Two passes give exact marginals for every node.
+
+**General graphs: variable elimination.** Eliminating a variable creates a factor over all its neighbours. Cost is exponential in the largest clique formed, $O(nK^{w+1})$, where $w$ is the treewidth of the elimination ordering. Finding the best ordering is NP-hard, and exact marginal inference is #P-hard in general. The **junction tree** algorithm runs BP over clusters of variables. Grids and dense models have large treewidth.
+
+**Cycles in practice: loopy BP.** Iterate the same local message updates anyway. No convergence or exactness guarantee, but its fixed points are stationary points of the Bethe free energy (Yedidia, Freeman & Weiss), and it works very well for error-correcting codes. Alternatives are variational methods (mean field, which is CAVI) and MCMC.
+
+**Gaussian factors.** Messages stay Gaussian (mean and covariance), so sums become integrals in closed form. On a linear-Gaussian chain this is the **Kalman filter** (forward) and **RTS smoother** (backward), at $O(nd^3)$.""",
+        "key_points": [
+            "distributive law: eliminate variables one at a time, passing K-vector messages m_{i→i+1}(x_{i+1}) = Σ_{x_i} ψ_i ψ_{i,i+1} m_{i−1→i}, O(K²) each",
+            "a forward and a backward pass give all marginals as products of incoming messages (forward-backward); max instead of sum gives Viterbi",
+            "on trees, two-pass sum-product belief propagation is exact",
+            "on general graphs variable elimination costs exponential in treewidth (largest clique); exact inference is #P-hard; junction tree does BP over clusters",
+            "with cycles, loopy BP iterates local updates without guarantees (fixed points = Bethe free energy stationary points); Gaussian messages on a chain = Kalman filter / RTS smoother",
+        ],
+        "links": [{"label": "CMU 10-708 lectures (2016)", "url": "https://cs.cmu.edu/~epxing/Class/10708-16/lecture.html"}],
     },
 ]

@@ -70,7 +70,7 @@ def _gd_rand():
         ],
         "answer": r"""The error $e = x - x^*$ evolves as $e^+ = (I - A/L)e$. In the eigenbasis each component is multiplied by $1 - \lambda_i/L \in [0, 1 - 1/\kappa]$ per step, so the residual $\|Ax - b\|$ shrinks by at least $1 - 1/\kappa$ per step and
 $$k \le \kappa\log(r_0/\text{tol}) + 1 = O(\kappa\log(1/\epsilon)).$$
-Directions with $\lambda = L$ are solved in one step. The low-curvature directions dominate the count.
+Directions with $\lambda = L$ are solved in one step. The low-curvature directions dominate the count: for $\kappa = 100$ and a $10^{-6}$ error reduction, $0.99^k \le 10^{-6}$ first holds at $k = 1375 \approx \kappa\ln 10^6$. The step $2/(L+\mu)$ needs about 691, and Polyak momentum or CG (factor $9/11$) about 69.
 
 **Cost:** one matvec ($O(n^2)$) per step, plus a one-off `eigvalsh` ($O(n^3)$). At scale you estimate $L$ by power iteration or use backtracking.
 
@@ -1454,6 +1454,471 @@ _b2 = np.array([4., 6.])
 - $s$ has one reduced cost per variable.
 - Multipliers of equality constraints ($\nu$) are free in sign.""",
     },
+    {
+        "id": "opt-admm-lasso",
+        "type": "code",
+        "track": "optimization",
+        "concept": "Nonsmooth & proximal",
+        "title": "ADMM for the lasso (scaled form)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://www.stat.cmu.edu/~ryantibs/convexopt/lectures/admm.pdf",
+        "prompt": r"""Solve the lasso $\min_\beta \tfrac12\|y - X\beta\|_2^2 + \lambda\|\beta\|_1$ with ADMM by splitting it as
+$$\min_{\beta,\alpha}\ \tfrac12\|y - X\beta\|_2^2 + \lambda\|\alpha\|_1\quad\text{s.t.}\quad \beta - \alpha = 0 .$$
+
+Implement `admm_lasso(X, y, lam, rho, n_iter) -> (beta, alpha)` using the **scaled** form with $\alpha_0 = w_0 = 0$ and, for $k = 1..n_{\text{iter}}$:
+1. $\beta_k = (X^\top X + \rho I)^{-1}\big(X^\top y + \rho(\alpha_{k-1} - w_{k-1})\big)$
+2. $\alpha_k = S_{\lambda/\rho}(\beta_k + w_{k-1})$, where $S_t(v) = \mathrm{sign}(v)\max(|v| - t, 0)$
+3. $w_k = w_{k-1} + \beta_k - \alpha_k$
+
+- `X`: `(n, p)`, `y`: `(n,)`, `lam >= 0`, `rho > 0`. Return the final $\beta$ and $\alpha$ as float arrays of shape `(p,)`.
+- Factor $X^\top X + \rho I$ once (Cholesky or a cached solve), not once per iteration.
+
+**Example** with $X = I_2$, $y = [3, 0.5]$, $\lambda = 1$, $\rho = 2$:
+```
+admm_lasso(np.eye(2), np.array([3., .5]), 1., 2., 1)  ->  (array([1., 0.16666667]), array([0.5, 0.]))
+admm_lasso(np.eye(2), np.array([3., .5]), 1., 2., 2)  ->  (array([1., 0.05555556]), array([1., 0.]))
+```
+(The exact lasso solution here is $S_1(y) = [2, 0]$; ADMM approaches it over more iterations.)""",
+        "starter": "def admm_lasso(X, y, lam, rho, n_iter):\n    import numpy as np\n    pass\n",
+        "solution": '''def admm_lasso(X, y, lam, rho, n_iter):
+    import numpy as np
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float)
+    p = X.shape[1]
+    Lc = np.linalg.cholesky(X.T @ X + rho * np.eye(p))
+    Xty = X.T @ y
+    alpha = np.zeros(p)
+    w = np.zeros(p)
+    beta = np.zeros(p)
+    t = lam / rho
+    for _ in range(n_iter):
+        rhs = Xty + rho * (alpha - w)
+        beta = np.linalg.solve(Lc.T, np.linalg.solve(Lc, rhs))
+        v = beta + w
+        alpha = np.sign(v) * np.maximum(np.abs(v) - t, 0.0)
+        w = w + beta - alpha
+    return beta, alpha
+''',
+        "setup": '''
+def _admm_kkt():
+    X = np.random.randn(40, 8)
+    bt = np.array([2., -1.5, 0, 0, 1., 0, 0, 0])
+    y = X @ bt + 0.1 * np.random.randn(40)
+    lam = 4.0
+    out = []
+    for rho in (1.0, 20.0):
+        b, a = admm_lasso(X, y, lam, rho, 3000)
+        c = X.T @ (y - X @ a)
+        nz = np.abs(a) > 1e-10
+        out.append(bool(np.linalg.norm(b - a) < 1e-6 and np.all(np.abs(c[nz] - lam * np.sign(a[nz])) < 1e-5)
+                        and np.all(np.abs(c[~nz]) <= lam + 1e-5) and 2 <= nz.sum() <= 6))
+    return out
+
+def _admm_zero():
+    X = np.random.randn(20, 5)
+    y = np.random.randn(20)
+    lam = 1.01 * np.abs(X.T @ y).max()
+    b, a = admm_lasso(X, y, lam, 3.0, 400)
+    return bool(np.all(a == 0.0) and np.linalg.norm(b) < 1e-6)
+''',
+        "tests": [
+            {"call": "admm_lasso(np.eye(2), np.array([3., .5]), 1., 2., 1)", "expect": "(np.array([1., 1/6]), np.array([0.5, 0.]))", "tol": 1e-9},
+            {"call": "admm_lasso(np.eye(2), np.array([3., .5]), 1., 2., 2)", "expect": "(np.array([1., 1/18]), np.array([1., 0.]))", "tol": 1e-9},
+            {"call": "admm_lasso(np.array([[1., 2.], [0., 1.], [1., -1.]]), np.array([1., 2., .5]), 0.4, 1.5, 3)", "expect": "(np.array([0.273854533772, 0.460183771539]), np.array([0.273854533772, 0.460183771539]))", "tol": 1e-9, "hidden": True},
+            {"call": "admm_lasso(np.eye(3), np.array([3., -.5, -2.]), 1., 1., 300)[1]", "expect": "np.array([2., 0., -1.])", "tol": 1e-8, "hidden": True},
+            {"call": "_admm_kkt()", "expect": "[True, True]", "hidden": True},
+            {"call": "_admm_zero()", "expect": "True", "hidden": True},
+        ],
+        "answer": r"""**Why split.** The lasso mixes a smooth quadratic with a nonsmooth separable term. ADMM gives each its own copy of the variable and alternates: a ridge-like linear solve for $\beta$ (the quadratic sees $\tfrac\rho2\|\beta - \alpha + w\|^2$), a prox step (soft-thresholding at $\lambda/\rho$) for $\alpha$, and a dual update $w \mathrel{+}= \beta - \alpha$ that accumulates the constraint violation. In the scaled form $w = u/\rho$ is the scaled multiplier.
+
+**Cost.** One Cholesky of $X^\top X + \rho I$ ($O(np^2 + p^3)$, or $O(n^2p)$ via the Woodbury identity when $p \gg n$), then two triangular solves plus $O(p)$ per iteration.
+
+**Convergence.** For closed convex $f, g$ and any $\rho > 0$, ADMM converges (residuals $\beta - \alpha \to 0$, objective to $F^*$) at an $O(1/k)$ ergodic rate. It reaches modest accuracy in tens of iterations but high accuracy slowly. $\rho$ trades primal against dual residual; adaptive rules raise $\rho$ when $\|\beta - \alpha\|$ dominates and lower it when $\rho\|\alpha_k - \alpha_{k-1}\|$ dominates (rescale $w$ when $\rho$ changes).
+
+**Certificates.** At convergence $\alpha$ satisfies the lasso KKT conditions; $\alpha$ is exactly sparse while $\beta$ is only approximately so, which is why you report $\alpha$.
+
+**Why ADMM rather than ISTA.** ADMM shines when the split decouples hard structure: generalized lasso / total variation ($\|D\beta\|_1$, whose prox is not closed-form), consensus over data shards (each worker solves its own subproblem, then averaging), and constraints handled through cheap projections.
+
+**Pitfalls:**
+- The threshold is $\lambda/\rho$, not $\lambda$ (only equal when $\rho = 1$).
+- Use $\alpha_{k-1} - w_{k-1}$ in the $\beta$ step and $\beta_k + w_{k-1}$ in the $\alpha$ step.
+- Refactorizing every iteration wastes $O(p^3)$ per step.""",
+        "links": [
+            {"label": "CMU 10-725 ADMM lecture", "url": "https://www.stat.cmu.edu/~ryantibs/convexopt/lectures/admm.pdf"},
+            {"label": "Boyd et al. 2011, ADMM monograph", "url": "https://stanford.edu/~boyd/papers/admm_distr_stats.html"},
+        ],
+    },
+    {
+        "id": "opt-water-filling",
+        "type": "code",
+        "track": "optimization",
+        "concept": "Duality, KKT & LP",
+        "title": "Water-filling from the KKT conditions",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://web.stanford.edu/~boyd/cvxbook/",
+        "prompt": r"""Allocate a total budget $P > 0$ across $n$ channels with noise levels $\alpha_i > 0$:
+$$\max_x\ \sum_{i=1}^n \log(\alpha_i + x_i)\quad\text{s.t.}\quad x \ge 0,\ \ \textstyle\sum_i x_i = P .$$
+
+Implement `water_fill(alpha, P) -> (x, level)` returning the optimal allocation (float array, shape `(n,)`) and the water level $w$ such that $x_i = \max(0,\ w - \alpha_i)$.
+
+- Derive the form of the solution from the KKT conditions, then compute $w$ **exactly** (sort-based, $O(n\log n)$); do not call a generic solver.
+- `alpha` is a 1-D array (any order).
+
+**Example**
+```
+water_fill(np.array([0.5, 1., 2.]), 1.)  ->  (array([0.75, 0.25, 0.  ]), 1.25)
+water_fill(np.array([0.5, 1., 2.]), 3.)  ->  (array([1.6667, 1.1667, 0.1667]), 2.1667)
+```""",
+        "starter": "def water_fill(alpha, P):\n    import numpy as np\n    pass\n",
+        "solution": '''def water_fill(alpha, P):
+    import numpy as np
+    a = np.asarray(alpha, dtype=float)
+    s = np.sort(a)
+    n = len(s)
+    csum = np.cumsum(s)
+    level = None
+    for k in range(1, n + 1):
+        w = (P + csum[k - 1]) / k
+        if w > s[k - 1] and (k == n or w <= s[k]):
+            level = w
+            break
+    x = np.maximum(level - a, 0.0)
+    return x, float(level)
+''',
+        "setup": '''
+def _wf_bisect(a, P):
+    lo, hi = a.min(), a.max() + P
+    for _ in range(200):
+        m = (lo + hi) / 2
+        if np.maximum(m - a, 0).sum() > P:
+            hi = m
+        else:
+            lo = m
+    return lo
+
+def _wf_rand():
+    ok = True
+    for _ in range(20):
+        a = np.random.rand(7) * 3 + 0.1
+        P = np.random.rand() * 4 + 0.05
+        x, w = water_fill(a, P)
+        nu = 1.0 / w
+        lam = nu - 1.0 / (a + x)
+        ok = ok and abs(x.sum() - P) < 1e-9 and np.all(x >= 0) and abs(w - _wf_bisect(a, P)) < 1e-9
+        ok = ok and np.all(lam >= -1e-12) and np.all(np.abs(lam * x) < 1e-12)
+    return bool(ok)
+
+def _wf_better():
+    a = np.random.rand(6) + 0.2
+    P = 2.0
+    x, _ = water_fill(a, P)
+    obj = lambda z: np.sum(np.log(a + z))
+    Z = np.random.dirichlet(np.ones(6), size=3000) * P
+    return bool(np.all([obj(z) <= obj(x) + 1e-12 for z in Z]))
+''',
+        "tests": [
+            {"call": "water_fill(np.array([0.5, 1., 2.]), 1.)", "expect": "(np.array([0.75, 0.25, 0.]), 1.25)", "tol": 1e-12},
+            {"call": "water_fill(np.array([0.5, 1., 2.]), 3.)", "expect": "(np.array([5/3, 7/6, 1/6]), 13/6)", "tol": 1e-12},
+            {"call": "water_fill(np.array([2., 0.3, 1.1, 0.8]), 0.9)", "expect": "(np.array([0., 0.7, 0., 0.2]), 1.0)", "tol": 1e-12, "hidden": True},
+            {"call": "water_fill(np.array([1., 1.]), 2.)", "expect": "(np.array([1., 1.]), 2.0)", "tol": 1e-12, "hidden": True},
+            {"call": "water_fill(np.array([3.]), 2.)", "expect": "(np.array([2.]), 5.0)", "tol": 1e-12, "hidden": True},
+            {"call": "_wf_rand()", "expect": "True", "hidden": True},
+            {"call": "_wf_better()", "expect": "True", "hidden": True},
+        ],
+        "answer": r"""**KKT.** Minimize $-\sum\log(\alpha_i + x_i)$ with multipliers $\lambda \ge 0$ for $x \ge 0$ and $\nu$ for the budget:
+- stationarity: $-\frac{1}{\alpha_i + x_i} - \lambda_i + \nu = 0$;
+- complementary slackness: $\lambda_ix_i = 0$.
+
+If $x_i > 0$ then $\lambda_i = 0$ and $x_i = 1/\nu - \alpha_i$. If $x_i = 0$ then $\lambda_i = \nu - 1/\alpha_i \ge 0$, i.e. $\alpha_i \ge 1/\nu$. So $x_i = \max(0, w - \alpha_i)$ with water level $w = 1/\nu$: pour $P$ units of water over a floor of heights $\alpha_i$.
+
+**Finding $w$.** $\sum_i\max(0, w - \alpha_i)$ is increasing and piecewise linear in $w$. Sort $\alpha$ ascending; if the $k$ lowest channels are active, $w = (P + \sum_{i\le k}\alpha_i)/k$, valid when $\alpha_{(k)} < w \le \alpha_{(k+1)}$. Scanning $k$ upward, the lower bound holds automatically, so the first $k$ that passes the upper check is the answer. Cost $O(n\log n)$; bisection on $w$ also works.
+
+**Reading the duals.** $\nu = 1/w$ is the marginal value of budget: $dp^*/dP = \nu$. Channels with noise above the level get nothing.
+
+**Same pattern elsewhere:** simplex projection ($x_i = \max(0, v_i - \theta)$), sparsemax, optimal bit allocation, and reverse water-filling in rate-distortion. It is the canonical example of solving a problem by guessing the active set from KKT and fixing one scalar dual variable.
+
+**Pitfalls:** taking cumulative sums of the unsorted `alpha`; forgetting to clip negative allocations; off-by-one in $k$ (ties $w = \alpha_{(k+1)}$ give $x = 0$ either way).""",
+        "links": [{"label": "Boyd & Vandenberghe, Convex Optimization (Sec. 5.5.3)", "url": "https://web.stanford.edu/~boyd/cvxbook/"}],
+    },
+    {
+        "id": "opt-gda-extragradient",
+        "type": "code",
+        "track": "optimization",
+        "concept": "Minimax & bilevel",
+        "title": "GDA vs extragradient vs optimism on a bilinear game",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/1901.08511",
+        "prompt": r"""Saddle-point problem $\min_x\max_y f(x, y) = x^\top Ay$, with $\nabla_xf = Ay$ and $\nabla_yf = A^\top x$; the unique saddle point is $(0, 0)$ when $A$ is square and invertible.
+
+Implement `minimax_iterates(A, x0, y0, lr, n, method) -> ndarray of shape (n+1, m+k)`, whose row $t$ is the concatenation $[x_t, y_t]$ ($x \in \mathbb R^m$, $y \in \mathbb R^k$), for step $\eta$ = `lr`:
+- `"gda"` (simultaneous): $x^+ = x - \eta Ay$, $y^+ = y + \eta A^\top x$.
+- `"alt"` (alternating): $x^+ = x - \eta Ay$, then $y^+ = y + \eta A^\top x^+$.
+- `"eg"` (extragradient): $\hat x = x - \eta Ay$, $\hat y = y + \eta A^\top x$; then $x^+ = x - \eta A\hat y$, $y^+ = y + \eta A^\top\hat x$.
+- `"ogda"` (optimistic): $x^+ = x - 2\eta Ay_t + \eta Ay_{t-1}$, $y^+ = y + 2\eta A^\top x_t - \eta A^\top x_{t-1}$, with $(x_{-1}, y_{-1}) = (x_0, y_0)$.
+- any other `method` raises `ValueError`.
+
+**Example** with `A=[[1.]]`, `x0=[1.]`, `y0=[0.]`, `lr=0.5`, `n=2`:
+```
+gda  -> [[1, 0], [1, 0.5],  [0.75, 1.0]]      # |z|^2: 1 -> 1.25 -> 1.5625
+eg   -> [[1, 0], [0.75, 0.5], [0.3125, 0.75]] # |z|^2: 1 -> 0.8125 -> 0.6602
+```""",
+        "starter": "def minimax_iterates(A, x0, y0, lr, n, method):\n    import numpy as np\n    pass\n",
+        "solution": '''def minimax_iterates(A, x0, y0, lr, n, method):
+    import numpy as np
+    if method not in ("gda", "alt", "eg", "ogda"):
+        raise ValueError(method)
+    A = np.asarray(A, dtype=float)
+    x = np.array(x0, dtype=float)
+    y = np.array(y0, dtype=float)
+    xp, yp = x.copy(), y.copy()
+    out = [np.concatenate([x, y])]
+    for _ in range(n):
+        if method == "gda":
+            xn, yn = x - lr * (A @ y), y + lr * (A.T @ x)
+        elif method == "alt":
+            xn = x - lr * (A @ y)
+            yn = y + lr * (A.T @ xn)
+        elif method == "eg":
+            xh, yh = x - lr * (A @ y), y + lr * (A.T @ x)
+            xn, yn = x - lr * (A @ yh), y + lr * (A.T @ xh)
+        else:
+            xn = x - 2 * lr * (A @ y) + lr * (A @ yp)
+            yn = y + 2 * lr * (A.T @ x) - lr * (A.T @ xp)
+        xp, yp = x, y
+        x, y = xn, yn
+        out.append(np.concatenate([x, y]))
+    return np.array(out)
+''',
+        "setup": _RAISES + '''
+def _mm_norms(method, lr=0.2, n=1500):
+    A = np.array([[1., 0.5], [0., 1.]])
+    Z = minimax_iterates(A, np.array([1., 0.]), np.array([0., 1.]), lr, n, method)
+    return np.linalg.norm(Z, axis=1)
+
+def _mm_gda_growth():
+    Z = minimax_iterates(np.array([[2.]]), np.array([1.]), np.array([1.]), 0.3, 10, "gda")
+    r = np.linalg.norm(Z, axis=1)
+    return bool(np.allclose(r[1:] / r[:-1], np.sqrt(1 + 0.36)))
+
+def _mm_compare():
+    g, a, e, o = (_mm_norms(m) for m in ("gda", "alt", "eg", "ogda"))
+    return [bool(g[-1] > 50), bool(0.2 < a[-1] < 5 and a.max() < 10), bool(e[-1] < 1e-3), bool(o[-1] < 1e-3)]
+''',
+        "tests": [
+            {"call": "minimax_iterates([[1.]], [1.], [0.], 0.5, 2, 'gda')", "expect": "np.array([[1., 0.], [1., 0.5], [0.75, 1.]])"},
+            {"call": "minimax_iterates([[1.]], [1.], [0.], 0.5, 2, 'eg')", "expect": "np.array([[1., 0.], [0.75, 0.5], [0.3125, 0.75]])"},
+            {"call": "minimax_iterates([[1.]], [1.], [0.], 0.5, 2, 'alt')", "expect": "np.array([[1., 0.], [1., 0.5], [0.75, 0.875]])", "hidden": True},
+            {"call": "minimax_iterates([[1.]], [1.], [0.], 0.5, 2, 'ogda')", "expect": "np.array([[1., 0.], [1., 0.5], [0.5, 1.]])", "hidden": True},
+            {"call": "minimax_iterates(np.array([[1., 2.], [0., 1.]]), np.array([1., 0.]), np.array([0., 1.]), 0.2, 3, 'eg')[-1]", "expect": "np.array([-0.527616, -0.71712, -0.02144, 0.662784])", "tol": 1e-9, "hidden": True},
+            {"call": "minimax_iterates(np.array([[1., 2.], [0., 1.]]), np.array([1., 0.]), np.array([0., 1.]), 0.2, 3, 'ogda')[-1]", "expect": "np.array([-0.816, -0.84, 0.04, 0.816])", "tol": 1e-9, "hidden": True},
+            {"call": "_mm_gda_growth()", "expect": "True", "hidden": True},
+            {"call": "_mm_compare()", "expect": "[True, True, True, True]", "hidden": True},
+            {"call": "_raises(lambda: minimax_iterates([[1.]], [1.], [0.], 0.1, 2, 'adam'), ValueError)", "expect": "True", "hidden": True},
+        ],
+        "answer": r"""**The vector field rotates.** Stack $z = (x, y)$; the update direction is $F(z) = (Ay, -A^\top x)$, i.e. $z^+ = z - \eta Jz$ with $J = \begin{psmallmatrix}0 & A\\ -A^\top & 0\end{psmallmatrix}$, which is skew-symmetric. Its eigenvalues are $\pm i\sigma_j(A)$: pure rotation, no contraction.
+
+**GDA diverges.** $I - \eta J$ has eigenvalues $1 \mp i\eta\sigma_j$ of modulus $\sqrt{1 + \eta^2\sigma_j^2} > 1$, so $\|z\|$ grows geometrically for every step size (hidden test: ratio exactly $\sqrt{1 + 0.36}$). Alternating updates are a symplectic-like map: they cycle on a bounded orbit but do not converge.
+
+**Extragradient converges.** $z^+ = z - \eta J(z - \eta Jz) = (I - \eta J + \eta^2J^2)z$. Since $J^2 = -\mathrm{diag}(AA^\top, A^\top A)$, the eigenvalues are $1 - \eta^2\sigma^2 \mp i\eta\sigma$ with modulus$^2$ $= 1 - \eta^2\sigma^2 + \eta^4\sigma^4 < 1$ for $\eta\sigma < 1$: linear convergence. The look-ahead approximates the implicit proximal-point step $z^+ = (I + \eta J)^{-1}z$, which is always contractive.
+
+**Optimism** (OGDA) reuses the previous gradient as the look-ahead, $z^+ = z - 2\eta Jz_t + \eta Jz_{t-1}$: one gradient per step instead of two, same qualitative fix (Daskalakis et al. 2018; Mokhtari et al. 2020 analyze both as approximate proximal point).
+
+**Why ML cares.** GAN training, adversarial training, robust optimization and Lagrangian methods are min-max problems; rotational dynamics, not just curvature, cause cycling. Practical remedies: optimistic Adam, extragradient, two-timescale step sizes, consensus or gradient-penalty regularization, and iterate averaging (alternating GDA's orbit stays bounded, so its time-average converges to the saddle on bilinear games; simultaneous GDA diverges, so its average does not).
+
+**Pitfalls:** EG must evaluate the second gradient at the look-ahead point but step from the **original** $z$; OGDA needs $z_{-1} = z_0$.""",
+        "links": [
+            {"label": "Mokhtari et al. 2019 (EG and OGDA as proximal point)", "url": "https://arxiv.org/abs/1901.08511"},
+            {"label": "Daskalakis et al. 2017 (Training GANs with Optimism)", "url": "https://arxiv.org/abs/1711.00141"},
+        ],
+    },
+    {
+        "id": "opt-sinkhorn",
+        "type": "code",
+        "track": "optimization",
+        "concept": "Duality, KKT & LP",
+        "title": "Entropic optimal transport by Sinkhorn iterations (log domain)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/1306.0895",
+        "prompt": r"""Entropy-regularized optimal transport between histograms $a \in \Delta_n$ and $b \in \Delta_m$ with cost $C \in \mathbb R^{n\times m}$:
+$$\min_{P \ge 0}\ \langle C, P\rangle - \varepsilon H(P)\quad\text{s.t.}\quad P\mathbf 1 = a,\ P^\top\mathbf 1 = b,\qquad H(P) = -\textstyle\sum_{ij}P_{ij}(\log P_{ij} - 1).$$
+The solution has the form $P = \mathrm{diag}(u)\,K\,\mathrm{diag}(v)$ with $K = e^{-C/\varepsilon}$.
+
+Implement `sinkhorn(C, a, b, eps, n_iter) -> P` starting from $u = v = \mathbf 1$ and repeating `n_iter` times, **in this order**:
+$$u \leftarrow a \oslash (Kv),\qquad v \leftarrow b \oslash (K^\top u).$$
+- It must stay finite and accurate for small `eps` (e.g. `1e-3` with costs of order 1), where $e^{-C/\varepsilon}$ underflows. Work with $f = \varepsilon\log u$, $g = \varepsilon\log v$ and log-sum-exp.
+- `a`, `b` are strictly positive and sum to 1. Return `P` with shape `(n, m)`.
+
+**Example**
+```
+sinkhorn(np.array([[0., 1.], [1., 0.]]), np.array([.5, .5]), np.array([.5, .5]), 1.0, 1)
+  -> [[0.36552929, 0.13447071],
+      [0.13447071, 0.36552929]]
+```""",
+        "starter": "def sinkhorn(C, a, b, eps, n_iter):\n    import numpy as np\n    pass\n",
+        "solution": '''def sinkhorn(C, a, b, eps, n_iter):
+    import numpy as np
+    C = np.asarray(C, dtype=float)
+    la = np.log(np.asarray(a, dtype=float))
+    lb = np.log(np.asarray(b, dtype=float))
+    f = np.zeros(C.shape[0])
+    g = np.zeros(C.shape[1])
+
+    def lse(M, axis):
+        mx = M.max(axis=axis, keepdims=True)
+        return (mx + np.log(np.exp(M - mx).sum(axis=axis, keepdims=True))).squeeze(axis)
+
+    for _ in range(n_iter):
+        f = eps * la - eps * lse((g[None, :] - C) / eps, axis=1)
+        g = eps * lb - eps * lse((f[:, None] - C) / eps, axis=0)
+    return np.exp((f[:, None] + g[None, :] - C) / eps)
+''',
+        "setup": '''
+import itertools as _it
+_C3 = np.array([[0., 1., 2.], [1., 0., 1.], [2., 1., 0.]])
+_a3 = np.array([.2, .5, .3])
+_b3 = np.array([.4, .4, .2])
+
+def _sk_marginals():
+    P = sinkhorn(_C3, _a3, _b3, 0.5, 300)
+    P1 = sinkhorn(_C3, _a3, _b3, 0.5, 1)
+    return [bool(np.allclose(P.sum(1), _a3, atol=1e-10)), bool(np.allclose(P.sum(0), _b3, atol=1e-12)),
+            bool(np.allclose(P1.sum(0), _b3, atol=1e-12)), bool(not np.allclose(P1.sum(1), _a3, atol=1e-3))]
+
+def _sk_small_eps():
+    rng = np.random.default_rng(3)
+    X = rng.random((4, 2)); Y = rng.random((4, 2))
+    C = ((X[:, None, :] - Y[None, :, :]) ** 2).sum(-1)
+    u = np.full(4, 0.25)
+    P = sinkhorn(C, u, u, 1e-3, 3000)
+    best = min(sum(C[i, s[i]] for i in range(4)) / 4 for s in _it.permutations(range(4)))
+    return bool(np.all(np.isfinite(P)) and abs((P * C).sum() - best) < 1e-3 and np.allclose(P.sum(0), u, atol=1e-9))
+
+def _sk_shift():
+    rng = np.random.default_rng(7)
+    C = rng.random((3, 4))
+    a = np.array([.3, .3, .4]); b = np.array([.1, .2, .3, .4])
+    P1 = sinkhorn(C, a, b, 1e-3, 400)
+    P2 = sinkhorn(C + 5.0, a, b, 1e-3, 400)
+    return bool(np.all(np.isfinite(P2)) and np.allclose(P1, P2, atol=1e-8))
+''',
+        "tests": [
+            {"call": "sinkhorn(np.array([[0., 1.], [1., 0.]]), np.array([.5, .5]), np.array([.5, .5]), 1.0, 1)", "expect": "np.array([[0.365529289315, 0.134470710685], [0.134470710685, 0.365529289315]])", "tol": 1e-9},
+            {"call": "sinkhorn(_C3, _a3, _b3, 0.5, 1)", "expect": "np.array([[0.29970333615608646, 0.020756100543492147, 0.002006648676437881], [0.09206277672573787, 0.3481097486412697, 0.033654393073613495], [0.008233887118175683, 0.031134150815238223, 0.16433895824994862]])", "tol": 1e-9},
+            {"call": "sinkhorn(_C3, _a3, _b3, 0.5, 200)", "expect": "np.array([[0.19298176436332673, 0.006714864819412214, 0.0003033708172610714], [0.16747108008367748, 0.3181549981188244, 0.014373921797498109], [0.039547155552995795, 0.07513013706176336, 0.18532270738524081]])", "tol": 1e-9, "hidden": True},
+            {"call": "_sk_marginals()", "expect": "[True, True, True, True]", "hidden": True},
+            {"call": "_sk_small_eps()", "expect": "True", "hidden": True},
+            {"call": "_sk_shift()", "expect": "True", "hidden": True},
+        ],
+        "answer": r"""**Why the scaling form.** The Lagrangian of the entropic problem with duals $f, g$ is minimized at $P_{ij} = e^{(f_i + g_j - C_{ij})/\varepsilon}$, i.e. $P = \mathrm{diag}(u)K\mathrm{diag}(v)$. Sinkhorn alternately rescales rows to match $a$ and columns to match $b$: this is exact block-coordinate ascent on the (smooth, concave) dual, equivalently alternating KL (Bregman) projections onto the two marginal constraints. After each $v$-update the column sums are exact; the row error shrinks linearly.
+
+**Log domain.** $u = e^{f/\varepsilon}$ and $Kv$ underflow when $\varepsilon \ll C$. The updates become soft-min steps
+$$f_i = \varepsilon\log a_i - \varepsilon\,\mathrm{LSE}_j\big((g_j - C_{ij})/\varepsilon\big),$$
+and symmetrically for $g$; log-sum-exp with max subtraction keeps everything finite (hidden test at $\varepsilon = 10^{-3}$).
+
+**Trade-offs.**
+- Each iteration is two matrix-vector products: $O(nm)$, GPU-friendly and differentiable, versus $O(n^3\log n)$ for exact network-simplex OT.
+- $\varepsilon \to 0$ recovers the LP solution (a permutation for uniform weights, hidden test), but convergence slows like $1/\varepsilon$; $\varepsilon$-scaling (anneal) helps.
+- Large $\varepsilon$ blurs the plan toward $ab^\top$ (independent coupling).
+
+**Where it appears in ML:** Wasserstein losses, SwAV/DINOv2-style balanced cluster assignment (Sinkhorn-Knopp), balanced token-to-expert routing, OT-based domain adaptation, and differentiable sorting/matching.
+
+**Pitfalls:** updating $v$ with $K u$ instead of $K^\top u$; normalizing $P$ at the end (hides an unconverged row marginal); running in the plain domain for small $\varepsilon$.""",
+        "links": [
+            {"label": "Cuturi 2013 (Sinkhorn distances)", "url": "https://arxiv.org/abs/1306.0895"},
+            {"label": "Peyre & Cuturi, Computational Optimal Transport", "url": "https://arxiv.org/abs/1803.00567"},
+        ],
+    },
+    {
+        "id": "opt-svt-matrix-completion",
+        "type": "code",
+        "track": "optimization",
+        "concept": "Nonsmooth & proximal",
+        "title": "Singular value thresholding and soft-impute",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://www.stat.cmu.edu/~ryantibs/convexopt/homework/homework6.pdf",
+        "prompt": r"""The proximal operator of the nuclear norm $\tau\|B\|_* = \tau\sum_i\sigma_i(B)$ is singular value thresholding. Implement:
+
+1. `svt(Y, tau) -> B`: $\mathrm{prox}_{\tau\|\cdot\|_*}(Y) = U\,\mathrm{diag}\big(\max(\sigma_i - \tau, 0)\big)V^\top$ for $Y = U\Sigma V^\top$ (thin SVD).
+2. `soft_impute(Y, mask, lam, n_iter) -> B`: proximal gradient with step 1 on
+$$\min_B\ \tfrac12\|P_\Omega(B - Y)\|_F^2 + \lambda\|B\|_*,$$
+where `mask` is a boolean array (True = observed, the set $\Omega$). Start from $B = 0$ and repeat `n_iter` times:
+$$B \leftarrow \mathrm{svt}\big(P_\Omega(Y) + P_{\Omega^\perp}(B),\ \lambda\big),$$
+i.e. fill the unobserved entries with the current estimate, keep observed entries from $Y$, then shrink singular values. Values of `Y` outside the mask must not affect the result.
+
+**Example**
+```
+svt(np.array([[3., 0.], [0., 1.]]), 2.)    ->  [[1., 0.], [0., 0.]]
+svt(np.array([[2., 1.], [1., 2.], [0., 1.]]), 1.)
+  ->  [[1.03747948, 0.95389486], [0.89172984, 1.16180952], [0.24866007, 0.45657473]]
+```""",
+        "starter": "def svt(Y, tau):\n    import numpy as np\n    pass\n\n\ndef soft_impute(Y, mask, lam, n_iter):\n    import numpy as np\n    pass\n",
+        "solution": '''def svt(Y, tau):
+    import numpy as np
+    U, s, Vt = np.linalg.svd(np.asarray(Y, dtype=float), full_matrices=False)
+    return (U * np.maximum(s - tau, 0.0)) @ Vt
+
+
+def soft_impute(Y, mask, lam, n_iter):
+    import numpy as np
+    Y = np.asarray(Y, dtype=float)
+    M = np.asarray(mask, dtype=bool)
+    B = np.zeros_like(Y)
+    Yo = np.where(M, Y, 0.0)
+    for _ in range(n_iter):
+        B = svt(Yo + np.where(M, 0.0, B), lam)
+    return B
+''',
+        "setup": '''
+def _svt_prox_check():
+    Y = np.random.randn(5, 4)
+    tau = 0.8
+    B = svt(Y, tau)
+    obj = lambda Z: 0.5 * np.sum((Z - Y) ** 2) + tau * np.linalg.svd(Z, compute_uv=False).sum()
+    f0 = obj(B)
+    return bool(all(obj(B + 0.05 * np.random.randn(5, 4)) >= f0 - 1e-12 for _ in range(300)))
+
+def _si_recover():
+    rng = np.random.default_rng(0)
+    L = rng.standard_normal((30, 2)) @ rng.standard_normal((2, 20))
+    M = rng.random((30, 20)) < 0.6
+    Yn = np.where(M, L, 1e6)
+    B = soft_impute(Yn, M, 0.05, 1500)
+    rel = np.linalg.norm((B - L)[~M]) / np.linalg.norm(L[~M])
+    s = np.linalg.svd(B, compute_uv=False)
+    return [bool(rel < 0.05), bool(s[2] < 1e-6 * s[0])]
+
+def _si_fixed_point():
+    Y = np.random.randn(6, 5)
+    M = np.random.rand(6, 5) < 0.7
+    B = soft_impute(Y, M, 0.5, 800)
+    B2 = svt(np.where(M, Y, B), 0.5)
+    return bool(np.allclose(B, B2, atol=1e-8))
+''',
+        "tests": [
+            {"call": "svt(np.array([[3., 0.], [0., 1.]]), 2.)", "expect": "np.array([[1., 0.], [0., 0.]])", "tol": 1e-12},
+            {"call": "svt(np.array([[2., 1.], [1., 2.], [0., 1.]]), 1.)", "expect": "np.array([[1.0374794836959356, 0.9538948564129205], [0.8917298400464988, 1.1618095164287794], [0.24866006546568725, 0.4565747254815461]])", "tol": 1e-9},
+            {"call": "svt(np.array([[0.5, 0.], [0., -0.2]]), 1.)", "expect": "np.zeros((2, 2))", "tol": 1e-12, "hidden": True},
+            {"call": "soft_impute(np.array([[2., 1.], [1., 2.], [0., 1.]]), np.ones((3, 2), dtype=bool), 1., 1)", "expect": "np.array([[1.0374794836959356, 0.9538948564129205], [0.8917298400464988, 1.1618095164287794], [0.24866006546568725, 0.4565747254815461]])", "tol": 1e-9, "hidden": True},
+            {"call": "_svt_prox_check()", "expect": "True", "hidden": True},
+            {"call": "_si_recover()", "expect": "[True, True]", "hidden": True},
+            {"call": "_si_fixed_point()", "expect": "True", "hidden": True},
+        ],
+        "answer": r"""**Why SVT is the prox.** The nuclear norm is unitarily invariant, so the prox acts on singular values only (von Neumann's trace inequality): $\mathrm{prox}_{\tau\|\cdot\|_*}(Y) = U\,S_\tau(\Sigma)\,V^\top$, the matrix analogue of soft-thresholding. Singular values below $\tau$ become exactly zero, so the output is low rank, just as the $\ell_1$ prox gives exact zeros. (Projection onto the nuclear-norm ball is the analogue of $\ell_1$-ball projection: project $\sigma$ onto the simplex-type set.)
+
+**Soft-impute is proximal gradient.** The smooth part $\tfrac12\|P_\Omega(B - Y)\|^2$ has gradient $P_\Omega(B - Y)$ and is 1-smooth, so a unit step gives $B - P_\Omega(B - Y) = P_\Omega(Y) + P_{\Omega^\perp}(B)$, followed by the prox. The usual $O(1/k)$ rate applies; FISTA-style momentum accelerates it. The fixed point satisfies $B = \mathrm{svt}(P_\Omega Y + P_{\Omega^\perp}B, \lambda)$ (hidden test).
+
+**Why the nuclear norm.** It is the convex envelope of rank on the spectral-norm unit ball, so it is the tightest convex surrogate. With incoherent low-rank matrices and enough uniformly random observations ($\sim nr\,\mathrm{polylog}\,n$), the convex program recovers the matrix exactly (Candès-Recht).
+
+**Cost.** One SVD per iteration, $O(mn\min(m, n))$; at scale use truncated/randomized SVD (the iterate is low rank plus sparse), or switch to factored $B = UV^\top$ with ALS (nonconvex, cheaper; the recsys track has ALS). Frank-Wolfe on the nuclear-norm ball needs only the top singular pair per step.
+
+**Pitfalls:** thresholding entries instead of singular values (that is the $\ell_1$ prox); forgetting to clip at 0; letting unobserved entries of $Y$ leak in.""",
+        "links": [{"label": "CMU 10-725 Homework 6 (nuclear norm, matrix completion)", "url": "https://www.stat.cmu.edu/~ryantibs/convexopt/homework/homework6.pdf"}],
+    },
     # ------------------------------------------------------------------ recall / math / intuition
     {
         "id": "opt-smooth-strongly-convex",
@@ -2033,7 +2498,7 @@ $$\|e_k\|_A \le \min_{P_k}\max_{\lambda\in\mathrm{spec}(A)}|P_k(\lambda)|\ \|e_0
 
 **Rate.** Chebyshev polynomials give $\|e_k\|_A \le 2\big(\tfrac{\sqrt\kappa-1}{\sqrt\kappa+1}\big)^k\|e_0\|_A$, i.e. $O(\sqrt\kappa\log\frac1\epsilon)$ iterations. That matches optimally tuned momentum, with no parameters to tune.
 
-**Clustering.** A few tight clusters plus outliers converge in about (number of clusters + number of outliers) steps. Preconditioning aims for exactly that spectrum.
+**Clustering.** A few tight clusters plus outliers converge in about (number of clusters + number of outliers) steps. Preconditioning aims for exactly that spectrum. Example: $A = I + UU^\top$ with $U \in \mathbb R^{1000\times3}$ has only 4 distinct eigenvalues, so CG is exact after at most 4 iterations regardless of $n$.
 
 **Floating point.** Orthogonality is gradually lost and termination is no longer exact.
 
@@ -2231,27 +2696,148 @@ That is exactly SGD's rate: SGD is OGD on sampled losses. The strongly convex bo
             "online-to-batch: averaged iterate has excess risk ≤ E[R_T]/T = O(1/√T), recovering SGD's rate",
         ],
     },
-    # ------------------------------------------------------------------ puzzles
     {
-        "id": "opt-puzzle-gd-iterations",
-        "type": "puzzle",
+        "id": "opt-fenchel-conjugate",
+        "type": "math",
         "track": "optimization",
-        "concept": "Gradient descent & rates",
-        "title": "GD iterations for kappa = 100 and a 1e-6 reduction",
-        "difficulty": "easy",
+        "concept": "Convexity & smoothness",
+        "title": "Convex conjugates and Fenchel duality",
+        "difficulty": "hard",
         "priority": 2,
-        "prompt": r"""$f(x) = \tfrac12x^\top Ax$, where the eigenvalues of $A$ lie in $[1, 100]$ and both extremes occur. Run gradient descent with step $1/L$. What is the smallest number of iterations $k$ that guarantees $\|x_k - x^*\| \le 10^{-6}\|x_0 - x^*\|$ for **every** starting point $x_0$?""",
-        "final_answer": "1375",
-        "accept": ["1375"],
-        "answer_tol": 0.5,
-        "answer": r"""**Contraction factor.** Each eigencomponent of the error is multiplied by $1 - \lambda/L$ per step. The worst case is $\lambda = \mu = 1$, giving factor $1 - 1/\kappa = 0.99$. The $\lambda = 100$ component vanishes after one step.
+        "source": "https://www.stat.cmu.edu/~ryantibs/convexopt/homework/homework3.pdf",
+        "prompt": r"""The convex conjugate is $f^*(y) = \sup_x\ y^\top x - f(x)$.
 
-**Count.** We need $0.99^k \le 10^{-6}$:
-$$k \ge \frac{\ln 10^6}{-\ln 0.99} = \frac{13.8155}{0.0100503} = 1374.6.$$
-Check: $0.99^{1374} = 1.006\times10^{-6}$ fails, and $0.99^{1375} = 9.96\times10^{-7}$ passes. So $k = $ **1375**, roughly $\kappa\ln(1/\epsilon)$.
+(a) Compute $f^*$ for $f(x) = \tfrac12\|x\|_2^2$, for a norm $f(x) = \|x\|$, and for log-sum-exp $f(x) = \log\sum_ie^{x_i}$.
 
-**Comparison.** The optimal step $2/(L + \mu)$ contracts by $99/101$ per step and needs about 691 iterations. Polyak momentum or CG contract by $9/11$ and need about 69.""",
+(b) State the Fenchel-Young inequality, when it is tight, and what $f^{**}$ is.
+
+(c) Derive the Fenchel dual of $\min_x f(x) + g(Ax)$, and say why it is useful.""",
+        "answer": r"""**(a)**
+- $\tfrac12\|x\|^2$: the sup is at $x = y$, so $f^* = \tfrac12\|y\|^2$ (self-conjugate).
+- Norm: $\sup_x y^\top x - \|x\|$ is 0 if $\|y\|_* \le 1$ and $+\infty$ otherwise, so $f^*$ is the **indicator of the dual-norm unit ball** (e.g. $\ell_1 \leftrightarrow \ell_\infty$ ball).
+- Log-sum-exp: stationarity gives $y = \mathrm{softmax}(x)$, so $y$ must lie in the simplex, and $f^*(y) = \sum_iy_i\log y_i$ on $\Delta$ ($+\infty$ elsewhere): the **negative entropy**. Conversely $\mathrm{LSE}(x) = \max_{p\in\Delta}p^\top x + H(p)$, the variational form behind softmax and log-partition functions.
+
+**(b) Fenchel-Young:** $f(x) + f^*(y) \ge x^\top y$ for all $x, y$, with equality iff $y \in \partial f(x)$ (iff $x \in \partial f^*(y)$ for closed convex $f$). So $\nabla f^* = (\nabla f)^{-1}$: conjugation inverts gradient maps. $f^*$ is always convex and closed (a sup of affine functions), and $f^{**}$ is the closed convex hull of $f$, equal to $f$ iff $f$ is closed and convex. Also: $f$ is $\mu$-strongly convex iff $f^*$ is $1/\mu$-smooth.
+
+**(c) Fenchel dual.** Write $\min_{x,z} f(x) + g(z)$ s.t. $Ax = z$, Lagrangian $f(x) + g(z) + y^\top(z - Ax)$. Minimizing over $x$ gives $-f^*(A^\top y)$; over $z$ gives $-g^*(-y)$. Dual: $\max_y\ -f^*(A^\top y) - g^*(-y)$ (equivalently $\max_u -f^*(-A^\top u) - g^*(u)$ with $u = -y$). Strong duality holds under a relative-interior (Slater-type) condition.
+
+**Why useful:** the lasso dual becomes a projection onto $\{u : \|X^\top u\|_\infty \le \lambda\}$ (screening rules, duality-gap certificates); smooth duals of strongly convex primals enable dual (accelerated) gradient and SDCA; Moreau decomposition $v = \mathrm{prox}_f(v) + \mathrm{prox}_{f^*}(v)$; and variational forms of $f$-divergences (f-GAN) and of log-partition functions come straight from conjugates.""",
+        "key_points": [
+            "conjugate of ½||x||² is ½||y||²; conjugate of a norm is the indicator of the dual-norm unit ball",
+            "conjugate of log-sum-exp is negative entropy on the simplex (LSE(x) = max_p pᵀx + H(p))",
+            "Fenchel-Young f(x) + f*(y) ≥ xᵀy, tight iff y ∈ ∂f(x); ∇f* = (∇f)⁻¹",
+            "f* is always convex; f** = f iff f is closed convex; μ-strongly convex f ⇔ (1/μ)-smooth f*",
+            "Fenchel dual of min f(x) + g(Ax) is max −f*(Aᵀy) − g*(−y); used for lasso duals, gap certificates, SDCA, f-divergence variational forms",
+        ],
+        "links": [{"label": "CMU 10-725 Homework 3 (conjugates)", "url": "https://www.stat.cmu.edu/~ryantibs/convexopt/homework/homework3.pdf"}],
     },
+    {
+        "id": "opt-zeroth-order",
+        "type": "recall",
+        "track": "optimization",
+        "concept": "Stochastic & adaptive methods",
+        "title": "Zeroth-order optimization: two-point estimators, ES and MeZO",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/2305.17333",
+        "prompt": r"""You can only evaluate $f(x)$, not $\nabla f$ (black-box model, non-differentiable simulator, or no memory for backprop). Derive a gradient estimator from two function evaluations along a random direction. What does it estimate exactly, how does its variance scale with dimension $d$, and how does that change the iteration count versus SGD? How do evolution strategies and MeZO use it, and why can MeZO fine-tune billion-parameter LMs despite large $d$?""",
+        "answer": r"""**Estimator.** With $u \sim \mathcal N(0, I_d)$ and smoothing $\mu > 0$:
+$$\hat g = \frac{f(x + \mu u) - f(x - \mu u)}{2\mu}\,u .$$
+It is an **unbiased** estimator of $\nabla f_\mu(x)$, the gradient of the Gaussian-smoothed $f_\mu(x) = \mathbb E_u f(x + \mu u)$ (Stein's identity), and $\nabla f_\mu \to \nabla f$ as $\mu \to 0$ with bias $O(\mu)$-$O(\mu^2)$ for smooth $f$. Antithetic ($\pm u$) pairs cancel the even-order terms and lower variance.
+
+**Variance.** For small $\mu$, $\hat g \approx (u^\top\nabla f)u$, so $\mathbb E\|\hat g\|^2 \approx (d + 2)\|\nabla f\|^2$. Each step's useful signal is a 1-D projection, so the step size must shrink by $\sim d$, and iteration complexity is about **$d$ times** that of first-order methods (Nesterov & Spokoiny: e.g. $O(dL R^2/\epsilon)$ for smooth convex).
+
+**Evolution strategies** (Salimans et al. 2017): average many antithetic perturbations in parallel, often with fitness rank-shaping; communication is only scalars and seeds, so it scales across thousands of CPUs and is robust to non-smooth, long-horizon rewards.
+
+**MeZO** (Malladi et al. 2023): SPSA on LM fine-tuning with one perturbation per step. Regenerating $u$ from a random seed perturbs weights in place, so memory equals inference (no activations or optimizer state). Why it works despite $d \sim 10^9$: the slowdown is governed by the **effective rank** of the loss Hessian, not $d$; pretrained models fine-tuned with prompts have low local effective rank, so progress is much faster than the worst-case $d$ factor.
+
+**Trade-offs:** many more steps than backprop; sensitive to $\mu$ and noise in $f$; useless when $f$ is cheap to differentiate. Good for black-box attacks, RL with non-differentiable dynamics, hardware loops, memory-bound fine-tuning.""",
+        "key_points": [
+            "two-point estimator (f(x+μu) − f(x−μu))/(2μ) · u with Gaussian u",
+            "unbiased for the gradient of the Gaussian-smoothed function f_μ (bias O(μ) to f's gradient)",
+            "E||ĝ||² ≈ (d+2)||∇f||², so iteration complexity is roughly d times first-order",
+            "ES: many antithetic perturbations in parallel, only scalars/seeds communicated, robust to nonsmooth rewards",
+            "MeZO: in-place perturbation via seeds gives inference-level memory; works because rate depends on Hessian effective rank, not d",
+        ],
+        "links": [
+            {"label": "Malladi et al. 2023 (MeZO)", "url": "https://arxiv.org/abs/2305.17333"},
+            {"label": "Salimans et al. 2017 (Evolution strategies)", "url": "https://arxiv.org/abs/1703.03864"},
+        ],
+    },
+    {
+        "id": "opt-minimax-games",
+        "type": "recall",
+        "track": "optimization",
+        "concept": "Minimax & bilevel",
+        "title": "Min-max optimization: saddle points, Danskin, and why GDA cycles",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/1901.08511",
+        "prompt": r"""GANs, adversarial training and Lagrangian methods are all min-max problems $\min_x\max_y f(x, y)$. What is a saddle point and when does one exist (state the minimax theorem)? How do you get a gradient of $\phi(x) = \max_y f(x, y)$ (Danskin), and what does adversarial training do with it? Why can simultaneous gradient descent-ascent fail even on convex-concave problems, and what fixes it?""",
+        "answer": r"""**Saddle point.** $(x^*, y^*)$ with $f(x^*, y) \le f(x^*, y^*) \le f(x, y^*)$ for all $x, y$; then $\min_x\max_y f = \max_y\min_x f$. Weak duality $\max_y\min_x f \le \min_x\max_y f$ always holds.
+
+**Minimax theorem** (von Neumann, Sion). If $f$ is convex in $x$, concave in $y$, and the sets are convex with one compact, the two values are equal. Lagrangian strong duality is the special case $f = L(x, \lambda)$.
+
+**Danskin.** If $f(\cdot, y)$ is differentiable and the inner max is attained at a unique $y^*(x)$, then $\nabla\phi(x) = \nabla_xf(x, y^*(x))$: you do not differentiate through the argmax. With several maximizers, $\partial\phi$ is the convex hull of those gradients. **Adversarial training** (Madry et al.) uses exactly this: approximate $y^*$ (the perturbation) with a few PGD steps, then take a gradient step in $x$ at that point. It is only valid if the inner problem is solved well.
+
+**Why GDA fails.** On $f = xy$ the joint field is a rotation; simultaneous GDA spirals outward with factor $\sqrt{1 + \eta^2}$ per step for any $\eta$. Convex-concave is not enough; you need strong convexity-concavity or a method that handles rotation. In nonconvex-nonconcave problems GDA can also converge to points that are not local min-max, and there may be no saddle point at all (local minimax, Jin et al. 2020, is the right notion).
+
+**Fixes:**
+- Extragradient / optimistic GDA (approximate proximal point): linear convergence on bilinear games.
+- Two-timescale GDA: inner player much faster, approximating $\max_y$ (Danskin view).
+- Averaging iterates: with decaying steps on bounded convex-concave problems the ergodic average converges at $O(1/\sqrt T)$ even when the last iterate cycles.
+- Regularization: gradient penalties or consensus optimization in GANs, strongly concave inner terms (KL penalties).""",
+        "key_points": [
+            "saddle point: f(x*, y) ≤ f(x*, y*) ≤ f(x, y*); max-min ≤ min-max always (weak duality)",
+            "minimax theorem (von Neumann/Sion): convex-concave with convex sets (one compact) gives equality",
+            "Danskin: ∇φ(x) = ∇_x f(x, y*(x)) at the maximizer; adversarial training = PGD inner max then outer gradient",
+            "simultaneous GDA on bilinear f = xy rotates and diverges (|z| grows by √(1+η²)) even though f is convex-concave",
+            "fixes: extragradient/optimism (proximal-point approximation), two-timescale steps, iterate averaging, regularization",
+        ],
+        "links": [{"label": "Mokhtari et al. 2019", "url": "https://arxiv.org/abs/1901.08511"}],
+    },
+    {
+        "id": "opt-implicit-differentiation",
+        "type": "math",
+        "track": "optimization",
+        "concept": "Minimax & bilevel",
+        "title": "Differentiate through an argmin with the implicit function theorem",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://implicit-layers-tutorial.org/implicit_functions/",
+        "prompt": r"""Bilevel problem: $w^*(\lambda) = \arg\min_w g(w, \lambda)$ (training) and you want $\frac{d}{d\lambda}F(w^*(\lambda))$ (validation loss) to tune $\lambda$.
+
+(a) Using $\nabla_wg(w^*(\lambda), \lambda) = 0$, derive $\frac{dw^*}{d\lambda}$ and the hypergradient. How do you compute it with one linear solve instead of forming a Jacobian?
+
+(b) Apply it to ridge regression $g = \tfrac12\|Xw - y\|^2 + \tfrac\lambda2\|w\|^2$.
+
+(c) Compare with unrolling the inner optimizer. Where else is this trick used?""",
+        "answer": r"""**(a)** Differentiate the optimality condition in $\lambda$:
+$$\nabla^2_{ww}g\,\frac{dw^*}{d\lambda} + \nabla^2_{w\lambda}g = 0\ \Rightarrow\ \frac{dw^*}{d\lambda} = -\big[\nabla^2_{ww}g\big]^{-1}\nabla^2_{w\lambda}g,$$
+valid when the Hessian is invertible at $w^*$ (implicit function theorem). The hypergradient is
+$$\frac{dF}{d\lambda} = -\nabla_wF^\top\big[\nabla^2_{ww}g\big]^{-1}\nabla^2_{w\lambda}g\ \ (+\ \partial_\lambda F\ \text{if } F \text{ depends on } \lambda).$$
+**Adjoint trick:** solve $H v = \nabla_wF$ once (CG with Hessian-vector products), then $dF/d\lambda = -v^\top\nabla^2_{w\lambda}g$. One solve serves any number of hyperparameters; you never form $dw^*/d\lambda$.
+
+**(b) Ridge.** $\nabla_wg = X^\top(Xw - y) + \lambda w$, $H = X^\top X + \lambda I$, $\nabla^2_{w\lambda}g = w$. So
+$$\frac{dw^*}{d\lambda} = -(X^\top X + \lambda I)^{-1}w^*,$$
+which matches differentiating the closed form $w^* = (X^\top X + \lambda I)^{-1}X^\top y$ directly ($dA^{-1} = -A^{-1}\,dA\,A^{-1}$).
+
+**(c) Unrolling** backpropagates through $T$ optimizer steps: exact for the truncated procedure, but memory $O(T)$ and gradients that can explode or vanish over long horizons; truncation biases them. **Implicit** differentiation uses only the solution: $O(1)$ memory in $T$, independent of the solver, but it assumes the inner problem is solved accurately and the Hessian is well-conditioned; approximate inverses use CG or a truncated Neumann series $\sum_k(I - \eta H)^k$ (Lorraine et al. 2020, millions of hyperparameters).
+
+**Uses:** hyperparameter optimization, implicit MAML, deep equilibrium models (differentiate the fixed point $z = f(z, x)$ via $(I - \partial_zf)^{-1}$), OptNet/differentiable convex layers (differentiate the KKT system), and influence functions ($-H^{-1}\nabla\ell$).""",
+        "key_points": [
+            "differentiate ∇_w g(w*(λ), λ) = 0: dw*/dλ = −[∇²_ww g]⁻¹ ∇²_wλ g (needs invertible Hessian)",
+            "hypergradient via one adjoint solve H v = ∇_w F (CG with Hessian-vector products), then −vᵀ∇²_wλ g",
+            "ridge: dw*/dλ = −(XᵀX + λI)⁻¹ w*, consistent with differentiating the closed form",
+            "unrolling costs O(T) memory and can explode/vanish; implicit needs only the solution but assumes accurate inner solve",
+            "used in hyperparameter optimization (Neumann approximation), iMAML, DEQs, OptNet, influence functions",
+        ],
+        "links": [
+            {"label": "Deep Implicit Layers tutorial, ch. 2", "url": "https://implicit-layers-tutorial.org/implicit_functions/"},
+            {"label": "Lorraine et al. 2019 (implicit hyperparameter gradients)", "url": "https://arxiv.org/abs/1911.02590"},
+        ],
+    },
+    # ------------------------------------------------------------------ puzzles
     {
         "id": "opt-puzzle-optimal-step-rate",
         "type": "puzzle",
@@ -2364,24 +2950,27 @@ $$\mathbb E x_\infty^2 = \frac{\eta^2\sigma^2}{1 - (1 - \eta\mu)^2} = \frac{\eta
 **Interpretation.** The plateau is proportional to $\eta$ (about $\eta\sigma^2/(2\mu)$ for small $\eta$). The excess loss $\frac\mu2\mathbb E x^2 = 1/38$ never goes to 0 with a constant step. Halving $\eta$ roughly halves the floor, which is why step decay, or the LR cooldown in WSD schedules, produces a sudden loss drop. Driving it to 0 needs $\eta_t \to 0$ or iterate averaging.""",
     },
     {
-        "id": "opt-puzzle-cg-low-rank",
+        "id": "opt-puzzle-newton-divergence",
         "type": "puzzle",
         "track": "optimization",
         "concept": "Newton, quasi-Newton & CG",
-        "title": "CG iterations for identity plus rank-3",
+        "title": "When does pure Newton diverge on log(e^x + e^-x)?",
         "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""$A = I + UU^\top \in \mathbb R^{1000\times1000}$, where $U \in \mathbb R^{1000\times3}$ has full column rank and $UU^\top$ has three distinct nonzero eigenvalues. In exact arithmetic, what is the maximum number of conjugate-gradient iterations needed to solve $Ax = b$ exactly, for any $b$ and $x_0$?""",
-        "final_answer": "4",
-        "accept": ["4"],
-        "answer_tol": 0.5,
-        "answer": r"""**Spectrum of $A$.**
-- The eigenvalue 1 has multiplicity 997, from the orthogonal complement of $\mathrm{col}(U)$.
-- There are 3 more eigenvalues $1 + \sigma_i^2$ from $\mathrm{col}(U)$.
-- That makes 4 distinct eigenvalues.
+        "source": "https://web.stanford.edu/~boyd/cvxbook/",
+        "prompt": r"""Minimize the smooth, strictly convex $f(x) = \log(e^x + e^{-x})$ (minimizer $x^* = 0$) with **pure** Newton's method, step size 1 and no line search. Pure Newton converges to 0 exactly when $|x_0| < c$ and fails for $|x_0| > c$. Find $c$ to three decimal places.""",
+        "final_answer": "1.089",
+        "accept": ["1.089", "1.0887", "1.08866"],
+        "answer_tol": 0.001,
+        "answer": r"""**Newton map.** $f'(x) = \tanh x$ and $f''(x) = 1/\cosh^2x$, so
+$$x^+ = x - \frac{f'(x)}{f''(x)} = x - \sinh x\cosh x = x - \tfrac12\sinh 2x .$$
 
-**Polynomial argument.** After $k$ steps the CG error is $P_k(A)e_0$, with $P_k$ the best degree-$k$ polynomial satisfying $P_k(0) = 1$. The polynomial $\prod_{j=1}^4(1 - \lambda/\lambda_j)$ vanishes on the whole spectrum, so the error is exactly 0 after at most **4** iterations, regardless of $n = 1000$.
+**Threshold.** The map is odd, and $|x^+| < |x|$ iff $\tfrac12\sinh 2|x| - |x| < |x|$, i.e. $\sinh 2|x| < 4|x|$. With $u = 2|x|$ this is $\sinh u < 2u$, which holds for $0 < u < u^* \approx 2.17732$. So $c = u^*/2 \approx$ **1.0887**.
+- For $|x_0| < c$, $|x_k|$ decreases monotonically and near 0 $x^+ \approx -\tfrac23x^3$ (even faster than quadratic, because $f'''(0) = 0$).
+- At $|x_0| = c$ the iterates flip between $\pm c$ forever.
+- For $|x_0| > c$, $|x_k|$ grows (e.g. $x_0 = 1.1$: $-1.129, 1.234, -1.695, \dots$) and explodes.
 
-**Why it matters.** This is the reason "identity plus low rank" preconditioners, and spectra made of a few clusters, make CG extremely fast. Examples: damped Gauss-Newton with few outputs, kernel matrices with fast-decaying spectra.""",
+**Lesson.** Newton's quadratic convergence is only local. Here $f''$ decays like $4e^{-2|x|}$, so far from 0 the quadratic model is far too flat and the step overshoots. Damped Newton (backtracking) converges globally on strongly convex functions with Lipschitz Hessian, and for self-concordant functions the damped phase takes at most $(f(x_0) - f^*)/\gamma$ steps before the pure phase.""",
+        "links": [{"label": "Boyd & Vandenberghe, Ch. 9 (pure Newton exercise)", "url": "https://web.stanford.edu/~boyd/cvxbook/"}],
     },
 ]

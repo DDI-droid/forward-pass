@@ -253,34 +253,6 @@ Plug-in: $\hat p^k$ is biased because $E[\hat p^k] \ne p^k$ for $k \ge 2$ (Jense
         ],
     },
     {
-        "id": "rsn-puzzle-pass-hat-k",
-        "type": "puzzle",
-        "track": "reasoning",
-        "concept": "Evaluation",
-        "title": "pass^4 from 8 trials",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""An agent is run on one τ-bench task 8 times and succeeds 6 times. Using the unbiased estimator, what is its pass^4 on this task? Give a fraction.""",
-        "final_answer": "3/14",
-        "accept": ["3/14", "15/70", "0.2142857"],
-        "answer_tol": 1e-6,
-        "answer": r"""$\binom{6}{4}/\binom{8}{4} = 15/70 = 3/14 \approx 0.214$. Compare with the plug-in $(6/8)^4 \approx 0.316$, which overstates reliability.""",
-    },
-    {
-        "id": "rsn-puzzle-pass-at-k",
-        "type": "puzzle",
-        "track": "reasoning",
-        "concept": "Evaluation",
-        "title": "pass@5 from 10 samples",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""You draw $n=10$ samples for a coding problem and $c=3$ pass the unit tests. What is the unbiased estimate of pass@5? Give a fraction.""",
-        "final_answer": "11/12",
-        "accept": ["11/12", "0.9166667"],
-        "answer_tol": 1e-6,
-        "answer": r"""$1 - \binom{7}{5}/\binom{10}{5} = 1 - 21/252 = 1 - 1/12 = 11/12$.""",
-    },
-    {
         "id": "rsn-compositionality-gap",
         "type": "code",
         "track": "reasoning",
@@ -863,24 +835,29 @@ Why it matters for the reading list: Search-R1 trains with an **EM reward**, so 
         "title": "When does self-correction actually work?",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""Given "LLMs Cannot Self-Correct Reasoning Yet", under what conditions does iterative correction help? Connect to LLM-Modulo and interwhen.""",
-        "answer": r"""Huang et al. separate **intrinsic** self-correction (the model critiques itself with no external signal) from correction with feedback. Intrinsic correction hurts on reasoning. GPT-3.5 on CommonSenseQA fell from 75.8 to 38.1 after one round, and on GSM8K it flipped correct→incorrect (8.8%) about as often as incorrect→correct (7.6%). The model cannot judge correctness, so the feedback prompt mostly perturbs it.
+        "prompt": r"""Under what conditions does iterative self-correction actually improve an LLM's reasoning? Cover feedback from execution and tools, external critics, process-level verification during generation, and training models to self-correct. How should such methods be evaluated fairly?""",
+        "answer": r"""**Short answer:** correction helps when the signal that something is wrong comes from **outside the generator** and is informative. Intrinsic self-critique on reasoning mostly does not.
 
-Correction helps when the **signal comes from outside the generator** and is informative:
-- **Oracle or ground-truth stopping**: inflates results (GPT-3.5 GSM8K 75.9 → 84.3), not deployable.
-- **Executable feedback**: code execution and unit tests (self-debugging), calculators, search results, simulators.
-- **Sound verifiers or critics**: LLM-Modulo's generate–test–critique loop with VAL lifted Blocksworld to 82% within 15 backprompting rounds. Soundness comes from the critic, not the LLM.
-- **Process-level checks**: interwhen verifies intermediate states and injects targeted feedback. Probing showed feedback raised the probability of the correct answer, e.g. +0.33 on Maze.
-- **Trained verifiers** (PRMs) used as feedback or selectors.
-- Non-reasoning tasks (style, safety) where the model *can* evaluate its output.
+**Why intrinsic correction fails.** To review its own answer, the model must solve a verification problem with the same knowledge that produced the error, so its critique is only weakly correlated with correctness and mostly perturbs the answer. Huang et al. found reasoning accuracy often *drops* (GPT-3.5 on CommonSenseQA 75.8 → 38.1 after one round), with earlier gains traced to oracle stopping and weak baselines (see the paper card).
 
-Two fairness checks: compare against self-consistency at equal samples (debate lost to SC), and give the initial prompt the same task information as the feedback prompt (Self-Refine's gain vanished with a better initial prompt: 81.8 vs 75.1).""",
+**What works:**
+- **Execution and tool feedback:** unit tests and execution traces (Self-Debugging), search engines and code interpreters used to check claims (CRITIC). Reflexion turns such signals into verbal reflections kept in memory across attempts and reached 91% pass@1 on HumanEval vs 80% for GPT-4; because it writes its own tests, weak tests become false positives.
+- **Sound external critics:** LLM-Modulo's plan validator lifted Blocksworld to 82% within 15 backprompting rounds. Soundness comes from the critic.
+- **Process-level checks during generation:** interwhen verifies intermediate states and injects targeted feedback; in its probing study, feedback raised the probability of the correct answer by about 0.33 on Maze.
+- **Training the model to self-correct:** SFT on correction traces suffers distribution mismatch or collapses to minimal edits. SCoRe uses multi-turn online RL on the model's own attempts and improved self-correction by 15.6% on MATH and 9.1% on HumanEval (Gemini models).
+- Tasks where judging is easier than generating (style, safety, checkable constraints).
+
+**Fair evaluation:** compare with self-consistency at an equal number of samples; give the first attempt the same information as the feedback prompt; never use the gold label to decide when to stop; report correct→incorrect flips as well as fixes.""",
         "key_points": [
-            "intrinsic self-correction (no external feedback) lowers reasoning accuracy; models cannot judge their own correctness",
-            "reported gains often come from oracle labels for stopping",
-            "works with external, informative feedback: execution/tests, tools, sound verifiers (LLM-Modulo), process verifiers (interwhen)",
-            "LLM-Modulo with VAL backprompting: Blocksworld 82% within 15 rounds",
-            "fair baselines: equal-sample self-consistency and an equally informative initial prompt",
+            "intrinsic self-critique without an external signal rarely helps reasoning; the critique is weakly correlated with correctness",
+            "execution/tool feedback works: tests and execution traces (Self-Debugging), tools (CRITIC), Reflexion's verbal memory (91% HumanEval), but self-written tests can be wrong",
+            "sound external critics (LLM-Modulo, Blocksworld 82% in 15 rounds) and process-level verifiers (interwhen) give reliable feedback",
+            "self-correction can be trained: SCoRe multi-turn RL (+15.6% MATH, +9.1% HumanEval) where SFT on correction traces mismatches or collapses",
+            "fair evaluation: equal-sample self-consistency, equally informative first prompt, no oracle stopping, count flips in both directions",
+        ],
+        "links": [
+            {"label": "Reflexion (arXiv)", "url": "https://arxiv.org/abs/2303.11366"},
+            {"label": "SCoRe (arXiv)", "url": "https://arxiv.org/abs/2409.12917"},
         ],
     },
     {
@@ -991,30 +968,6 @@ Reported effect: τ²-bench telecom pass^4 went from 32% to 87.7% for Qwen3-30B 
         ],
     },
     {
-        "id": "rsn-r1-no-prm-mcts",
-        "type": "recall",
-        "track": "reasoning",
-        "concept": "Search & verifiers",
-        "title": "Why DeepSeek-R1 used rule rewards, not PRMs or MCTS",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""DeepSeek-R1 trained reasoning with GRPO and rule-based rewards. What did the authors say went wrong with process reward models and Monte Carlo Tree Search, and what conditions do they claim are sufficient for reasoning to emerge?""",
-        "answer": r"""**Rewards:** for reasoning data, R1-Zero used only rule-based **accuracy** rewards (a boxed answer checked by rules, code checked against test cases) plus a **format** reward (`<think>` tags). They deliberately avoided neural outcome or process reward models, which are "susceptible to reward hacking" in large-scale RL and add retraining cost.
-
-**PRM problems (Unsuccessful Attempts):** (1) a fine-grained "step" is hard to define in general reasoning; (2) judging whether an intermediate step is correct is hard, since automated labels are unsatisfying and manual labels do not scale; (3) a model-based PRM leads to reward hacking and complicates the pipeline. PRMs remain useful for reranking top-N or guiding search, but their benefit was limited relative to overhead in their RL.
-
-**MCTS problems:** the token-generation search space is exponentially larger than chess. Capping node expansion risks local optima. Training a fine-grained **value model** to guide search is hard, so the AlphaGo-style self-improvement loop did not iterate well. MCTS with a pre-trained value model can help at inference.
-
-**Claimed sufficient conditions:** hard reasoning questions, a **reliable verifier**, and enough RL compute on a strong base model. Smaller bases (7B dense, 16B MoE) did not show meaningful AIME gains under RL. Self-verification and reflection emerged on their own: R1-Zero's AIME pass@1 went from 15.6% to 77.9%, with responses getting longer and an "aha" rise in "wait". Open challenge: tasks without reliable verifiers (writing).""",
-        "key_points": [
-            "rule-based accuracy (answer checks, test cases) + format rewards; no neural RMs due to reward hacking",
-            "PRM issues: defining steps, labeling step correctness at scale, reward hacking/retraining cost",
-            "MCTS issues: exponential token search space, local optima from expansion caps, hard-to-train value model",
-            "key ingredients: hard problems, reliable verifier, sufficient RL compute on a strong base",
-            "R1-Zero AIME 2024 pass@1 15.6% to 77.9% with emergent longer reflective reasoning",
-        ],
-    },
-    {
         "id": "rsn-memorization-vs-reasoning",
         "type": "recall",
         "track": "reasoning",
@@ -1039,6 +992,503 @@ Reported effect: τ²-bench telecom pass^4 went from 32% to 87.7% for Qwen3-30B 
             "DeduCE: value-perturbed problems with k given steps; consistency decays 15-30% from 1 to 5 hops",
             "RE-IMAGINE: symbolic mutations across levels; ~10% drop on SampleValues, larger at Level 3",
             "blind spots: difficulty/naturalness shifts, LLM translation noise, future leakage, accuracy drops do not explain why",
+        ],
+    },
+    # ================================================================== Added in the 2026-12 quality pass
+    {
+        "id": "rsn-ms-step-labels",
+        "type": "code",
+        "track": "reasoning",
+        "concept": "Search & verifiers",
+        "title": "Monte Carlo process labels (Math-Shepherd style)",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Label the steps of one solution **without human annotators**. For each step prefix $i$ (the solution truncated after step $i$), a completer model sampled several continuations; `rollouts[i]` lists whether each continuation reached the gold answer.
+
+```python
+ms_step_labels(rollouts, agg) -> (hard, soft, first_error, score)
+```
+- `hard[i]` = 1 if **any** rollout from prefix $i$ reached the gold answer, else 0 (ints).
+- `soft[i]` = fraction of rollouts from prefix $i$ that reached it (floats).
+- `first_error` = index of the first step with `hard == 0`, or `None`.
+- `score` aggregates the **soft** labels into a solution score: `agg` is `"min"`, `"prod"` or `"last"`.
+
+Every `rollouts[i]` is non-empty; entries are bools or 0/1.
+
+**Example**
+```
+ms_step_labels([[1,1,1,1], [1,1,0,0], [1,0,0,0]], "prod")
+  -> ([1, 1, 1], [1.0, 0.5, 0.25], None, 0.125)
+```""",
+        "starter": "def ms_step_labels(rollouts, agg):\n    import numpy as np\n    pass\n",
+        "solution": r"""def ms_step_labels(rollouts, agg):
+    import numpy as np
+    soft = [float(np.mean([bool(r) for r in rs])) for rs in rollouts]
+    hard = [int(any(bool(r) for r in rs)) for rs in rollouts]
+    first_error = next((i for i, h in enumerate(hard) if h == 0), None)
+    if agg == "min":
+        score = min(soft)
+    elif agg == "prod":
+        score = float(np.prod(soft))
+    else:
+        score = soft[-1]
+    return hard, soft, first_error, float(score)
+""",
+        "tests": [
+            {"call": "ms_step_labels([[1, 1, 1, 1], [1, 1, 0, 0], [1, 0, 0, 0]], 'prod')", "expect": "([1, 1, 1], [1.0, 0.5, 0.25], None, 0.125)"},
+            {"call": "ms_step_labels([[1, 0, 1, 1, 0, 1, 0, 1], [0, 0, 0, 1, 0, 0, 0, 0], [0] * 8], 'min')", "expect": "([1, 1, 0], [0.625, 0.125, 0.0], 2, 0.0)"},
+            {"call": "[ms_step_labels([[1, 1, 1, 1], [1, 1, 0, 0], [1, 0, 0, 0]], a)[3] for a in ('min', 'prod', 'last')]", "expect": "[0.25, 0.125, 0.25]", "hidden": True},
+            {"call": "ms_step_labels([[False] * 4, [True, False, False, False]], 'last')", "expect": "([0, 1], [0.0, 0.25], 0, 0.25)", "hidden": True},
+            {"call": "ms_step_labels([[1] * 9 + [0]] * 10, 'prod')[3], ms_step_labels([[1] * 9 + [0]] * 10, 'min')[3]", "expect": "(0.9 ** 10, 0.9)", "hidden": True},
+            {"call": "ms_step_labels([[True, True]], 'min')", "expect": "([1], [1.0], None, 1.0)", "hidden": True},
+        ],
+        "answer": r"""One pass per step: the mean of the rollout outcomes is the soft label, `any` is the hard label. Labelling costs (number of steps) × N completions per solution, which dominates everything else.
+
+**What the label estimates.** Math-Shepherd (Wang et al., 2024) trains a PRM on these automatic labels instead of human ones. A soft label is a Monte Carlo estimate of the prefix's **value under the completer policy**: the probability that this completer finishes correctly from here. That is not the same as "the step is correct":
+- a strong completer can recover from a wrong step (false positive);
+- a weak completer can fail from a correct prefix (false negative);
+- hard labels become more optimistic as N grows, since one lucky rollout is enough.
+
+Math-Shepherd scored a solution by the **minimum** step score. With Mistral-7B it reported GSM8K 77.9 → 84.1 and MATH 28.6 → 33.0 from step-by-step PPO, and 89.1 / 43.5 when used as a verifier for reranking.
+
+**Aggregation trade-offs** (hidden test): the product penalizes long solutions ($0.9^{10}\approx 0.35$), min looks only at the weakest step, and last uses only the final prefix's value. Lightman et al. used the product with human labels; Snell et al. found the last-step score worked best for their PRM.
+
+**Cheaper labelling.** If values are roughly monotone along the trajectory, the first error can be located by binary search over prefixes (OmegaPRM) instead of rolling out from every step.""",
+        "source": "https://arxiv.org/abs/2312.08935",
+        "links": [{"label": "Math-Shepherd (arXiv)", "url": "https://arxiv.org/abs/2312.08935"}],
+    },
+    {
+        "id": "rsn-judge-position-consistency",
+        "type": "code",
+        "track": "reasoning",
+        "concept": "Evaluation",
+        "title": "Position-consistent pairwise LLM judging",
+        "difficulty": "easy",
+        "priority": 3,
+        "prompt": r"""An LLM judge compares answers A and B twice: once shown as (A, B) and once swapped as (B, A). Each verdict is **positional**: `"first"`, `"second"` or `"tie"`.
+
+```python
+judge_swap(pairs) -> (verdicts, consistency, first_rate, win_rate_a)
+```
+- `pairs`: list of `(v_ab, v_ba)`. Map back to answer labels: in `v_ab`, first→`"A"`, second→`"B"`; in `v_ba`, first→`"B"`, second→`"A"`; tie→`"tie"`.
+- `verdicts[i]`: the mapped label if both orders agree, else `"tie"` (conservative aggregation).
+- `consistency`: fraction of pairs whose two mapped labels agree (two ties agree).
+- `first_rate`: fraction of the **non-tie** raw judgments (over both orders) that chose `"first"`; 0.5 if there are none.
+- `win_rate_a`: (number of `"A"` verdicts + 0.5 × number of `"tie"` verdicts) / number of pairs.
+
+**Example**
+```
+judge_swap([("first","second"), ("first","first"), ("second","first"), ("tie","second")])
+  -> (["A", "tie", "B", "tie"], 0.5, 0.5714, 0.5)     # 4 of 7 non-tie judgments said "first"
+```""",
+        "starter": "def judge_swap(pairs):\n    import numpy as np\n    pass\n",
+        "solution": r"""def judge_swap(pairs):
+    m_ab = {"first": "A", "second": "B", "tie": "tie"}
+    m_ba = {"first": "B", "second": "A", "tie": "tie"}
+    verdicts, agree, firsts, nontie = [], 0, 0, 0
+    for v_ab, v_ba in pairs:
+        x, y = m_ab[v_ab], m_ba[v_ba]
+        if x == y:
+            agree += 1
+            verdicts.append(x)
+        else:
+            verdicts.append("tie")
+        for v in (v_ab, v_ba):
+            if v != "tie":
+                nontie += 1
+                firsts += v == "first"
+    n = len(pairs)
+    first_rate = firsts / nontie if nontie else 0.5
+    win_a = (verdicts.count("A") + 0.5 * verdicts.count("tie")) / n
+    return verdicts, agree / n, first_rate, win_a
+""",
+        "tests": [
+            {"call": "judge_swap([('first', 'second'), ('first', 'first'), ('second', 'first'), ('tie', 'second')])", "expect": "(['A', 'tie', 'B', 'tie'], 0.5, 4 / 7, 0.5)"},
+            {"call": "judge_swap([('second', 'first'), ('second', 'first')])", "expect": "(['B', 'B'], 1.0, 0.5, 0.0)"},
+            {"call": "judge_swap([('first', 'first')] * 5)", "expect": "(['tie'] * 5, 0.0, 1.0, 0.5)", "hidden": True},
+            {"call": "judge_swap([('tie', 'tie'), ('tie', 'tie')])", "expect": "(['tie', 'tie'], 1.0, 0.5, 0.5)", "hidden": True},
+            {"call": "judge_swap([('first', 'second'), ('first', 'second'), ('first', 'second'), ('second', 'second')])", "expect": "(['A', 'A', 'A', 'tie'], 0.75, 3 / 8, 0.875)", "hidden": True},
+        ],
+        "answer": r"""Map each verdict back to answer labels before comparing; then aggregation, consistency and the position statistic are counts. $O(n)$.
+
+**Why swap.** LLM judges have documented biases (Zheng et al., 2023, MT-bench / Chatbot Arena):
+- **Position bias:** the verdict depends on presentation order. Even GPT-4 gave the same verdict after swapping only about 65% of the time in their test, and weaker judges much less.
+- **Verbosity bias:** longer, list-padded answers get preferred.
+- **Self-enhancement:** a judge may favour its own model's outputs.
+- **Limited reasoning:** judges mis-grade maths they could solve, unless given a reference answer or asked to solve first.
+
+Strong judges still agreed with human preferences over 80% of the time, about the human–human level, which is why the method is used at all.
+
+**Mitigations.** Judge both orders and call disagreements a tie (this item), or average the two scores; few-shot examples and chain-of-thought or reference-guided grading for maths; a judge from a different model family to avoid self-preference; length-controlled win rates (regress out the length difference, as in AlpacaEval-LC); and periodic calibration against human labels, reported with an agreement statistic such as Cohen's $\kappa$.
+
+**Reading the outputs.** `consistency` is the judge's reliability on this data; `first_rate` far from 0.5 measures position bias directly; a win rate computed from only one order can swing wildly between the two orders.""",
+        "source": "https://arxiv.org/abs/2306.05685",
+        "links": [{"label": "Zheng et al. 2023 (LLM-as-a-judge)", "url": "https://arxiv.org/abs/2306.05685"}],
+    },
+    {
+        "id": "rsn-toolformer-filter",
+        "type": "code",
+        "track": "reasoning",
+        "concept": "Agents & tool use",
+        "title": "Toolformer's self-supervised tool-call filter",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Toolformer labels its own training data: it inserts a candidate API call at position $i$ of a text, executes it, and keeps the call only if it makes the following tokens easier to predict. Implement the keep/reject decision.
+
+```python
+toolformer_keep(L_none, L_call, L_result, tau) -> (keep, L_minus, L_plus)
+```
+- Each argument `L_*` is a list of per-token negative log-likelihoods for the tokens after position $i$ (all the same length $T$), computed with: no call (`L_none`), the call text but no result (`L_call`), and the call with its result (`L_result`).
+- Weights decay with distance: $\tilde w_t = \max(0,\ 1 - 0.2t)$ for $t = 0, 1, \dots$, normalized by their total over all $t \ge 0$ (which is 3), so $w = [1, .8, .6, .4, .2]/3$ and 0 after $t = 4$.
+- Weighted loss $L(z) = \sum_{t<T} w_t\,L_z[t]$. Let $L^+ = L(\text{result})$ and $L^- = \min\big(L(\text{none}), L(\text{call})\big)$.
+- Keep the call iff $L^- - L^+ \ge \tau$.
+
+**Example**
+```
+toolformer_keep([2, 1, .5, .5, .5], [1.8, 1, .5, .5, .5], [.2, .4, .5, .5, .5], 1.0)
+  -> (False, 1.06667, 0.37333)       # reduction 0.693 < 1.0
+```""",
+        "starter": "def toolformer_keep(L_none, L_call, L_result, tau):\n    import numpy as np\n    pass\n",
+        "solution": r"""def toolformer_keep(L_none, L_call, L_result, tau):
+    import numpy as np
+    def wloss(L):
+        L = np.asarray(L, dtype=float)
+        w = np.maximum(0.0, 1.0 - 0.2 * np.arange(len(L))) / 3.0
+        return float(w @ L)
+    L_plus = wloss(L_result)
+    L_minus = min(wloss(L_none), wloss(L_call))
+    return bool(L_minus - L_plus >= tau), L_minus, L_plus
+""",
+        "tests": [
+            {"call": "toolformer_keep([2, 1, .5, .5, .5], [1.8, 1, .5, .5, .5], [.2, .4, .5, .5, .5], 1.0)", "expect": "(False, 3.2 / 3, 1.12 / 3)"},
+            {"call": "toolformer_keep([2, 1, .5, .5, .5], [1.8, 1, .5, .5, .5], [.2, .4, .5, .5, .5], 0.5)", "expect": "(True, 3.2 / 3, 1.12 / 3)"},
+            {"call": "toolformer_keep([3, 3], [1, 1], [1, 1], 0.5)", "expect": "(False, 0.6, 0.6)", "hidden": True},
+            {"call": "toolformer_keep([1] * 7, [1] * 7, [1] * 5 + [0, 0], 0.1)", "expect": "(False, 1.0, 1.0)", "hidden": True},
+            {"call": "toolformer_keep([1.5], [1.5], [0.], 0.45)", "expect": "(True, 0.5, 0.0)", "hidden": True},
+            {"call": "toolformer_keep([1, 1, 1], [2, 2, 2], [0, 0, 0], 0.75)", "expect": "(True, 0.8, 0.0)", "hidden": True},
+        ],
+        "answer": r"""Build the decaying weights, take three weighted sums, and compare. $O(T)$.
+
+**Why compare against the best of "no call" and "call without result".** If writing the call text alone already lowers the loss (the call acts like a hint or a topic marker), the *result* is not what helps, and training on it would teach the model to emit pointless calls (hidden test). The decaying weights focus credit on the tokens right after the call, where the result should matter.
+
+**The pipeline** (Schick et al., 2023, on GPT-J): (1) prompt the model with a few demonstrations to propose API calls at positions where it assigns high probability to starting a call; (2) execute them (question answering, Wikipedia search, calculator, calendar, machine translation); (3) keep calls that pass this filter; (4) fine-tune the same model on the text with the surviving calls inserted. Because the data is the model's own pretraining text, it learns *when* a tool helps without losing language-modelling ability, and without human tool-use labels.
+
+**Limits.** Calls are independent (no chaining or interactive search), the filter only sees next-token loss, and most sampled calls are discarded. Modern function calling instead trains on structured tool-call traces (often from stronger models) and RL with task rewards, but the idea of keeping a call only when its result helps survives in many data pipelines.""",
+        "source": "https://arxiv.org/abs/2302.04761",
+        "links": [{"label": "Toolformer (arXiv)", "url": "https://arxiv.org/abs/2302.04761"}],
+    },
+    {
+        "id": "rsn-why-cot-works",
+        "type": "intuition",
+        "track": "reasoning",
+        "concept": "Chain of thought",
+        "title": "Why do intermediate tokens help a fixed-depth transformer?",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""A transformer with a fixed number of layers must output the answer to a long multi-step problem (iterated composition, multi-digit arithmetic) as its very next token, and it fails. Propose a change at inference time that lets the same weights solve it, explain *why* it works in terms of computation, and say what evidence separates "the steps do useful work" from "the model just gets more tokens". Where does the idea not help?""",
+        "answer": r"""**Idea: let the model write intermediate steps (chain of thought).** Each generated token costs one forward pass of fixed depth, and the next pass can read it back. Emitting $T$ tokens therefore turns a constant-depth circuit into a recurrence with $T$ serial steps: the scratchpad is working memory, and generation is a loop.
+
+**Theory.**
+- Without CoT, constant-depth transformers with bounded precision sit in shallow parallel circuit classes (TC$^0$; AC$^0$ with constant-bit precision), so inherently serial problems are out of reach unless the model grows with the input (Li et al., 2024; Feng et al., 2023 for arithmetic and equation solving).
+- With $T$ CoT steps, a constant-depth transformer can simulate any boolean circuit of size $T$ (Li et al., 2024). Merrill & Sabharwal (2024) show the power depends on the number of steps: a linear number reaches all regular languages, a polynomial number gives exactly P.
+
+**Evidence that the content matters, not the token count.** Wei et al. (2022) ablated CoT: writing only the equation, emitting dots of the same length as the reasoning (extra compute, no content), or giving the reasoning *after* the answer all failed to recover CoT's gain. Filler tokens can help only in narrow settings with specially designed training (Pfau et al., 2024). Gains also appeared only at large scale, consistent with the model needing to produce correct steps.
+
+**Where it does not help.** A meta-analysis plus 20 datasets and 14 models (Sprague et al., 2024) found the gains concentrate on maths and symbolic logic; on MMLU, CoT barely helps unless the question or answer contains "=". Much of the gain is symbolic execution, which a real solver or interpreter does better. And the stated steps need not be the computation the model actually uses (faithfulness).""",
+        "key_points": [
+            "each emitted token adds one more serial forward pass; CoT turns fixed depth into a recurrence with T steps",
+            "without CoT, bounded-precision constant-depth transformers are limited to shallow circuit classes (TC0 / AC0), so serial problems fail",
+            "with T CoT steps they can simulate size-T circuits; linear steps give regular languages, polynomial steps give P",
+            "ablations: equation-only, length-matched dots and reasoning-after-answer do not recover CoT gains; filler tokens help only with special training",
+            "gains concentrate on math/symbolic tasks (little on MMLU without '='); a symbolic solver does better",
+        ],
+        "source": "https://arxiv.org/abs/2402.12875",
+        "links": [
+            {"label": "Li et al. 2024 (CoT and serial problems)", "url": "https://arxiv.org/abs/2402.12875"},
+            {"label": "Sprague et al. 2024 (To CoT or not to CoT)", "url": "https://arxiv.org/abs/2409.12183"},
+        ],
+    },
+    {
+        "id": "rsn-cot-prompting-variants",
+        "type": "recall",
+        "track": "reasoning",
+        "concept": "Chain of thought",
+        "title": "Zero-shot CoT, least-to-most and program-aided reasoning",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Compare few-shot chain of thought, zero-shot CoT ("Let's think step by step"), least-to-most prompting, and program-aided reasoning (PAL). What failure does each address, how does each work, and what evidence supports it?""",
+        "answer": r"""**Few-shot CoT** (Wei et al., 2022): exemplars with worked reasoning before the answer. Gains emerge only in large models.
+
+**Zero-shot CoT** (Kojima et al., 2022): no exemplars. Stage 1 appends "Let's think step by step" to extract reasoning; stage 2 appends an answer trigger to extract a clean final answer. With text-davinci-002 it lifted MultiArith from 17.7% to 78.7% and GSM8K from 10.4% to 40.7%. Few-shot CoT remained better, and the effect again needs scale. Addresses: no task-specific demonstrations.
+
+**Least-to-most** (Zhou et al., 2023): stage 1 decomposes the problem into simpler subproblems; stage 2 solves them in order, feeding earlier answers forward. Addresses **easy-to-hard generalization**: CoT exemplars cannot show solutions longer than themselves. On SCAN's length split it reached about 99.7% accuracy where CoT got about 16%.
+
+**PAL / program of thought** (Gao et al., 2023): the model writes a Python program and an interpreter executes it. It separates *planning* (the LM) from *execution* (exact arithmetic). It beat CoT on GSM8K (72.0% with Codex vs 56.9% for PaLM-540B CoT) and held up much better on GSM-Hard, where numbers are replaced by large values (about 61% vs about 20%). Having the LM produce the answer without running the code removes most of the gain, so the interpreter, not the code format, is the cause.
+
+**Pattern.** All four make the decomposition explicit; they differ in who executes it (the LM, the LM step by step, or a tool). Their errors differ too: CoT fails on execution slips, least-to-most on bad decompositions, PAL on wrong programs. Sampling and voting (self-consistency) stack on top of any of them.""",
+        "key_points": [
+            "few-shot CoT: worked exemplars; emergent with scale",
+            "zero-shot CoT: 'Let's think step by step' plus an answer-extraction stage; MultiArith 17.7 -> 78.7, GSM8K 10.4 -> 40.7 (text-davinci-002)",
+            "least-to-most: decompose then solve subproblems sequentially; easy-to-hard generalization (SCAN length split ~99.7% vs ~16% CoT)",
+            "PAL: LM writes a program, interpreter executes; GSM8K 72.0 vs 56.9 CoT; robust on GSM-Hard; gain comes from execution",
+        ],
+        "source": "https://arxiv.org/abs/2211.10435",
+        "links": [
+            {"label": "Kojima et al. 2022 (zero-shot CoT)", "url": "https://arxiv.org/abs/2205.11916"},
+            {"label": "Zhou et al. 2022 (least-to-most)", "url": "https://arxiv.org/abs/2205.10625"},
+            {"label": "Gao et al. 2022 (PAL)", "url": "https://arxiv.org/abs/2211.10435"},
+        ],
+    },
+    {
+        "id": "rsn-coverage-scaling",
+        "type": "recall",
+        "track": "reasoning",
+        "concept": "Test-time compute",
+        "title": "Repeated sampling: coverage scaling and the verification gap",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""How does coverage (the fraction of problems solved by at least one of $k$ samples) scale with $k$, and why does that gain turn into accuracy in some domains but not others? Discuss "Large Language Monkeys" and what it implies for choosing between one strong model and many samples of a cheaper one.""",
+        "answer": r"""**Coverage scales smoothly.** Brown et al. (2024) found coverage grows roughly log-linearly with the number of samples over four orders of magnitude, well fit by an exponentiated power law $c(k)\approx\exp(a k^{b})$. On SWE-bench Lite, DeepSeek-Coder-V2-Instruct went from 15.9% of issues solved with one sample to 56% with 250 samples, above the then single-sample state of the art of 43%.
+
+**Why it is log-linear.** Per-problem success is $1-(1-p_i)^k$. Easy problems saturate quickly; the curve's tail is set by the distribution of small $p_i$, so each 10× in samples picks up the next band of hard problems.
+
+**The verification gap.** Coverage is not accuracy; you still have to pick the right sample.
+- With an **automatic verifier** (unit tests, proof checkers), coverage converts into accuracy directly.
+- Without one, **majority voting and reward models plateau** after a few hundred samples while coverage keeps climbing: voting picks the mode, which stays wrong when the correct answer is rare, and learned verifiers fail to find needles.
+- Imperfect verifiers cap the gain: flaky or weak tests create false positives and false negatives.
+
+**Implications.**
+- Under a cost budget, several samples from a cheaper model can beat one sample from a stronger model when a verifier exists.
+- Report pass@k with the unbiased estimator, and separate coverage from selection accuracy.
+- Investing in verifiers (tests, formal checkers, better PRMs) is how sampling compute pays off.""",
+        "key_points": [
+            "coverage grows roughly log-linearly with samples over four orders of magnitude; fit by an exponentiated power law",
+            "SWE-bench Lite: DeepSeek-Coder-V2 15.9% with 1 sample -> 56% with 250 (single-sample SOTA 43%)",
+            "coverage becomes accuracy only with an automatic verifier; majority vote and reward models plateau after a few hundred samples",
+            "log-linear shape comes from the spread of per-problem success rates: 1 - (1 - p_i)^k",
+            "many cheap samples plus a verifier can beat one expensive sample; invest in verifiers",
+        ],
+        "source": "https://arxiv.org/abs/2407.21787",
+        "links": [{"label": "Brown et al. 2024 (Large Language Monkeys)", "url": "https://arxiv.org/abs/2407.21787"}],
+    },
+    {
+        "id": "rsn-compute-optimal-ttc",
+        "type": "recall",
+        "track": "reasoning",
+        "concept": "Test-time compute",
+        "title": "Compute-optimal test-time scaling (Snell et al.)",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""Snell et al. (2024) asked how best to spend a fixed test-time budget. What two mechanisms did they compare, how did they condition on question difficulty, what did they find about beam search vs best-of-N and about sequential revisions vs parallel samples, and when does test-time compute substitute for a larger model?""",
+        "answer": r"""**Two mechanisms.** (1) **Search against a verifier:** best-of-N, beam search and lookahead search guided by a dense process reward model. (2) **Changing the proposal distribution:** a model fine-tuned to **revise** its previous answers sequentially.
+
+**Difficulty.** Questions are binned by difficulty, estimated from the model's own success rate on many samples (oracle) or from the PRM's average score (predicted, usable at test time). The best strategy is chosen per bin.
+
+**Findings.**
+- **Beam search vs best-of-N:** PRM-guided beam search helps most at low budgets and on medium-hard questions. On easy questions at high budgets it can do *worse* than best-of-N, because the stronger optimizer exploits PRM errors (repetitive or overly short solutions), a test-time form of reward over-optimization. The hardest questions barely improve with either.
+- **Revisions vs parallel:** easy questions prefer purely sequential revisions (the first answer is close; refine it); harder questions do best with a mix of parallel samples and sequential revisions.
+- **Compute-optimal allocation** (pick the strategy per difficulty bin) beat a best-of-N baseline with **more than 4× less compute**.
+
+**Substitution for parameters.** In a FLOPs-matched comparison, a smaller model with test-time compute beat a **14× larger** model on questions where the small model already had non-trivial success. It did not on the hardest questions, or when inference load is large relative to pretraining compute: there, pretraining compute is the better buy. Test-time and pretraining compute are not interchangeable one-for-one.
+
+**Takeaway for system design:** estimate difficulty cheaply, allocate adaptively, and keep the verifier's exploitability in mind when you strengthen the search.""",
+        "key_points": [
+            "two levers: search against a dense PRM verifier (best-of-N, beam, lookahead) and revising the proposal distribution (sequential revisions)",
+            "condition on difficulty bins estimated from sample success rate or predicted PRM score",
+            "beam search wins at low budgets / medium-hard questions but over-optimizes the PRM on easy questions at high budget",
+            "easy questions favour sequential revisions, hard ones a parallel/sequential mix; compute-optimal allocation >4x more efficient than best-of-N",
+            "FLOPs-matched: small model + test-time compute beats a 14x larger model only where it has non-trivial success; not on the hardest questions",
+        ],
+        "source": "https://arxiv.org/abs/2408.03314",
+        "links": [{"label": "Snell et al. 2024 (arXiv)", "url": "https://arxiv.org/abs/2408.03314"}],
+    },
+    {
+        "id": "rsn-swe-bench-eval",
+        "type": "recall",
+        "track": "reasoning",
+        "concept": "Agents & tool use",
+        "title": "Evaluating coding agents: SWE-bench, its validity, and the agent interface",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""How is SWE-bench built and scored? What validity problems did later audits find? And what did SWE-agent show about how the agent's tool interface affects results?""",
+        "answer": r"""**Construction.** Real GitHub issues paired with the pull requests that resolved them: 2,294 task instances from 12 popular Python repositories. The model gets the issue and the repository and must produce a patch.
+
+**Scoring.** The patch must apply, the tests the reference PR made pass (**FAIL_TO_PASS**) must now pass, and the existing tests (**PASS_TO_PASS**) must still pass. The metric is % resolved. Subsets: Lite (cheaper) and Verified (500 tasks screened by human annotators for well-specified issues and fair tests).
+
+**Validity problems** (SWE-Bench+ audit of SWE-agent + GPT-4's successful patches):
+- **Solution leakage:** 32.67% of "successful" patches had the fix described in the issue text or comments.
+- **Weak tests:** 31.08% passed only because the tests were too weak to check correctness.
+- Filtering these dropped the resolve rate from 12.47% to 3.97%. The same problems were reported for Lite and Verified.
+- **Contamination:** over 94% of issues predate the models' knowledge cutoffs.
+- Flaky tests add noise to both success and failure.
+
+**Agent–computer interface** (SWE-agent, Yang et al., 2024). Designing tools for the model, not reusing human shells, mattered as much as the model: a windowed file viewer instead of `cat`, search commands that cap and summarise results, an edit command that runs a linter and rejects syntactically broken edits, and collapsing old observations to save context. Removing these tools (e.g. shell-only) cost several points of resolve rate on SWE-bench Lite.
+
+**Evaluation lessons.** Report the scaffold with the model; audit passing patches, not only failing ones; use held-out or post-cutoff issues; strengthen tests; rerun flaky tests; give confidence intervals, since subsets are small.""",
+        "key_points": [
+            "SWE-bench: 2,294 real issue/PR tasks from 12 Python repos; model writes a patch for the repository",
+            "resolved = patch applies, FAIL_TO_PASS tests pass and PASS_TO_PASS tests still pass; Lite and human-screened Verified subsets",
+            "SWE-Bench+: 32.67% of successes leaked the solution in the issue, 31.08% passed weak tests; 12.47% -> 3.97% after filtering",
+            "contamination: >94% of issues predate model cutoffs; flaky tests add noise",
+            "SWE-agent: tool interface design (windowed viewer, capped search, linted edits, collapsed history) changes resolve rates substantially",
+        ],
+        "source": "https://arxiv.org/abs/2410.06992",
+        "links": [
+            {"label": "SWE-bench (arXiv)", "url": "https://arxiv.org/abs/2310.06770"},
+            {"label": "SWE-Bench+ (arXiv)", "url": "https://arxiv.org/abs/2410.06992"},
+            {"label": "SWE-agent (arXiv)", "url": "https://arxiv.org/abs/2405.15793"},
+        ],
+    },
+    {
+        "id": "rsn-lost-in-middle-vs-rag",
+        "type": "recall",
+        "track": "reasoning",
+        "concept": "Multi-hop QA & RAG",
+        "title": "Lost in the middle, and long context vs RAG",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""How does a long-context model's accuracy depend on where the relevant passage sits in its input? What does that imply for building RAG prompts? And when should a system use RAG versus simply putting everything into a long-context model?""",
+        "answer": r"""**Lost in the middle** (Liu et al., 2023). In multi-document QA with one relevant passage among distractors, accuracy is **U-shaped** in the passage's position: best at the very beginning or end, worst in the middle. With 20 documents, GPT-3.5-Turbo's accuracy with the answer in the middle fell below its closed-book accuracy (no documents at all). Extended-context variants were not better at *using* their context. A synthetic key–value retrieval task showed the same effect.
+
+**Implications for RAG prompts.**
+- Retrieve fewer, better passages: adding documents raises retriever recall long after reader accuracy has saturated.
+- Rerank and place the strongest evidence first (or last), not in the middle.
+- Summarize or compress passages; for multi-hop questions, retrieve iteratively so each step's context stays short.
+- Measure the reader separately from the retriever (answer accuracy vs recall@k).
+
+**Long context vs RAG** (Li et al., 2024). Given enough resources, long-context models beat RAG on average, but RAG is far cheaper because it processes only a few passages. **Self-Route** gets most of both: answer with RAG first and let the model declare the query unanswerable from the retrieved chunks; only then fall back to the full long context. It performed comparably to long context at a much lower cost, since most queries are answerable from retrieved chunks. RAG's typical failures are multi-step questions, broad or implicit questions, and questions whose evidence is spread across the document.
+
+**Rule of thumb:** RAG plus reranking for large, changing corpora and cost-sensitive serving; long context (with caching) for a single document that must be read as a whole; route per query when both are available.""",
+        "key_points": [
+            "U-shaped accuracy vs position of the relevant passage: best at start/end, worst in the middle",
+            "with 20 documents GPT-3.5-Turbo's middle-position accuracy fell below closed-book; longer-context variants did not use context better",
+            "RAG implications: fewer better passages, rerank and place evidence at the edges, measure reader and retriever separately",
+            "long context beats RAG on average with enough resources, but RAG is much cheaper",
+            "Self-Route: try RAG with an 'unanswerable' option, fall back to long context; near-LC quality at much lower cost",
+        ],
+        "source": "https://arxiv.org/abs/2307.03172",
+        "links": [
+            {"label": "Liu et al. 2023 (Lost in the Middle)", "url": "https://arxiv.org/abs/2307.03172"},
+            {"label": "Li et al. 2024 (RAG or long context? Self-Route)", "url": "https://arxiv.org/abs/2407.16833"},
+        ],
+    },
+    {
+        "id": "rsn-adaptive-retrieval",
+        "type": "recall",
+        "track": "reasoning",
+        "concept": "Multi-hop QA & RAG",
+        "title": "Adaptive retrieval: when to retrieve (popularity, FLARE, Self-RAG)",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Always retrieving can hurt. Describe three ways to decide *when* to retrieve: entity popularity (Mallen et al.), confidence-triggered retrieval during generation (FLARE), and learned reflection tokens (Self-RAG). How does each make the decision, and what are the trade-offs?""",
+        "answer": r"""**Why not always retrieve.** Retrieved passages can be irrelevant or misleading, and models already know popular facts. Mallen et al. (2023, PopQA) found that parametric knowledge is reliable for popular entities but poor on the long tail, where scaling the model helped little and retrieval helped a lot. For popular entities retrieval sometimes turned a correct answer into a wrong one.
+
+**1. Popularity threshold.** Retrieve only when the question's entity is rare (e.g. low Wikipedia page views), with a threshold tuned per relation type on dev data. Cheap and effective, but it needs an entity-popularity signal and ignores what the model actually knows.
+
+**2. FLARE (active retrieval).** Generate a tentative next sentence. If any token's probability falls below a threshold, retrieve, using the tentative sentence as the query (with low-confidence tokens masked out, or turned into questions), then regenerate the sentence with the evidence. Retrieval happens only where the model is unsure, and the query targets what it is about to say. Costs extra generation passes and relies on token probabilities being calibrated.
+
+**3. Self-RAG.** Train the generator to emit **reflection tokens**: *Retrieve* (whether to retrieve), *IsRel* (is the passage relevant), *IsSup* (is the output supported by it) and *IsUse* (overall usefulness). A critic model, trained on labels from a stronger LLM, annotates the training data offline; the generator then learns to produce the tokens itself. At inference, retrieval triggers when $p(\text{Retrieve}=\text{yes})$ exceeds a threshold, and candidate segments generated from different passages are ranked by their likelihood plus a weighted sum of the critique-token scores (segment-level beam search). Adjustable at test time, at the cost of special training.
+
+**Beyond these:** RL agents learn retrieval decisions from outcome rewards (Search-R1) and when to stop searching (FrugalRAG). Evaluate adaptive schemes on accuracy **and** retrieval cost.""",
+        "key_points": [
+            "retrieval helps long-tail entities but can hurt popular ones; models already know popular facts (PopQA)",
+            "popularity-threshold retrieval: retrieve only for rare entities, threshold tuned per relation",
+            "FLARE: draft next sentence; if a token is low-confidence, retrieve with the draft (low-confidence tokens masked) and regenerate",
+            "Self-RAG: reflection tokens Retrieve / IsRel / IsSup / IsUse learned from a critic's offline labels; threshold on Retrieve; segment beam search with critique scores",
+            "trade-offs: calibration of confidence, extra passes, special training; evaluate accuracy and retrieval cost",
+        ],
+        "source": "https://arxiv.org/abs/2310.11511",
+        "links": [
+            {"label": "Mallen et al. 2022 (PopQA, adaptive retrieval)", "url": "https://arxiv.org/abs/2212.10511"},
+            {"label": "Jiang et al. 2023 (FLARE)", "url": "https://arxiv.org/abs/2305.06983"},
+            {"label": "Asai et al. 2023 (Self-RAG)", "url": "https://arxiv.org/abs/2310.11511"},
+        ],
+    },
+    {
+        "id": "rsn-puzzle-votes-can-hurt",
+        "type": "puzzle",
+        "track": "reasoning",
+        "concept": "Sampling & voting",
+        "title": "When more votes lower accuracy",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A benchmark of binary questions is half easy and half hard. On easy questions each independent sample is correct with probability 0.8; on hard ones with probability 0.3. You answer each question by majority vote over $N$ samples ($N$ odd). Which $N$ maximizes benchmark accuracy?""",
+        "final_answer": "3",
+        "accept": ["3", "N=3", "n=3"],
+        "answer_tol": 1e-9,
+        "answer": r"""Majority accuracy for per-sample success $p$ is $P(\mathrm{Bin}(N, p) > N/2)$.
+
+| $N$ | easy ($p=0.8$) | hard ($p=0.3$) | mean |
+|---|---|---|---|
+| 1 | 0.800 | 0.300 | 0.550 |
+| 3 | 0.896 | 0.216 | **0.556** |
+| 5 | 0.942 | 0.163 | 0.553 |
+| 7 | 0.967 | 0.126 | 0.546 |
+| $\infty$ | 1 | 0 | 0.500 |
+
+So $N = 3$ is best. Voting amplifies whatever the model leans toward: it pushes easy questions toward 1 and hard ones toward 0, and the hard half's losses eventually outweigh the easy half's gains.
+
+This is the non-monotone scaling Chen et al. (2024) found for Vote and Filter-Vote systems on real tasks: performance first rises then falls with the number of LM calls when a task mixes easy and hard queries. Their analytical model predicts the best number of calls from a few samples. With many possible answers the picture changes (scattered wrong answers make plurality voting stronger), but concentrated distractors behave like the hard case.""",
+        "source": "https://arxiv.org/abs/2403.02419",
+        "links": [{"label": "Chen et al. 2024 (Are more LM calls all you need?)", "url": "https://arxiv.org/abs/2403.02419"}],
+    },
+    {
+        "id": "rsn-puzzle-verifier-ceiling",
+        "type": "puzzle",
+        "track": "reasoning",
+        "concept": "Search & verifiers",
+        "title": "Accuracy ceiling of resampling against an imperfect verifier",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Each sampled program is correct with probability 0.4. The unit tests accept every correct program, but also accept 25% of incorrect ones. You resample until a program passes the tests, with an unlimited budget. What is the probability that the accepted program is correct? Give a fraction.""",
+        "final_answer": "8/11",
+        "accept": ["8/11", "0.7273", "0.727"],
+        "answer_tol": 0.001,
+        "answer": r"""Each attempt is accepted with probability $0.4 + 0.6\times 0.25 = 0.55$, and the first accepted program is a draw from the accepted pool:
+$$P(\text{correct}\mid\text{accepted}) = \frac{0.4}{0.4 + 0.6\times0.25} = \frac{0.4}{0.55} = \frac{8}{11}\approx 0.727 .$$
+The budget does not appear: more resampling only finds an accepted program sooner, it cannot change this ratio.
+
+Stroebl et al. (2024) make this point for coding benchmarks with limited test coverage: resampling has a ceiling set by the verifier's false-positive rate, so a weaker model cannot catch up with a stronger model's single-sample accuracy by sampling more. Once false positives carry a cost, the optimal number of attempts is often below 10. Raising the ceiling requires a better verifier (more tests, property checks), not more samples.""",
+        "source": "https://arxiv.org/abs/2411.17501",
+        "links": [{"label": "Stroebl et al. 2024 (arXiv)", "url": "https://arxiv.org/abs/2411.17501"}],
+    },
+    {
+        "id": "rsn-eval-variance",
+        "type": "intuition",
+        "track": "reasoning",
+        "concept": "Evaluation",
+        "title": "Does a reported reasoning gain survive variance?",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""A paper reports that its RL method improves a 7B model on AIME'24 by 6 points, from a single evaluation run per model. Before believing it, what would you check, and how would you design the comparison so the result is trustworthy?""",
+        "answer": r"""**Size of the claim.** AIME'24 has 30 problems, so 6 points is under two problems. At 18/30 correct, the Wald 95% interval is $0.6 \pm 1.96\sqrt{0.6\cdot0.4/30} = 0.6 \pm 0.175$, i.e. about ±17.5 points (use Wilson or exact intervals at this size). A single run cannot distinguish this from noise.
+
+**Sources of variance to control** (Hochlehnert et al., 2025, found maths-reasoning scores highly sensitive to all of these):
+- **Sampling seeds.** Different seeds give visibly different scores on small benchmarks.
+- **Decoding settings.** Temperature, top-p and the max-token limit (truncated long CoTs score zero).
+- **Prompt and chat template**, answer extraction and normalization.
+- **Hardware and software stack** (kernels, inference engine versions).
+Both models must use identical settings, or each its own tuned settings, stated explicitly.
+
+**A trustworthy design.**
+- Many samples per problem (e.g. 10+ seeds), reporting mean ± std and the per-problem average accuracy.
+- A **paired** comparison per problem (same problems, same seeds), which removes the large between-problem variance; a paired test or bootstrap over problems.
+- Know what extra samples fix: they shrink within-problem noise, but the uncertainty from having only 30 problems remains (Miller, 2024), so add more benchmarks (AIME'25, MATH-500, out-of-distribution sets).
+- Contamination checks and post-cutoff problems.
+- Release prompts, code and raw outputs.
+
+**What re-evaluations found.** Under such controls, many RL gains on small benchmarks shrank to modest improvements and showed overfitting, while SFT on good reasoning traces generalized more consistently. The lesson is not that RL does not work, but that small benchmarks need statistics.""",
+        "key_points": [
+            "6 points on 30 problems is under 2 problems; single-run 95% interval is about +-17 points",
+            "control seeds, decoding settings (temperature, top-p, max tokens), prompt/template and answer extraction, hardware/software stack",
+            "evaluate many seeds per problem and report mean +- std; compare models paired per problem",
+            "more samples reduce within-problem noise only; few questions still limit precision, so add benchmarks and contamination checks",
+            "careful re-evaluations found many RL gains modest/overfit on AIME'24, SFT more consistent",
+        ],
+        "source": "https://arxiv.org/abs/2504.07086",
+        "links": [
+            {"label": "Hochlehnert et al. 2025 (A sober look at reasoning progress)", "url": "https://arxiv.org/abs/2504.07086"},
+            {"label": "Miller 2024 (Adding error bars to evals)", "url": "https://arxiv.org/abs/2411.00640"},
         ],
     },
     # ================================================================== Paper cards (reasoning reading list)
@@ -1274,7 +1724,7 @@ Reported effect: τ²-bench telecom pass^4 went from 32% to 87.7% for Qwen3-30B 
         "title": "DeepSeek-R1 (DeepSeek-AI, 2025)",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""DeepSeek-R1: core claim, R1-Zero vs R1 training pipeline, key results (including distillation), and limitations.""",
+        "prompt": r"""DeepSeek-R1: core claim, R1-Zero vs R1 training pipeline, key results (including distillation), what the authors tried that failed (PRMs, MCTS, small bases), and limitations.""",
         "answer": r"""**Claim:** reasoning can be **incentivized by pure RL** with verifiable rewards, with no human-written reasoning traces. Self-reflection, verification and longer thinking **emerge**.
 
 **R1-Zero:** GRPO directly on DeepSeek-V3-Base (no SFT). A minimal template puts reasoning in `<think>` and the answer in `<answer>`. Rewards are rule-based **accuracy** (boxed answers, test cases) plus **format**. No neural RMs (reward hacking). 16 samples per question, and group-normalized advantages replace a critic.
@@ -1283,12 +1733,18 @@ Reported effect: τ²-bench telecom pass^4 went from 32% to 87.7% for Qwen3-30B 
 
 **Results:** R1-Zero AIME 2024 pass@1 went **15.6% → 77.9%** (86.7% with self-consistency), with response length growing and an "aha moment" spike in "wait". Final R1: AIME 79.8, MATH-500 97.3, Codeforces rating 2029. **Distillation:** R1-Distill-Qwen-32B reached 72.6 on AIME vs 47.0 for RL from scratch on Qwen2.5-32B, so distillation beats small-model RL.
 
-**Limitations:** R1-Zero has poor readability and language mixing; overthinking on simple questions; sensitivity to prompts (few-shot hurts); no tool use; limited gains on software engineering. Pure RL **needs reliable verifiers**, and model-based rewards get hacked. PRM and MCTS attempts were unsuccessful.""",
+**What failed ("Unsuccessful Attempts"):**
+- **PRMs:** a fine-grained "step" is hard to define in general reasoning; judging an intermediate step is hard (model labels are unsatisfying, manual labels do not scale); a model-based PRM invites reward hacking and retraining cost. Useful for reranking top-N or guided search, but not worth the overhead in large-scale RL.
+- **MCTS:** token generation has an exponentially larger search space than chess; capping node expansion risks local optima; training a fine-grained value model to guide search is hard, so the AlphaGo-style iterate-and-improve loop did not work at scale.
+- **Small bases:** RL from a 7B dense and a 16B MoE base gave no meaningful AIME gains; responses became repetitive as they grew.
+
+**Limitations:** R1-Zero has poor readability and language mixing; overthinking on simple questions; sensitivity to prompts (few-shot hurts); no tool use; limited gains on software engineering. Pure RL **needs reliable verifiers**, and model-based rewards get hacked. Sampling still adds coverage: R1's AIME 2024 pass@64 is 90.0% vs pass@1 79.8%, and majority voting lifts it to 86.7%.""",
         "key_points": [
             "pure RL (GRPO) with rule-based accuracy + format rewards on a base model elicits long reflective reasoning",
             "R1-Zero AIME 2024 pass@1 15.6% -> 77.9% with growing response length ('aha moment')",
             "R1 pipeline: cold-start SFT, reasoning RL with language-consistency reward, rejection sampling + SFT, second RL with preference RMs",
             "distilling R1 into Qwen-32B (72.6 AIME) beats RL from scratch on the 32B base (47.0)",
+            "failed: PRMs (step definition, step labeling, reward hacking/overhead), MCTS (exponential token search space, local optima, hard value model), RL on 7B/16B bases",
             "limitations: readability/language mixing, overthinking, no tools, needs reliable verifiers (reward hacking)",
         ],
         "links": [{"label": "arXiv 2501.12948", "url": "https://arxiv.org/abs/2501.12948"}],

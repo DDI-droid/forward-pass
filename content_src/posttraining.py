@@ -34,6 +34,43 @@ def _lora_case():
     return x, W, A, B, 4.0
 '''
 
+RLOO_SETUP = r'''
+def _rloo_ref(scores, logp, ref, beta):
+    scores, logp, ref = (np.asarray(a, float) for a in (scores, logp, ref))
+    P, k = scores.shape
+    out = np.zeros((P, k))
+    for p in range(P):
+        R = [scores[p, j] - beta * (logp[p, j] - ref[p, j]) for j in range(k)]
+        for i in range(k):
+            others = [R[j] for j in range(k) if j != i]
+            out[p, i] = R[i] - sum(others) / len(others)
+    return out
+_q = np.random.RandomState(11)
+SC = _q.randn(3, 5); LPQ = -_q.rand(3, 5) * 30; RFQ = LPQ + _q.randn(3, 5)
+'''
+
+PL_SETUP = r'''
+import itertools
+def _pl_prob(r, perm):
+    # probability of a full ranking as an explicit product of choice probabilities
+    p, rest = 1.0, list(perm)
+    while rest:
+        den = sum(math.exp(r[j]) for j in rest)
+        p *= math.exp(r[rest[0]]) / den
+        rest = rest[1:]
+    return p
+R4 = [0.3, -1.2, 2.0, 0.7]
+'''
+
+GSPO_SETUP = r'''
+LPG = np.array([[-1.0, -0.5, -2.0], [-0.2, -1.5, 9.0]])
+OLDG = np.array([[-1.3, -0.5, -1.4], [-0.4, -1.9, -7.0]])
+MASKG = np.array([[1, 1, 1], [1, 1, 0]])
+S0 = float(np.prod(np.exp([0.3, 0.0, -0.6])) ** (1 / 3))
+S1 = float(np.prod(np.exp([0.2, 0.4])) ** (1 / 2))
+LONG_LP = np.full((1, 4000), -1.0); LONG_OLD = LONG_LP - 0.01; LONG_M = np.ones((1, 4000))
+'''
+
 ITEMS = [
     # ------------------------------------------------------------------ code
     {
@@ -85,48 +122,6 @@ Constraints: every row has at least one counted position.""",
 Pitfalls: (1) off-by-one between logits and targets, the most common SFT bug, so test that perturbing prompt-position logits leaves the loss unchanged; (2) computing loss on prompt tokens, which wastes capacity on modeling user text and can teach the model to emit prompts; (3) **token-mean vs sequence-mean**: averaging per sequence first upweights tokens of short responses, and mean over the whole batch's tokens is the common default, but it changes the effective weight of long examples; (4) the final logit position predicts nothing; (5) use a fused log-softmax for stability.""",
     },
     {
-        "id": "post-seq-logprob",
-        "type": "code",
-        "track": "posttraining",
-        "concept": "SFT",
-        "title": "Sequence log-probabilities (sum and length-normalized)",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Implement `seq_logprobs(logits, labels, mask)` returning `(sum_lp, mean_lp)`, two float arrays of shape `(B,)`.
-
-- `logits`: `(B, T, V)`, **already aligned** with `labels` (`logits[b, t]` scores `labels[b, t]`).
-- `mask`: `(B, T)` 0/1; only positions with `mask = 1` count. Each row has at least one.
-- `sum_lp[b]` $=\sum_t m_{bt}\log\mathrm{softmax}(\text{logits}[b,t])[\text{labels}[b,t]]$; `mean_lp[b]` = `sum_lp[b] / mask[b].sum()`.
-
-**Example**
-```
-seq_logprobs(np.zeros((1, 3, 4)), np.array([[0, 1, 2]]), np.array([[1, 1, 0]]))
--> (array([-2.7725887]), array([-1.3862944]))     # 2 * log(1/4), log(1/4)
-```
-Must be stable for logits like `1000`.""",
-        "starter": "def seq_logprobs(logits, labels, mask):\n    import numpy as np\n    pass\n",
-        "solution": """def seq_logprobs(logits, labels, mask):
-    import numpy as np
-    L = np.asarray(logits, dtype=float)
-    z = L - L.max(axis=-1, keepdims=True)
-    logp = z - np.log(np.exp(z).sum(axis=-1, keepdims=True))
-    tok = np.take_along_axis(logp, np.asarray(labels)[..., None], axis=-1)[..., 0]
-    m = np.asarray(mask, dtype=float)
-    s = (tok * m).sum(axis=1)
-    return s, s / m.sum(axis=1)
-""",
-        "tests": [
-            {"call": "seq_logprobs(np.zeros((1, 3, 4)), np.array([[0, 1, 2]]), np.array([[1, 1, 0]]))", "expect": "[np.array([-2 * np.log(4)]), np.array([-np.log(4)])]"},
-            {"call": "seq_logprobs(np.array([[[1000., 0., 0.], [0., 1000., 0.]]]), np.array([[0, 0]]), np.array([[1, 1]]))", "expect": "[np.array([-1000.]), np.array([-500.])]"},
-            {"call": "seq_logprobs(3 * np.random.default_rng(2).normal(size=(2, 4, 5)), np.array([[0, 4, 2, 1], [3, 3, 0, 2]]), np.array([[1, 1, 1, 0], [1, 1, 1, 1]]))",
-             "expect": "[np.array([-14.434330293888802, -14.767712556635116]), np.array([-4.811443431296268, -3.691928139158779])]", "hidden": True},
-            {"call": "seq_logprobs(np.random.randn(3, 6, 10), np.random.randint(0, 10, size=(3, 6)), np.ones((3, 6)))", "check": "np.all(out[0] <= 0) and np.allclose(out[1] * 6, out[0])", "hidden": True},
-        ],
-        "answer": r"""Log-softmax, gather the label log-prob, mask, then sum (and divide by the token count for the mean). $O(BTV)$.
-
-Which one to use: DPO and the RLHF KL use the **sum** (the true sequence log-likelihood $\log\pi(y|x)$). SimPO and many reward-free variants, IPO implementations, and best-of-n scoring often use the **mean**, to remove the bias where longer sequences have lower (more negative) total log-prob. Length normalization changes the objective: it makes the policy indifferent to length per token, which can itself encourage verbosity or brevity depending on the data. Compute policy and reference log-probs the same way (dropout off, identical tokenization), with the softmax in fp32.""",
-    },
-    {
         "id": "post-bt-reward-loss",
         "type": "code",
         "track": "posttraining",
@@ -161,6 +156,60 @@ bt_loss([-1000.], [0.])               ->  (1000.0, 0.0)
         "answer": r"""$-\log\sigma(d) = \mathrm{softplus}(-d) = $ `logaddexp(0, -d)`, which is stable for both signs, whereas `log(sigmoid(d))` underflows to $\log 0$ for very negative $d$. Gradient w.r.t. $d$: $-(1-\sigma(d))$, so confidently correct pairs contribute almost nothing.
 
 Modeling notes: Bradley-Terry assumes $P(y_w\succ y_l)=\sigma(r_w-r_l)$, so rewards are identified only up to a per-prompt constant. Add a small centering penalty or normalize reward statistics before RL. The RM is usually the SFT model with a scalar head read at the final token. InstructGPT trained on all $\binom K2$ pairs from one ranking as a single batch element to avoid overfitting to correlated pairs. Held-out pairwise accuracy is typically only about 65-75% on human data (inter-annotator agreement is about that), so a 0.7 accuracy RM is normal. Accuracy alone says little about over-optimization risk.""",
+    },
+    {
+        "id": "post-plackett-luce-loss",
+        "type": "code",
+        "track": "posttraining",
+        "concept": "Reward modeling",
+        "title": "Plackett-Luce (K-wise) reward-model loss",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/2504.12501",
+        "prompt": r"""Annotators rank $K$ responses to one prompt. Under the Plackett-Luce model, the ranking is built by repeatedly picking the best of the remaining responses with softmax probabilities over their rewards:
+
+$$P(\pi\mid r)=\prod_{k=0}^{K-1}\frac{e^{r_{\pi_k}}}{\sum_{j\ge k}e^{r_{\pi_j}}}.$$
+
+Implement `pl_loss(rewards, ranking)` returning the negative log-likelihood $-\log P(\pi\mid r)$ (a float).
+- `rewards`: length-$K$ list/array of reward-model scores.
+- `ranking`: the indices of the responses from **most** to **least** preferred (a permutation of `range(K)`).
+- Must be stable for rewards of magnitude 1000.
+
+**Example**
+```
+pl_loss([0., 0.], [0, 1])          ->  0.6931     # log 2
+pl_loss([2., 0., 1.], [0, 2, 1])   ->  0.7209
+```""",
+        "setup": PL_SETUP,
+        "starter": "def pl_loss(rewards, ranking):\n    import numpy as np\n    pass\n",
+        "solution": r"""def pl_loss(rewards, ranking):
+    import numpy as np
+    r = np.asarray(rewards, dtype=float)[list(ranking)]   # rewards in ranked order
+    nll = 0.0
+    for k in range(len(r) - 1):                            # last factor is 1
+        tail = r[k:]
+        m = tail.max()
+        nll += m + np.log(np.exp(tail - m).sum()) - r[k]
+    return float(nll)
+""",
+        "tests": [
+            {"call": "pl_loss([0., 0.], [0, 1])", "expect": "np.log(2)"},
+            {"call": "pl_loss([2., 0., 1.], [0, 2, 1])", "expect": "-np.log(_pl_prob([2., 0., 1.], [0, 2, 1]))"},
+            {"call": "pl_loss([0.3, 1.7], [1, 0])", "expect": "np.logaddexp(0, -(1.7 - 0.3))", "hidden": True},
+            {"call": "sum(math.exp(-pl_loss(R4, p)) for p in itertools.permutations(range(4)))", "expect": "1.0", "hidden": True},
+            {"call": "pl_loss(R4, [3, 0, 2, 1])", "expect": "-np.log(_pl_prob(R4, [3, 0, 2, 1]))", "hidden": True},
+            {"call": "(pl_loss([1000., 0., -1000.], [0, 1, 2]), pl_loss([1000., 0., -1000.], [2, 1, 0]))", "expect": "(0.0, 3000.0)", "hidden": True},
+        ],
+        "answer": r"""Reorder the rewards by the ranking, then for each position $k$ add $\mathrm{logsumexp}(r_{\pi_k},\dots,r_{\pi_{K-1}}) - r_{\pi_k}$, using the max trick. $O(K^2)$, or $O(K)$ with a reverse cumulative logsumexp.
+
+**Facts to know**
+- At $K=2$ it reduces exactly to Bradley-Terry: $-\log\sigma(r_w-r_l)$ (the third test).
+- It is a proper distribution over the $K!$ rankings (the fourth test), so it uses the *whole* ranking in one likelihood. InstructGPT instead turned each ranking into all $\binom K2$ BT pairs, batched together as one element. Those pairs are correlated, and their summed log-likelihood is not the PL likelihood.
+- Like BT, rewards are identified only up to a per-prompt constant.
+- Zhu, Jordan & Jiao (2023) analyse the MLE under pairwise and K-wise comparisons; the RLHF book notes the K-wise loss was used to train Starling's reward models.
+- Ranking many responses is cheaper per comparison for annotators, but long rankings are noisy at the bottom. Truncated variants keep only the top few factors (top-1 alone is a softmax "choice" loss).""",
+        "links": [{"label": "RLHF book (Lambert), reward modeling", "url": "https://arxiv.org/abs/2504.12501"},
+                  {"label": "Zhu et al. 2023, K-wise comparisons", "url": "https://arxiv.org/abs/2301.11270"}],
     },
     {
         "id": "post-dpo-loss",
@@ -200,43 +249,8 @@ dpo_loss([-3.], [-4.], [-3.], [-4.], 0.5)  ->  (0.6931472, 0.0)     # policy == 
         ],
         "answer": r"""The loss is binary logistic regression on the implicit reward margin $h=\beta[(\log\pi_\theta-\log\pi_{ref})(y_w)-(\log\pi_\theta-\log\pi_{ref})(y_l)]$, computed as `logaddexp(0, -h)`. At initialization ($\pi_\theta=\pi_{ref}$), $h=0$ and the loss is $\log 2$, a good sanity check.
 
-Practice: precompute reference log-probs once (the reference is frozen). Sum log-probs over **response** tokens only. Log chosen and rejected implicit rewards separately: margin accuracy can rise while both rewards fall (likelihood displacement). $\beta$ around 0.1 is typical; smaller $\beta$ lets the policy move further from the reference. Ties count as wrong so that the initial accuracy is 0, not 1.""",
+Practice: precompute reference log-probs once (the reference is frozen). Sum log-probs over **response** tokens only: DPO uses the true sequence log-likelihood (the sum), while averaging per token is SimPO's length-normalized choice. Compute policy and reference log-probs identically (dropout off, same tokenization, fp32 softmax). If the first logged loss is not $\ln 2$, the reference log-probs or the masks are wrong. Log chosen and rejected implicit rewards separately: margin accuracy can rise while both rewards fall (likelihood displacement). $\beta$ around 0.1 is typical; smaller $\beta$ lets the policy move further from the reference. Ties count as wrong so that the initial accuracy is 0, not 1.""",
         "links": [{"label": "DPO (arXiv 2305.18290)", "url": "https://arxiv.org/abs/2305.18290"}],
-    },
-    {
-        "id": "post-ipo-loss",
-        "type": "code",
-        "track": "posttraining",
-        "concept": "DPO & variants",
-        "title": "IPO loss",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Implement `ipo_loss(pol_chosen, pol_rejected, ref_chosen, ref_rejected, tau)` (1-D arrays of sequence log-probs, scalar $\tau>0$).
-
-$$h_i = \big(\log\pi_\theta(y_w)-\log\pi_{ref}(y_w)\big)-\big(\log\pi_\theta(y_l)-\log\pi_{ref}(y_l)\big),\qquad \text{loss}=\frac1N\sum_i\Big(h_i-\frac{1}{2\tau}\Big)^2.$$
-
-Return a float.
-
-**Example**
-```
-ipo_loss([-3.], [-4.], [-3.], [-4.], 0.1)   ->  25.0     # h = 0, target margin 1/(2*0.1) = 5
-```""",
-        "starter": "def ipo_loss(pol_chosen, pol_rejected, ref_chosen, ref_rejected, tau):\n    import numpy as np\n    pass\n",
-        "solution": """def ipo_loss(pol_chosen, pol_rejected, ref_chosen, ref_rejected, tau):
-    import numpy as np
-    h = (np.asarray(pol_chosen, float) - np.asarray(ref_chosen, float)) - (np.asarray(pol_rejected, float) - np.asarray(ref_rejected, float))
-    return float(((h - 1.0 / (2.0 * tau)) ** 2).mean())
-""",
-        "tests": [
-            {"call": "ipo_loss([-3.], [-4.], [-3.], [-4.], 0.1)", "expect": "25.0"},
-            {"call": "ipo_loss([-10., -12., -5.], [-11., -9., -5.5], [-10.5, -11., -6.], [-10.5, -10., -5.], 0.5)", "expect": "3.0833333333333335"},
-            {"call": "ipo_loss([-1.], [-2.], [-2.], [-2.], 0.5)", "expect": "0.0", "hidden": True},
-            {"call": "ipo_loss([-1.], [-8.], [-2.], [-2.], 0.5)", "expect": "36.0", "hidden": True},
-        ],
-        "answer": r"""IPO regresses the log-ratio margin $h$ onto a **finite** target $1/(2\tau)$ instead of pushing it to infinity. For example, a margin of 7 against a target of 1 costs 36, exactly as much as a margin of $-5$. DPO's logistic loss keeps rewarding larger margins forever, which with deterministic preferences drives $\pi(y_l)\to0$ regardless of $\beta$. The squared loss honours the KL regularization (larger $\tau$ means a smaller target margin and staying closer to the reference).
-
-Implementation notes: some libraries average token log-probs (length-normalized) for IPO; the margin target then has different units. $O(N)$.""",
-        "links": [{"label": "IPO / PsiPO (arXiv 2310.12036)", "url": "https://arxiv.org/abs/2310.12036"}],
     },
     {
         "id": "post-simpo-loss",
@@ -354,6 +368,49 @@ Aggregation is a real design choice. $\frac{1}{|o_i|}$ per sequence (original GR
         "links": [{"label": "DeepSeek-R1 (arXiv 2501.12948)", "url": "https://arxiv.org/abs/2501.12948"}],
     },
     {
+        "id": "post-gspo-loss",
+        "type": "code",
+        "track": "posttraining",
+        "concept": "GRPO & RLVR",
+        "title": "GSPO: sequence-level clipped importance ratio",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://github.com/stanford-cs336/assignment5-alignment",
+        "prompt": r"""GSPO replaces GRPO's per-token importance ratios with one ratio per response: the **geometric mean** of the token ratios.
+
+Implement `gspo_loss(logp, old_logp, mask, adv, eps=0.2)` returning `(loss, s)`:
+- `logp`, `old_logp`, `mask`: `(G, T)`: per-token log-probs of the sampled tokens under the current and rollout policies; `mask` is 1 on response tokens (padding may contain garbage). `adv`: `(G,)` sequence advantages.
+- $s_i = \exp\Big(\frac{1}{|o_i|}\sum_{t\in o_i}(\text{logp}_{it}-\text{old\_logp}_{it})\Big)$, computed in log space.
+- $J = \frac1G\sum_i \min\big(s_iA_i,\ \mathrm{clip}(s_i,1-\epsilon,1+\epsilon)A_i\big)$; return `loss` $=-J$ (float) and `s` (array `(G,)`).
+
+**Example**: if `logp == old_logp`, then `s` is all ones and the loss is `-mean(adv)`.""",
+        "setup": GSPO_SETUP,
+        "starter": "def gspo_loss(logp, old_logp, mask, adv, eps=0.2):\n    import numpy as np\n    pass\n",
+        "solution": r"""def gspo_loss(logp, old_logp, mask, adv, eps=0.2):
+    import numpy as np
+    lp, olp = np.asarray(logp, float), np.asarray(old_logp, float)
+    m = np.asarray(mask, float); A = np.asarray(adv, float)
+    d = np.where(m > 0, lp - olp, 0.0)                 # ignore padding garbage
+    s = np.exp(d.sum(axis=1) / m.sum(axis=1))          # geometric-mean ratio
+    obj = np.minimum(s * A, np.clip(s, 1 - eps, 1 + eps) * A)
+    return float(-obj.mean()), s
+""",
+        "tests": [
+            {"call": "gspo_loss(LPG, OLDG, MASKG, np.array([1.0, -1.0]))", "expect": "(-(S0 - S1) / 2, np.array([S0, S1]))"},
+            {"call": "gspo_loss(LPG, LPG, MASKG, np.array([0.5, 2.0]))", "expect": "(-1.25, np.array([1.0, 1.0]))"},
+            {"call": "gspo_loss(LPG, OLDG, MASKG, np.array([-1.0, 1.0]))[0]", "expect": "-(-S0 + 1.2) / 2", "hidden": True},
+            {"call": "gspo_loss(LPG, OLDG, MASKG, np.array([-1.0, 1.0]), eps=0.05)[0]", "expect": "-(-0.95 + 1.05) / 2", "hidden": True},
+            {"call": "gspo_loss(LONG_LP, LONG_OLD, LONG_M, np.array([1.0]))", "expect": "(-np.exp(0.01), np.array([np.exp(0.01)]))", "hidden": True},
+        ],
+        "answer": r"""Mask the per-token log-ratio, average it over each response's valid tokens, exponentiate, and apply PPO's pessimistic clipped objective once per sequence. $O(GT)$. Working in log space matters: the product of 4000 token ratios of $e^{0.01}$ is $e^{40}$; the geometric mean is $e^{0.01}$.
+
+**Why sequence level:** the reward and advantage belong to the whole response, so GSPO (Qwen, 2025) argues the importance weight should too. The exact sequence ratio $\prod_t\pi_\theta/\pi_{old}$ has variance that explodes with length, so they use its $1/|o|$ power. The gradient is $A_i s_i\frac{1}{|o_i|}\sum_t\nabla\log\pi_\theta(y_t)$, which builds in length normalization. Clipping then drops or keeps *whole responses*, so its ranges are far narrower than token-level $\epsilon$. The authors report it notably stabilizes MoE RL, used for Qwen3.
+
+**The bias picture** (CS336 A5): token-level reweighting (PPO/GRPO) optimizes a surrogate in which the prefix and suffix around token $t$ come from the *old* policy. That is fine near on-policy, but biased as $\pi_\theta$ drifts. Sequence-level IS corrects this at the cost of variance; no IS is biased but lowest variance. **CISPO** (MiniMax-M1) clips the importance *weight* (stop-gradient) instead of the update, so rare high-ratio tokens still get gradient. Off-policyness is unavoidable in practice: minibatch reuse, asynchronous rollouts, and inference-engine vs trainer numerics all make $\pi_{old}\ne\pi_\theta$.""",
+        "links": [{"label": "GSPO (arXiv 2507.18071)", "url": "https://arxiv.org/abs/2507.18071"},
+                  {"label": "CS336 assignment 5 (alignment)", "url": "https://github.com/stanford-cs336/assignment5-alignment"}],
+    },
+    {
         "id": "post-kl-estimators",
         "type": "code",
         "track": "posttraining",
@@ -401,7 +458,7 @@ The second visible test checks unbiasedness exactly: the $\pi_\theta$-weighted a
         "id": "post-kl-shaped-rewards",
         "type": "code",
         "track": "posttraining",
-        "concept": "RLHF with PPO",
+        "concept": "RLHF with PPO & RLOO",
         "title": "RLHF per-token rewards with KL shaping",
         "difficulty": "medium",
         "priority": 3,
@@ -438,6 +495,56 @@ logp = [[-1.0, -0.5, -2.0]], ref = [[-1.3, -0.4, -2.0]], mask = [[1, 1, 1]], sco
 
 Why shaping instead of a separate KL loss: the penalty enters the return, so the critic and advantages account for it, and the optimization target is exactly $\mathbb E[r]-\beta\mathrm{KL}$. A side effect noted in the DeepSeek-R1 paper: summed per-token penalties grow with length, which implicitly discourages long responses. GRPO instead puts the KL in the loss.""",
         "links": [{"label": "InstructGPT (arXiv 2203.02155)", "url": "https://arxiv.org/abs/2203.02155"}],
+    },
+    {
+        "id": "post-rloo-advantages",
+        "type": "code",
+        "track": "posttraining",
+        "concept": "RLHF with PPO & RLOO",
+        "title": "RLOO advantages with a KL-penalized sequence reward",
+        "difficulty": "easy",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/2402.14740",
+        "prompt": r"""REINFORCE Leave-One-Out (RLOO) for RLHF samples $k$ completions per prompt and treats each whole completion as one action.
+
+Implement `rloo_advantages(scores, logp, ref_logp, beta)`:
+- `scores`, `logp`, `ref_logp`: `(P, k)` arrays with $k\ge2$: reward-model scores, and **sequence** log-probs (summed over tokens) under the policy and the frozen reference.
+- Sequence reward: $R_{pi} = \text{score}_{pi} - \beta\,(\text{logp}_{pi} - \text{ref\_logp}_{pi})$.
+- Advantage: $A_{pi} = R_{pi} - \frac{1}{k-1}\sum_{j\ne i} R_{pj}$ (baseline = mean of the *other* samples for the same prompt).
+- Return the `(P, k)` float array.
+
+**Example**
+```
+rloo_advantages([[1, 0, 0, 1]], [[-5, -5, -5, -5]], [[-5, -5, -5, -5]], 0.1)
+-> [[ 0.6667, -0.6667, -0.6667,  0.6667]]
+```""",
+        "setup": RLOO_SETUP,
+        "starter": "def rloo_advantages(scores, logp, ref_logp, beta):\n    import numpy as np\n    pass\n",
+        "solution": r"""def rloo_advantages(scores, logp, ref_logp, beta):
+    import numpy as np
+    s, lp, rl = (np.asarray(a, dtype=float) for a in (scores, logp, ref_logp))
+    R = s - beta * (lp - rl)
+    k = R.shape[1]
+    loo_mean = (R.sum(axis=1, keepdims=True) - R) / (k - 1)
+    return R - loo_mean
+""",
+        "tests": [
+            {"call": "rloo_advantages([[1, 0, 0, 1]], [[-5, -5, -5, -5]], [[-5, -5, -5, -5]], 0.1)",
+             "expect": "np.array([[2/3, -2/3, -2/3, 2/3]])"},
+            {"call": "rloo_advantages([[1.0, 0.0]], [[-10.0, -12.0]], [[-11.0, -12.0]], 0.5)", "expect": "np.array([[0.5, -0.5]])"},
+            {"call": "rloo_advantages(SC, LPQ, RFQ, 0.05)", "expect": "_rloo_ref(SC, LPQ, RFQ, 0.05)", "hidden": True},
+            {"call": "rloo_advantages([[2.0, 2.0, 2.0]], [[-3.0, -3.0, -3.0]], [[-4.0, -4.0, -4.0]], 1.0)", "expect": "np.zeros((1, 3))", "hidden": True},
+            {"call": "rloo_advantages(SC, LPQ, RFQ, 0.0)",
+             "check": "np.allclose(out, SC.shape[1] / (SC.shape[1] - 1) * (SC - SC.mean(axis=1, keepdims=True)))", "hidden": True},
+            {"call": "rloo_advantages([[3.0, 1.0], [0.0, 0.5]], [[-1.0, -2.0], [-1.0, -1.0]], [[-2.0, -2.0], [-1.0, -3.0]], 1.0)",
+             "expect": "np.array([[1.0, -1.0], [1.5, -1.5]])", "hidden": True},
+        ],
+        "answer": r"""Compute the KL-penalized reward per completion, then subtract the leave-one-out mean: $(\sum_j R_j - R_i)/(k-1)$. Vectorized $O(Pk)$. Equivalently $A_i=\frac{k}{k-1}(R_i-\bar R)$: RLOO is a mean-centred advantage, rescaled.
+
+**Why leave one out:** the baseline must not depend on the sample it is subtracted from. With the other $k-1$ samples, $\mathbb E[b_i\nabla\log\pi(y_i)]=0$, so the estimator $\frac1k\sum_iA_i\nabla\log\pi(y_i|x)$ is unbiased for $\nabla\mathbb E[R]$ while still cancelling the prompt's difficulty. Including $R_i$ in its own baseline (the plain group mean) shrinks every advantage by $\frac{k-1}{k}$, a scale bias rather than a direction bias.
+
+**RLOO vs PPO vs GRPO** (Ahmadian et al. 2024, "Back to Basics"): RLHF starts from a strong SFT policy and has a sequence-level reward, so PPO's machinery buys little. RLOO drops the critic, GAE and (usually) clipping. It treats the full completion as one action and folds the KL into the reward as the sampled sequence-level penalty. The paper reports it beating PPO, DPO and RAFT at lower memory cost. GRPO also divides by the group std, puts the KL in the loss and keeps PPO's token-level ratio clipping. All of these give zero signal when every sample for a prompt scores the same.""",
+        "links": [{"label": "Back to Basics: RLOO (arXiv 2402.14740)", "url": "https://arxiv.org/abs/2402.14740"}],
     },
     {
         "id": "post-rejection-filter",
@@ -528,10 +635,40 @@ Initialization: $A\sim$ small Gaussian (or Kaiming), $B=0$, so $\Delta W=0$ and 
     },
     # ------------------------------------------------------------------ recall / math / intuition
     {
+        "id": "post-sft-data-recipe",
+        "type": "recall",
+        "track": "posttraining",
+        "concept": "SFT",
+        "title": "What SFT teaches, and what makes SFT data good",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/2305.11206",
+        "prompt": r"""What does supervised fine-tuning actually teach a pretrained model? Discuss LIMA's superficial alignment hypothesis, quality vs quantity vs diversity of SFT data, chat templates and which tokens receive loss, and the main failure modes of SFT.""",
+        "answer": r"""**What it teaches:** mostly *format and behaviour*: the turn structure, following instructions, persona, tone, refusing or answering, when to stop. Most knowledge and skill come from pretraining. **LIMA** (Zhou et al. 2023) fine-tuned LLaMA-65B on only ~1,000 carefully curated examples, with no RL. In their human study its answers were equivalent to or preferred over GPT-4's in 43% of cases. Hence the "superficial alignment hypothesis": alignment mainly selects a sub-distribution the model already knows.
+
+**Quality, diversity, quantity:** for style and format, a small, diverse, high-quality set beats a large noisy one. Duplicated or templated prompts teach narrow habits. For *capabilities* (math, code, long reasoning), large volumes of verified data still help: DeepSeek-R1's SFT stage used ~800k samples, mostly rejection-sampled reasoning traces. Mix tasks to avoid forgetting, and decontaminate against evaluations.
+
+**Chat template and loss mask:** conversations are serialized with role markers and an end-of-turn token. The template must match exactly between training and inference. Loss goes only on **assistant** tokens, in every assistant turn, *including* the end-of-turn token so the model learns to stop. System and user tokens are masked. Packing needs per-example attention masks, or at least correct masking.
+
+**Failure modes**
+- **Imitation without capability:** copying a stronger model's style yields confident-sounding answers the model can't back up (Gudibande et al. 2023, "The False Promise of Imitating Proprietary LLMs").
+- **Hallucination:** fine-tuning on facts the model doesn't know teaches it to answer beyond its knowledge.
+- **Exposure bias:** SFT is off-policy imitation. The model never sees its own mistakes, which motivates the preference and RL stages.
+- **Forgetting and narrowing.** Over-training: many epochs at high LR. Learned length and verbosity biases. Template or masking bugs, e.g. training on the user turns.""",
+        "key_points": [
+            "SFT mainly teaches format/behaviour; knowledge comes from pretraining (LIMA: ~1k curated examples on LLaMA-65B, no RL; superficial alignment hypothesis)",
+            "small, diverse, high-quality data wins for style; large verified data still helps capabilities (e.g. R1's ~800k rejection-sampled SFT set)",
+            "chat template must match train/inference; loss only on assistant tokens of every turn, including the end-of-turn token",
+            "imitating a stronger model's style without its knowledge gives confident but wrong outputs; training on unknown facts encourages hallucination",
+            "SFT is off-policy imitation (exposure bias), motivating preference/RL stages; also forgetting, verbosity, masking bugs",
+        ],
+        "links": [{"label": "LIMA (arXiv 2305.11206)", "url": "https://arxiv.org/abs/2305.11206"}],
+    },
+    {
         "id": "post-instructgpt-pipeline",
         "type": "recall",
         "track": "posttraining",
-        "concept": "RLHF with PPO",
+        "concept": "RLHF with PPO & RLOO",
         "title": "The InstructGPT pipeline (SFT -> RM -> PPO)",
         "difficulty": "easy",
         "priority": 3,
@@ -558,7 +695,7 @@ Initialization: $A\sim$ small Gaussian (or Kaiming), $B=0$, so $\Delta W=0$ and 
         "id": "post-ppo-rlhf-components",
         "type": "recall",
         "track": "posttraining",
-        "concept": "RLHF with PPO",
+        "concept": "RLHF with PPO & RLOO",
         "title": "PPO-RLHF moving parts and data flow",
         "difficulty": "medium",
         "priority": 3,
@@ -674,7 +811,7 @@ Failure: with finite data many pairs are seen in one direction only, so the empi
 
 IPO picks $\Psi=$ identity (bounded). The empirical objective becomes a regression:
 $$\mathbb E\Big[\Big(\log\frac{\pi_\theta(y_w)\pi_{ref}(y_l)}{\pi_\theta(y_l)\pi_{ref}(y_w)}-\frac{1}{2\tau}\Big)^2\Big].$$
-The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penalized and $\tau$ genuinely controls distance from the reference, even for deterministic preferences. No reward model is needed. The cost: the target margin is the same for every pair, whatever the true preference strength.""",
+The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penalized and $\tau$ genuinely controls distance from the reference, even for deterministic preferences. For example, with target 1 a margin of 7 costs $(7-1)^2=36$, as much as a margin of $-5$, whereas DPO's logistic loss keeps rewarding larger margins. No reward model is needed. The cost: the target margin is the same for every pair, whatever the true preference strength.""",
         "key_points": [
             "PsiPO framework; RLHF/DPO use Psi = logit under Bradley-Terry",
             "empirical p=1 implies infinite reward gap -> pi(y_l) -> 0",
@@ -697,7 +834,7 @@ The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penaliz
 
 **Setup:** a synthetic "gold" RM (6B) labels preferences used to train proxy RMs of many sizes (about 3M to 3B parameters). Policies are optimized against the proxy with best-of-$n$ and with PPO, and the **gold** score is measured as a function of $d=\sqrt{\mathrm{KL}(\pi\|\pi_{init})}$.
 
-**Fits:** best-of-$n$, $R(d)=d(\alpha-\beta d)$; RL, $R(d)=d(\alpha-\beta\log d)$. Both rise and then fall. The coefficients vary smoothly, roughly logarithmically, with proxy-RM size: larger RMs and more preference data over-optimize less and reach higher peak gold reward. For best-of-$n$, $\mathrm{KL}=\log n-\frac{n-1}{n}$. In their RL runs, adding a KL penalty mostly acted like early stopping: it moved runs along the same gold-vs-KL curve rather than improving the frontier.
+**Fits:** best-of-$n$, $R(d)=d(\alpha-\beta d)$; RL, $R(d)=d(\alpha-\beta\log d)$. Both rise and then fall. The coefficients vary smoothly, roughly logarithmically, with proxy-RM size: larger RMs and more preference data over-optimize less and reach higher peak gold reward. For best-of-$n$ they used the analytical $\mathrm{KL}=\log n-\frac{n-1}{n}$, which Beirami et al. (2024) later showed is an upper bound on the true KL. In their RL runs, adding a KL penalty mostly acted like early stopping: it moved runs along the same gold-vs-KL curve rather than improving the frontier.
 
 **Levers:** larger or better RMs and more data; RM ensembles or uncertainty penalties; a KL budget with early stopping chosen on a held-out gold proxy; periodically retraining the RM on fresh policy samples; and verifiable rule-based rewards where possible. The DeepSeek-R1 paper avoided neural RMs for reasoning because of reward hacking, and used the preference RM only in the final 400 of 1,700 steps of its last RL stage.""",
         "key_points": [
@@ -714,25 +851,27 @@ The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penaliz
         "type": "recall",
         "track": "posttraining",
         "concept": "Reward modeling",
-        "title": "Outcome vs process rewards vs rule-based verifiers",
+        "title": "Designing rewards for RL post-training: verifiers, reward models, LLM judges",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""Compare outcome reward models (ORMs), process reward models (PRMs), and rule-based verifiers as training signals for reasoning. Why did the DeepSeek-R1 authors list PRMs as an unsuccessful attempt?""",
-        "answer": r"""**ORM:** scores the final answer or whole trajectory, learned or via answer matching. Credit is sparse: one bit for a long chain. It can reward correct answers reached by flawed reasoning (false positives).
+        "source": "https://jxzhangjhu.github.io/blog/2026/everything-about-rl-and-agentic-rl/",
+        "prompt": r"""You are setting up RL for a new task. Compare three reward sources: rule-based verifiers, learned Bradley-Terry reward models, and generative reward models / LLM-as-judge with rubrics. When does each fit, how does each get hacked, and how do you detect and mitigate reward hacking during training? (Process reward models are covered in the reasoning track.)""",
+        "answer": r"""**Rule-based verifiers** (RLVR): exact match after normalization, unit tests, compilers, instruction-constraint checkers. Cheap, precise and hard to fool *in-domain*, so they are the default wherever correctness is checkable. DeepSeek-R1-Zero used only accuracy and format rules and avoided neural reward models because of reward hacking at scale. Limits: binary and sparse, only verifiable tasks, and the checker's gaps get exploited: answer-extraction quirks (several boxed answers, a guessed final number), weak or special-casable tests, edits to the test harness in agentic settings, and format-only reward.
 
-**PRM:** scores each step. Labels come from humans (Lightman et al., *Let's Verify Step by Step*, PRM800K) or automatically from Monte Carlo rollouts that estimate the success probability from each prefix (Math-Shepherd style). The credit signal is denser and pinpoints the first error. Lightman et al. found process supervision beat outcome supervision for **reranking** solutions on MATH, and PRMs work well for step-level guided search.
+**Learned BT reward models:** cover fuzzy goals such as helpfulness, style and harmlessness. They are accurate only near their training distribution, so the policy finds their blind spots: length and verbosity, sycophancy, confident tone, lists and markdown, hedging. This is Goodhart over-optimization (Gao et al.). Mitigations: KL budget and early stopping, ensembles or uncertainty penalties, length-controlled rewards, and retraining the RM on fresh policy samples.
 
-**Rule-based verifiers:** exact answer match, unit tests, compilers. Cheap and precise, with little to hack within their domain, but limited to verifiable tasks, binary, and sparse. They power RLVR.
+**Generative RMs / LLM-as-judge:** a strong model scores pointwise against a rubric or compares pairwise, often after reasoning. Flexible and more robust out of distribution, but costly. Known biases (Zheng et al. 2023, MT-Bench): **position bias** (swap the order and average), **verbosity bias**, **self-preference** for its own family's outputs, plus sensitivity to formatting and prompt injection inside the response. Mitigate with reference answers and checklist rubrics, both orderings, calibration against human labels, ensembles of judges, and hiding identifying metadata.
 
-**R1's verdict (Supplementary G.2)**, three problems with PRMs at scale: (1) it is hard to define a fine-grained "step" in general reasoning; (2) it is hard to judge whether an intermediate step is correct, because model annotation is unreliable and human annotation does not scale; (3) any model-based PRM invites reward hacking, and retraining it adds compute and pipeline complexity. They found PRMs useful for reranking the top-N responses or for guided search, but not worth the overhead inside large-scale RL. R1-Zero used only accuracy and format rule rewards.""",
+**Detecting hacking:** track proxy reward against held-out *gold* evaluations (humans, a stronger judge, hidden tests). Divergence is the signature. Watch length, format and refusal statistics, KL growth and entropy, and per-component rewards. Read the highest-reward samples every few hundred steps. Red-team the reward function before training. R1 limited its preference RM to the final 400 of 1,700 RL steps because longer use led to hacking.""",
         "key_points": [
-            "ORM: sparse outcome-level credit; can reward right answers with wrong reasoning",
-            "PRM: step-level scores (PRM800K human labels or MC-rollout labels); denser credit, good for reranking/search",
-            "rule-based verifiers: exact match / tests, hard to hack, only verifiable domains",
-            "R1: hard to define steps, hard to label step correctness, model PRMs get reward-hacked + retraining cost",
-            "R1-Zero used only rule-based accuracy + format rewards",
+            "rule-based verifiers (exact match, unit tests, constraint checkers): cheap, precise, default where checkable; binary/sparse; exploited via extraction quirks, weak tests, harness edits",
+            "learned BT reward models: needed for fuzzy goals; hacked via length, sycophancy, style; mitigate with KL/early stopping, ensembles, length control, RM retraining",
+            "LLM-as-judge / generative RMs: flexible but costly; position, verbosity and self-preference biases plus injection; mitigate with rubrics/reference answers, swapped orderings, human calibration",
+            "detect hacking: proxy reward diverging from held-out gold evals, length/format/KL/entropy monitoring, reading top-reward samples",
+            "R1: rule rewards for reasoning; preference RM only in the final 400 of 1,700 steps to avoid hacking",
         ],
-        "links": [{"label": "Let's Verify Step by Step (arXiv 2305.20050)", "url": "https://arxiv.org/abs/2305.20050"}],
+        "links": [{"label": "Judging LLM-as-a-Judge (arXiv 2306.05685)", "url": "https://arxiv.org/abs/2306.05685"},
+                  {"label": "Gao et al. 2022 (arXiv 2210.10760)", "url": "https://arxiv.org/abs/2210.10760"}],
     },
     {
         "id": "post-grpo-vs-ppo",
@@ -788,10 +927,42 @@ The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penaliz
         ],
     },
     {
+        "id": "post-difficulty-reweighting",
+        "type": "math",
+        "track": "posttraining",
+        "concept": "GRPO & RLVR",
+        "title": "Which prompts does each advantage normalizer upweight?",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://github.com/stanford-cs336/assignment5-alignment",
+        "prompt": r"""Binary rewards; for prompt $x$ let $\eta(x)=\mathbb E_{y\sim\pi_\theta}[r(y|x)]$ be the policy's success rate. For a group of $G$ samples with mean $\mu$ and std $\sigma$, consider the per-prompt estimators $\frac1G\sum_j g_j\,\nabla\log\pi_\theta(y_j|x)$ with
+(i) Dr. GRPO: $g=r-\mu$; (ii) GRPO: $g=(r-\mu)/\sigma$; (iii) mean-normalized (MaxRL): $g=(r-\mu)/\mu$; (iv) rejection fine-tuning: $g=r$.
+As $G\to\infty$, each equals $\nabla_\theta\,\mathbb E_x[w(x)\,\eta(x)]$ for some weight $w$ that is not differentiated. Find $w$ for each and interpret.""",
+        "answer": r"""As $G\to\infty$, $\mu\to\eta$ and, for binary rewards, $\sigma\to\sqrt{\eta(1-\eta)}$. The key identity is the score-function trick, $\mathbb E_y[\nabla\log\pi]=0$, so
+$$\frac1G\sum_j(r_j-\mu)\nabla\log\pi(y_j)\to\mathbb E_y[(r-\eta)\nabla\log\pi]=\mathbb E_y[r\nabla\log\pi]=\nabla\eta(x).$$
+
+- **(i) Dr. GRPO:** $w=1$. This is the true policy gradient of the average success rate.
+- **(iv) RFT** (SFT on correct samples): $\mathbb E[r\nabla\log\pi]=\nabla\eta$, so also $w=1$. Same expectation as (i), but no baseline, so higher variance and no push away from wrong answers.
+- **(ii) GRPO:** $w=1/\sqrt{\eta(1-\eta)}$. This is symmetric, and large for both very hard ($\eta\to0$) and very easy ($\eta\to1$) prompts: $\eta=0.01$ or $0.99$ gets about 5x the weight of $\eta=0.5$. That is the "difficulty bias" Dr. GRPO criticized.
+- **(iii) Mean-normalized:** $w=1/\eta$, so the objective's gradient is $\mathbb E_x[\nabla\eta/\eta]=\nabla\,\mathbb E_x[\log\eta(x)]$: maximize the **log-likelihood of success**, hence "maximum-likelihood RL". It upweights hard prompts only ($\eta=0.01$ gets 50x the weight of $\eta=0.5$), like a classifier's log loss versus accuracy.
+
+**Finite-$G$ caveats:** when every sample in a group gets the same reward, all four give zero gradient, so prompts with $\eta\approx0$ contribute nothing until a success appears, whatever $w$ promises. $\mu$ and $\sigma$ are estimated from the same samples, which adds bias, and the $\epsilon$ in the denominator caps the weights. Sequence-length normalization adds a separate length bias on top.""",
+        "key_points": [
+            "as G->inf: mu->eta and sigma->sqrt(eta(1-eta)); E_y[(r-eta) grad log pi] = grad eta(x) by the score-function identity",
+            "Dr. GRPO (r - mu): w = 1, the unbiased gradient of mean success rate",
+            "RFT (r only): also w = 1 in expectation, but higher variance (no baseline, no negative signal)",
+            "GRPO std normalization: w = 1/sqrt(eta(1-eta)), upweights both very easy and very hard prompts",
+            "dividing by the mean: w = 1/eta, i.e. gradient of E[log eta(x)] (maximum likelihood of success), upweights hard prompts",
+            "finite G: all-equal groups give zero signal, so eta~0 prompts contribute nothing until a success is sampled",
+        ],
+        "links": [{"label": "CS336 assignment 5 (alignment)", "url": "https://github.com/stanford-cs336/assignment5-alignment"},
+                  {"label": "Dr. GRPO (arXiv 2503.20783)", "url": "https://arxiv.org/abs/2503.20783"}],
+    },
+    {
         "id": "post-r1-zero",
         "type": "recall",
         "track": "posttraining",
-        "concept": "Reasoning RL recipes",
+        "concept": "Recipes & pipelines",
         "title": "The DeepSeek-R1-Zero recipe",
         "difficulty": "medium",
         "priority": 3,
@@ -820,7 +991,7 @@ The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penaliz
         "id": "post-r1-pipeline",
         "type": "recall",
         "track": "posttraining",
-        "concept": "Reasoning RL recipes",
+        "concept": "Recipes & pipelines",
         "title": "The multi-stage DeepSeek-R1 pipeline and distillation",
         "difficulty": "hard",
         "priority": 3,
@@ -839,6 +1010,76 @@ The margin is driven to a finite target, $1/(2\tau)$, so overshooting is penaliz
             "distillation via SFT into Qwen/Llama beats running RL on the small base (Qwen2.5-32B-Zero)",
         ],
         "links": [{"label": "DeepSeek-R1 (arXiv 2501.12948)", "url": "https://arxiv.org/abs/2501.12948"}],
+    },
+    {
+        "id": "post-pipeline-design",
+        "type": "recall",
+        "track": "posttraining",
+        "concept": "Recipes & pipelines",
+        "title": "Design a post-training pipeline for a base model",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://jxzhangjhu.github.io/blog/2026/everything-about-rl-and-agentic-rl/",
+        "prompt": r"""You are handed a strong base model and asked to turn it into a chat assistant that is also good at math and code. Lay out the post-training pipeline: the stages, the data and signal each uses, what each fixes, and how you decide when to move on. Relate it to published recipes (InstructGPT, Llama 3, Tülu 3, DeepSeek-R1).""",
+        "answer": r"""**0. Evaluations first.** Build held-out, decontaminated suites for chat quality (judge-based, validated against humans), math and code (verifiable), instruction following, safety and over-refusal. Every later decision is read off these, not off training reward.
+
+**1. SFT.** Diverse instruction and chat data (human-written plus filtered synthetic/rejection-sampled), plus long-CoT traces if you want a reasoning style. Fixes format and instruction following and gives RL a policy that already succeeds sometimes. Move on when format is reliable and pass rates on the RL prompts are intermediate, not near 0.
+
+**2. Preference optimization.** Pairs sampled *on-policy* from the SFT model, labelled by humans, a reward model or an LLM judge. Then DPO (cheap, offline) or RM + PPO/RLOO (online). Fixes helpfulness, style, harmlessness. Watch length and verbosity.
+
+**3. RL with verifiable rewards.** Math answer checks, unit tests, instruction-constraint checkers, via GRPO/PPO. Improves reasoning and pass@1. Monitor entropy, response length and held-out evaluations for hacking.
+
+**4. Iterate and consolidate.** Rejection-sample the improved model into new SFT data, repeat, and average or merge checkpoints. Keep KL or replay data to limit forgetting.
+
+**Published recipes**
+- InstructGPT: SFT, then RM, then PPO with a pretraining-loss mix (PPO-ptx).
+- Llama 3: several rounds of reward modeling, rejection sampling, SFT and DPO (no PPO), with model averaging.
+- Tülu 3: SFT, then DPO on preference data mixing on-policy and off-policy completions, then RLVR.
+- DeepSeek-R1: cold-start SFT on readable long CoT, then reasoning RL, then rejection-sampled SFT (~800k samples, reasoning and general) from the base, then a final RL stage with rule rewards plus preference RMs.
+
+**Decision rules:** on-policy data beats off-policy for preference stages. Use verifiable rewards wherever they exist and learned rewards only where needed, and for few steps. Stop a stage when held-out evaluations plateau or proxy reward diverges from them.""",
+        "key_points": [
+            "build held-out decontaminated evals first; decisions read off evals, not training reward",
+            "SFT on diverse instruction data (and long-CoT if wanted) to fix format and make RL prompts solvable at intermediate pass rates",
+            "preference stage on on-policy samples labelled by humans/RM/judge, via DPO or RM+PPO/RLOO, for helpfulness/style/safety",
+            "RLVR stage with verifiers (math checks, unit tests, constraint checkers) for reasoning; monitor entropy, length, hacking",
+            "iterate: rejection-sample into new SFT data, merge/average checkpoints; recipes: InstructGPT (SFT-RM-PPO), Llama 3 (rounds of RS+SFT+DPO), Tülu 3 (SFT-DPO-RLVR), R1 (cold start-RL-RS SFT-RL)",
+        ],
+        "links": [{"label": "Tülu 3 (arXiv 2411.15124)", "url": "https://arxiv.org/abs/2411.15124"},
+                  {"label": "Llama 3 (arXiv 2407.21783)", "url": "https://arxiv.org/abs/2407.21783"}],
+    },
+    {
+        "id": "post-rlvr-sharpening",
+        "type": "recall",
+        "track": "posttraining",
+        "concept": "Recipes & pipelines",
+        "title": "Does RLVR teach new reasoning or sharpen the base model?",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/2504.13837",
+        "prompt": r"""Does reinforcement learning with verifiable rewards give a model reasoning abilities its base model lacks, or does it sharpen what the base can already sample? Describe the pass@k evidence, the mechanism behind it, the counter-arguments, and what you would change in training if you wanted to expand the boundary.""",
+        "answer": r"""**Evidence for sharpening** (Yue et al. 2025): across model families, RL algorithms and math, code and visual benchmarks, RLVR models beat their base models at small $k$ (pass@1), but **base models reach higher pass@k at large $k$**. Coverage and perplexity analyses show the RLVR model's correct reasoning paths already lie in the base model's sampling distribution. The coverage boundary often *narrows* as RL training continues. Six RLVR algorithms performed similarly by this measure. Distillation from a stronger teacher, by contrast, did add new reasoning patterns.
+
+**Mechanism**
+- Reward maximization with a reverse-KL anchor is mode-seeking: it moves mass onto trajectories that already succeed.
+- GRPO-style updates give **zero gradient** on prompts where no sample succeeds, so the policy cannot learn what it never samples.
+- Policy **entropy collapses** early, shrinking exploration. This is why DAPO's clip-higher, entropy bonuses, and higher temperature help.
+
+**Counterpoints**
+- pass@1 (sample efficiency) is what users experience; turning a 1-in-100 behaviour into a 9-in-10 one is valuable even if it is "only" sharpening.
+- Large-$k$ pass rates can be inflated by guessing on tasks with small answer spaces.
+- Longer, more diverse RL with resets has been reported to push the boundary on some tasks, so the result describes current practice more than a limit of RL.
+- Also, RLVR with random or spurious rewards still improved some model families (notably Qwen2.5-Math). That fits elicitation of latent behaviours, and it means gains should be checked across base models.
+
+**To expand rather than sharpen:** report full pass@k curves, not only pass@1. Keep entropy up. Curate prompts at intermediate pass rates (curriculum, dynamic sampling). Use pass@k-aware objectives. Add exploration or search, or seed new behaviours by distillation or SFT before RL. Use multi-turn and tool environments with richer feedback.""",
+        "key_points": [
+            "Yue et al. 2025: RLVR beats base at small k, but base models reach higher pass@k at large k; RLVR paths already lie in the base distribution; boundary can narrow with training",
+            "distillation from a stronger teacher can add genuinely new reasoning patterns, unlike current RLVR",
+            "mechanism: mode-seeking reward maximization, zero gradient on prompts with no successes, entropy collapse",
+            "counterpoints: pass@1 gains matter in practice; large-k pass can be inflated by guessing; longer/diverse RL reportedly expands some boundaries; spurious-reward gains are model-specific",
+            "to expand: track pass@k curves, preserve entropy (clip-higher, temperature), intermediate-difficulty curricula, exploration/search, seed behaviours via distillation",
+        ],
+        "links": [{"label": "Yue et al. 2025 (arXiv 2504.13837)", "url": "https://arxiv.org/abs/2504.13837"}],
     },
     {
         "id": "post-star-expert-iteration",
@@ -1025,20 +1266,6 @@ Empirically, on-policy RL tends to forget less than SFT on off-policy data for t
     },
     # ------------------------------------------------------------------ puzzles
     {
-        "id": "post-puzzle-dpo-init-loss",
-        "type": "puzzle",
-        "track": "posttraining",
-        "concept": "DPO & variants",
-        "title": "DPO loss at initialization",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""At the start of DPO training the policy equals the reference ($\pi_\theta=\pi_{ref}$). What is the per-pair DPO loss (natural log), for any $\beta$? Give 4 decimals.""",
-        "final_answer": "0.6931",
-        "accept": ["ln 2", "log 2", "ln2", "log2", "0.693"],
-        "answer_tol": 1e-3,
-        "answer": r"""Both log-ratios are 0, so the margin is $u=0$ and the loss is $-\log\sigma(0)=-\log\tfrac12=\ln2\approx0.6931$. The implicit-reward accuracy starts at 0 if ties count as wrong. If your first logged DPO loss is not $\ln2$, the reference log-probs or the masking are wrong (e.g. different dropout or tokenization between policy and reference).""",
-    },
-    {
         "id": "post-puzzle-lora-params",
         "type": "puzzle",
         "track": "posttraining",
@@ -1065,5 +1292,49 @@ Empirically, on-policy RL tends to forget less than SFT on off-policy data for t
         "accept": ["0.56953", "0.570", "0.57"],
         "answer_tol": 1e-3,
         "answer": r"""All-equal happens if all succeed ($0.9^8=0.43047$) or all fail ($0.1^8=10^{-8}$). So $P(\text{signal})=1-0.43047-10^{-8}\approx0.5695$. About 43% of rollouts on such an easy prompt are wasted. As training makes prompts easy, the effective batch shrinks, which motivates DAPO's dynamic sampling (oversample, then drop all-equal groups) and curricula that keep prompts at intermediate pass rates.""",
+    },
+    {
+        "id": "post-bon-kl-puzzle",
+        "type": "puzzle",
+        "track": "posttraining",
+        "concept": "Reward modeling",
+        "title": "KL cost of best-of-16",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/2401.01879",
+        "prompt": r"""Best-of-$n$: draw $n=16$ samples from $\pi_{ref}$ and return the one with the highest reward. The commonly used formula for $\mathrm{KL}(\pi_{BoN}\,\|\,\pi_{ref})$ is $\log n - \frac{n-1}{n}$. Evaluate it in nats to 3 decimals. (Then: where does it come from, and is it exact?)""",
+        "final_answer": "1.835",
+        "accept": ["1.8351", "1.84"],
+        "answer_tol": 0.002,
+        "answer": r"""$\log 16 - 15/16 = 2.7726 - 0.9375 = \mathbf{1.835}$ nats.
+
+**Derivation** (continuous rewards, no ties): let $u = F(r(y))$ be the reward's CDF under $\pi_{ref}$, which is uniform on $[0,1]$. The best-of-$n$ sample has density $\pi_{BoN}(y) = n\,u^{n-1}\pi_{ref}(y)$. So $\mathrm{KL} = \mathbb E_{BoN}[\log n + (n-1)\log u]$. The max of $n$ uniforms has $\mathbb E[\log u] = -1/n$, so $\mathrm{KL} = \log n - (n-1)/n$.
+
+**Not exact in general:** Beirami et al. (2024) show it is an **upper bound** on the true KL. It is close when $n\varepsilon\ll1$ ($\varepsilon$ = the reference probability of the best response) and can be very loose when good responses are likely under $\pi_{ref}$, e.g. when many samples are identical.
+
+**Why it matters:** BoN is the standard KL-efficient baseline for alignment. Its KL grows only like $\log n$, so even $n=1000$ costs under 6 nats. Gao et al. plot gold reward against $\sqrt{\mathrm{KL}}$ with this formula to compare BoN with RL over-optimization.""",
+        "links": [{"label": "Beirami et al. 2024 (arXiv 2401.01879)", "url": "https://arxiv.org/abs/2401.01879"}],
+    },
+    {
+        "id": "post-dpo-margin-puzzle",
+        "type": "puzzle",
+        "track": "posttraining",
+        "concept": "DPO & variants",
+        "title": "The DPO-optimal margin for a 75% preference",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://prachub.com/resources/llm-post-training-interview-questions-sft-dpo-ppo-and-grpo-trade-offs",
+        "prompt": r"""For one prompt, annotators prefer $y_w$ over $y_l$ 75% of the time, and the dataset contains the pair in both orders in a 3:1 ratio. With $\beta=0.1$, what log-ratio margin
+$$h=\log\frac{\pi_\theta(y_w)}{\pi_{ref}(y_w)}-\log\frac{\pi_\theta(y_l)}{\pi_{ref}(y_l)}$$
+minimizes the expected DPO loss? Two decimals.""",
+        "final_answer": "10.99",
+        "accept": ["10.986", "11.0", "11", "10.98"],
+        "answer_tol": 0.02,
+        "answer": r"""Expected loss: $\ell(h) = -0.75\log\sigma(\beta h) - 0.25\log\sigma(-\beta h)$. Setting $\ell'(h)=0$ gives $\sigma(\beta h) = 0.75$, so $\beta h = \mathrm{logit}(0.75) = \ln 3$ and
+$$h = \ln 3/0.1 \approx \mathbf{10.99}.$$
+
+**Reading it:** DPO fits the implicit reward gap $\beta h$ to the preference log-odds, exactly as a Bradley-Terry RM would. In log-probability units the movement is $1/\beta$ times larger: here the policy must shift the odds of $y_w$ vs $y_l$ by $e^{11}\approx 60{,}000$x relative to the reference. A smaller $\beta$ means more movement per unit of preference.
+
+If the data only ever shows $y_w\succ y_l$ (empirical $p=1$), the optimum is $h\to\infty$ for **any** $\beta$, which is IPO's motivation. If $p=0.5$, then $h=0$.""",
     },
 ]

@@ -427,7 +427,110 @@ The tests show the trade-off: the constant sequence is best at order 0 (more par
 
 Pitfalls: counting contexts over different position ranges for different $k$ (then the totals are not comparable codes for the same data); forgetting $0\log 0=0$. Refined MDL uses normalized ML or prequential codes instead of the crude $\frac12\log n$.""",
     },
-    # ------------------------------------------------------------------ PAC / VC / Rademacher
+    {
+        "id": "thy-tail-bounds",
+        "type": "code",
+        "track": "theory",
+        "concept": "Concentration",
+        "title": "Chebyshev, Hoeffding, Bernstein and Chernoff on a Bernoulli mean",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://tselilschramm.org/mltheory/ma.pdf",
+        "prompt": r"""Let $S\sim\mathrm{Binomial}(n,p)$ and $\bar X=S/n$. For a deviation $t>0$ with $p+t\le1$, implement `tail_bounds(n, p, t)` returning a tuple of five floats bounding (or computing) $P(\bar X-p\ge t)$:
+
+1. `exact`: $\sum_{k\ge k_0}\binom nk p^k(1-p)^{n-k}$ with $k_0=\lceil n(p+t)\rceil$ (guard float error, e.g. `math.ceil(n * (p + t) - 1e-9)`).
+2. `chebyshev`: $\min\big(1,\ \frac{p(1-p)}{nt^2}\big)$.
+3. `hoeffding`: $e^{-2nt^2}$.
+4. `bernstein`: $\exp\!\Big(-\dfrac{nt^2}{2p(1-p)+2t/3}\Big)$ (summands satisfy $X_i-p\le1$).
+5. `chernoff_kl`: $e^{-n\,\mathrm{KL}(p+t\,\Vert\,p)}$ with the Bernoulli KL in nats, $\mathrm{KL}(q\Vert p)=q\ln\frac qp+(1-q)\ln\frac{1-q}{1-p}$ and $0\ln0=0$.
+
+$n$ can be up to 5000, so `math.comb(n, k) * p**k` overflows a float; work in log space (`math.lgamma`).
+
+**Example**
+```
+tail_bounds(100, 0.5, 0.1)
+-> (0.02844..., 0.25, 0.13533..., 0.17123..., 0.13351...)
+```
+Constraints: $1\le n\le5000$, $0<p<1$, $0<t\le1-p$.""",
+        "starter": "def tail_bounds(n, p, t):\n    import math\n    pass\n",
+        "solution": """def tail_bounds(n, p, t):
+    import math
+    q = p + t
+    k0 = max(0, math.ceil(n * q - 1e-9))
+    lp, l1p = math.log(p), math.log1p(-p)
+    lfn = math.lgamma(n + 1)
+    exact = 0.0
+    for k in range(k0, n + 1):
+        exact += math.exp(lfn - math.lgamma(k + 1) - math.lgamma(n - k + 1) + k * lp + (n - k) * l1p)
+    var = p * (1 - p)
+    cheb = min(1.0, var / (n * t * t))
+    hoeff = math.exp(-2 * n * t * t)
+    bern = math.exp(-n * t * t / (2 * var + 2 * t / 3))
+    kl = q * math.log(q / p)
+    if q < 1:
+        kl += (1 - q) * math.log((1 - q) / (1 - p))
+    chern = math.exp(-n * kl)
+    return min(exact, 1.0), cheb, hoeff, bern, chern
+""",
+        "tests": [
+            {"call": "tail_bounds(100, 0.5, 0.1)", "expect": "(0.028443966820490395, 0.25, 0.1353352832366127, 0.17123714294478817, 0.1335136772513175)", "tol": 1e-9},
+            {"call": "tail_bounds(1000, 0.01, 0.01)", "expect": "(0.0032883597877274664, 0.099, 0.8187307530779818, 0.022860664987168308, 0.01996809405617013)", "tol": 1e-9},
+            {"call": "tail_bounds(5, 0.5, 0.5)", "expect": "(0.03125, 0.2, 0.0820849986238988, 0.2231301601484298, 0.03125)", "tol": 1e-9, "hidden": True},
+            {"call": "tail_bounds(10, 0.1, 0.2)", "expect": "(0.0701908264, 0.225, 0.44932896411722156, 0.2789854233226987, 0.21510352222045503)", "tol": 1e-9, "hidden": True},
+            {"call": "tail_bounds(20, 0.3, 0.15)", "expect": "(0.11333146287697841, 0.4666666666666667, 0.40656965974059917, 0.42088964086133857, 0.3692049577859134)", "tol": 1e-9, "hidden": True},
+            {"call": "tail_bounds(4000, 0.5, 0.02)", "check": "abs(out[0] - 0.005963623393591034) < 1e-9 and abs(out[4] - 0.040727412806136946) < 1e-9 and out[0] <= out[4] <= out[2]", "hidden": True},
+        ],
+        "answer": r"""Sum the binomial upper tail with log-space terms, then evaluate four closed forms. $O(n)$.
+
+**What the numbers say** (exact vs bounds):
+- Fair coin, $n=100$, $t=0.1$: exact 0.028; Chernoff-KL 0.134, Hoeffding 0.135, Bernstein 0.171, Chebyshev 0.25. With variance $1/4$, Hoeffding is nearly the best exponential bound.
+- Rare event, $n=1000$, $p=0.01$, $t=0.01$: exact 0.0033; Chernoff-KL 0.020, Bernstein 0.023, Chebyshev 0.099, **Hoeffding 0.82**. Hoeffding only knows the range $[0,1]$ and acts as if the variance were $1/4$; Bernstein uses $p(1-p)\approx0.01$ and is 35× tighter.
+
+**Ordering.** Chernoff-KL is the optimized Chernoff bound for a Bernoulli sum, so it is the tightest of the exponential bounds; Pinsker ($\mathrm{KL}\ge2t^2$) shows it is always $\le$ Hoeffding. Bernstein is a variance-aware relaxation of the same Chernoff bound. All exponential bounds miss the true tail by a polynomial prefactor of order $1/\sqrt n$, which the exact sum shows.
+
+**Why it matters.** Generalization and evaluation bounds built on Hoeffding pay $1/t^2$ even when losses are rare. Variance-sensitive (Bernstein / KL) versions give the "fast rate" when error rates are small: the PAC-Bayes-kl and realizable bounds are this effect.
+
+Pitfalls: `math.comb(4000, 2080) * 0.5**4000` overflows; the KL arguments in the wrong order ($\mathrm{KL}(p\Vert p+t)$ is a different, looser number); $\lceil n(p+t)\rceil$ without the float guard skips a term when $n(p+t)$ is an integer.""",
+        "links": [{"label": "CS229M/STATS214 notes (Ma), ch. 3", "url": "https://tselilschramm.org/mltheory/ma.pdf"}],
+    },
+    # ------------------------------------------------------------------ concentration, PAC / VC / Rademacher
+    {
+        "id": "thy-hoeffding-chernoff",
+        "type": "math",
+        "track": "theory",
+        "concept": "Concentration",
+        "title": "Prove Hoeffding via Chernoff; when Bernstein wins",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://lowrank.github.io/rtg-mfdl/lectures/03-learning-theory/PRACTICE/",
+        "prompt": r"""Let $X_1,\dots,X_n$ be independent with $X_i\in[a_i,b_i]$ and $S=\sum_iX_i$.
+(a) Using the Chernoff method and Hoeffding's lemma ($\mathbb E e^{\lambda(X-\mathbb EX)}\le e^{\lambda^2(b-a)^2/8}$ for $X\in[a,b]$), prove $P(S-\mathbb ES\ge s)\le\exp\!\big(-2s^2/\sum_i(b_i-a_i)^2\big)$. Sketch why the lemma holds.
+(b) What is a sub-Gaussian variable, and how does Hoeffding fit that picture?
+(c) You want to estimate a rare failure rate $p\approx0.01$ to within $\pm0.005$ with probability $0.95$. Compare the sample sizes from Chebyshev, Hoeffding and Bernstein, and explain the ranking.""",
+        "answer": r"""**(a) Chernoff.** For any $\lambda>0$, Markov on $e^{\lambda(S-\mathbb ES)}$ and independence give
+$$P(S-\mathbb ES\ge s)\le e^{-\lambda s}\prod_i\mathbb Ee^{\lambda(X_i-\mathbb EX_i)}\le\exp\Big(-\lambda s+\frac{\lambda^2}8\sum_i(b_i-a_i)^2\Big).$$
+Minimizing over $\lambda$ ($\lambda^\star=4s/\sum_i(b_i-a_i)^2$) gives $\exp(-2s^2/\sum_i(b_i-a_i)^2)$. For $[0,1]$ variables and $s=nt$: $P(\bar X-\mu\ge t)\le e^{-2nt^2}$.
+
+**Lemma sketch.** WLOG $\mathbb EX=0$. Convexity: $e^{\lambda x}\le\frac{b-x}{b-a}e^{\lambda a}+\frac{x-a}{b-a}e^{\lambda b}$. Taking expectations gives $e^{\phi(h)}$ with $h=\lambda(b-a)$ and $\phi(h)=-hq+\ln(1-q+qe^h)$, $q=-a/(b-a)$. Then $\phi(0)=\phi'(0)=0$ and $\phi''\le\frac14$ (it is a Bernoulli variance), so Taylor gives $\phi(h)\le h^2/8$.
+
+**(b) Sub-Gaussian** with variance proxy $\sigma^2$: $\mathbb Ee^{\lambda(X-\mathbb EX)}\le e^{\lambda^2\sigma^2/2}$ for all $\lambda$, which implies tails $\le e^{-t^2/2\sigma^2}$. Proxies add over independent sums. Hoeffding's lemma says a $[a,b]$ variable is sub-Gaussian with $\sigma^2=(b-a)^2/4$: the worst case for its range, whatever its actual variance.
+
+**(c)** $\sigma^2=p(1-p)=0.0099$, $\epsilon=0.005$, $\delta=0.05$ (two-sided):
+- Chebyshev: $n\ge\sigma^2/(\delta\epsilon^2)=7{,}920$.
+- Hoeffding: $n\ge\ln(2/\delta)/(2\epsilon^2)\approx73{,}800$.
+- Bernstein, $P(|\bar X-p|\ge\epsilon)\le2\exp\!\big(-\frac{n\epsilon^2}{2\sigma^2+2\epsilon/3}\big)$: $n\approx3{,}400$.
+- CLT reference: $1.96^2\sigma^2/\epsilon^2\approx1{,}500$.
+
+Hoeffding is worst because it assumes variance $1/4$, 25× the truth. Chebyshev uses the variance but has a $1/\delta$ tail. Bernstein uses both the variance and an exponential tail, so it wins whenever $\sigma^2\ll$ range$^2$. Its $2\epsilon/3$ term takes over for tiny $\sigma^2$, giving a $1/\epsilon$ "fast rate" instead of $1/\epsilon^2$.""",
+        "key_points": [
+            "Chernoff: P(S − ES ≥ s) ≤ e^{−λs} Π E e^{λ(X_i − EX_i)} by Markov on the exponential and independence",
+            "Hoeffding's lemma bounds each factor by exp(λ²(b_i − a_i)²/8); optimizing λ = 4s/Σ(b_i − a_i)² gives exp(−2s²/Σ(b_i − a_i)²), i.e. e^{−2nt²} for [0,1] means",
+            "the lemma follows from convexity of e^{λx} on [a,b] plus a second-order bound ≤ 1/4 on the log-MGF",
+            "sub-Gaussian: MGF ≤ exp(λ²σ²/2); bounded variables have proxy (b − a)²/4 regardless of their true variance, and proxies add",
+            "for p = 0.01, ±0.005, δ = 0.05: Hoeffding ≈ 74k samples, Chebyshev ≈ 7.9k, Bernstein ≈ 3.4k, because Bernstein uses the small variance with an exponential tail",
+        ],
+        "links": [{"label": "CS229M/STATS214 notes (Ma), ch. 3", "url": "https://tselilschramm.org/mltheory/ma.pdf"}],
+    },
     {
         "id": "thy-pac-realizable-bound",
         "type": "math",
@@ -522,6 +625,8 @@ measures how well $\mathcal F$ can correlate with random noise *on this sample*;
 
 **Bound.** With probability $\ge1-\delta$, for all $f\in\mathcal F$: $\mathbb Ef\le\hat{\mathbb E}_Sf+2\mathfrak R_m(\mathcal F)+\sqrt{\ln(1/\delta)/(2m)}$. With the empirical $\hat{\mathfrak R}_S$ the last term becomes $3\sqrt{\ln(2/\delta)/(2m)}$.
 
+**Data-dependent.** If the inputs all lie on a line, the class realizes few patterns on them and $\hat{\mathfrak R}_S$ is small even when the VC dimension is huge. For a $\pm1$-valued class, Massart's lemma plus Sauer–Shelah give $\hat{\mathfrak R}_S\le\sqrt{2d\ln(em/d)/m}$, recovering the VC rate as a worst case.
+
 **Proof.** (1) *McDiarmid*: $\Phi(S)=\sup_f(\mathbb Ef-\hat{\mathbb E}_Sf)$ changes by at most $1/m$ when one point changes, so it concentrates around its mean. (2) *Symmetrization*: introduce a ghost sample $S'$; since $z_i, z_i'$ are exchangeable, swapping them is the same as multiplying by a random sign, so $\mathbb E\Phi\le2\mathfrak R_m$.
 
 **Linear class.**
@@ -533,31 +638,36 @@ $$\sup_{\lVert w\rVert\le B}\frac1m w^\top\sum_i\sigma_ix_i=\frac Bm\Big\lVert\s
             "proof = McDiarmid (bounded differences 1/m) + symmetrization with a ghost sample and random signs",
             "linear class: the sup equals (B/m)‖Σσ_i x_i‖ and Jensen gives R̂_S ≤ BX/√m, independent of dimension",
             "Talagrand contraction passes a Lipschitz loss (margin loss, 1/ρ) through, giving margin bounds",
+            "data-dependent: Massart + Sauer recover the VC rate sqrt(2d ln(em/d)/m), but R̂_S is much smaller when the sample is structured",
         ],
     },
     {
-        "id": "thy-invent-rademacher",
-        "type": "intuition",
+        "id": "thy-two-layer-rademacher",
+        "type": "math",
         "track": "theory",
         "concept": "Rademacher & uniform convergence",
-        "title": "Invent a data-dependent capacity measure",
-        "difficulty": "medium",
+        "title": "Width-independent Rademacher bound for two-layer ReLU nets",
+        "difficulty": "hard",
         "priority": 2,
-        "prompt": r"""VC bounds are worst-case over distributions and only use the class's combinatorics: the same bound applies whether your inputs are spread out or all lie on one line. Propose a capacity measure that (1) is computable from the sample you actually have, (2) is large exactly when the class can fit noise on that sample, and (3) yields a generalization bound. Why would it bound the generalization gap?""",
-        "answer": r"""Ask how well the class can fit **random labels on this sample**. Draw signs $\sigma_i\in\{\pm1\}$ uniformly and measure the best achievable correlation:
-$$\hat{\mathfrak R}_S(\mathcal F)=\mathbb E_\sigma\sup_{f}\frac1m\sum_i\sigma_if(x_i).$$
-If $\mathcal F$ realizes every labeling of $S$ it is $\approx1$ (pure memorization). For a single function it is 0. If the inputs sit on a line, the class realizes few patterns and the value is small, even when its VC dimension is huge.
+        "source": "https://lowrank.github.io/rtg-mfdl/lectures/03-learning-theory/PRACTICE/",
+        "prompt": r"""Consider two-layer ReLU networks $f(x)=\sum_{j=1}^wa_j\,\mathrm{relu}(w_j^\top x)$ with $\lVert a\rVert_1\le B_1$ and $\lVert w_j\rVert_2\le B_2$ for every $j$, on data with $\lVert x_i\rVert_2\le X$. Show that the empirical Rademacher complexity satisfies $\hat{\mathfrak R}_S\le2B_1B_2X/\sqrt n$, whatever the width $w$. Name each tool you use. What does the result say about overparameterized networks and weight decay, and what is the catch?""",
+        "answer": r"""**Step 1, outer layer (Hölder).** With $g_j=\frac1n\sum_i\sigma_i\,\mathrm{relu}(w_j^\top x_i)$, the supremum of $\sum_ja_jg_j$ over $\lVert a\rVert_1\le B_1$ is $B_1\max_j|g_j|$. So
+$$\hat{\mathfrak R}_S\le B_1\,\mathbb E_\sigma\sup_{\lVert w\rVert\le B_2}\Big|\frac1n\sum_i\sigma_i\,\mathrm{relu}(w^\top x_i)\Big|.$$
+**Step 2, contraction (Ledoux–Talagrand).** relu is 1-Lipschitz with $\mathrm{relu}(0)=0$; with the absolute value this costs a factor 2:
+$$\le2B_1\,\mathbb E_\sigma\sup_{\lVert w\rVert\le B_2}\Big|\frac1n\sum_i\sigma_iw^\top x_i\Big|.$$
+**Step 3, linear class (Cauchy–Schwarz, Jensen).** The supremum is $\frac{B_2}n\lVert\sum_i\sigma_ix_i\rVert$, and $\mathbb E\lVert\sum_i\sigma_ix_i\rVert\le\sqrt{\sum_i\lVert x_i\rVert^2}\le X\sqrt n$. Result: $\hat{\mathfrak R}_S\le2B_1B_2X/\sqrt n$.
 
-**Why it bounds the gap.** The gap $\sup_f(\mathbb Ef-\hat{\mathbb E}_Sf)$ is controlled by the gap between two independent samples $S, S'$. Because each pair $(z_i,z_i')$ is exchangeable, assigning points to $S$ or $S'$ at random is exactly the random sign $\sigma_i$. So "how much can the class overfit one half relative to the other" equals "how well can it correlate with noise": $\mathbb E[\text{gap}]\le2\mathfrak R_m$. McDiarmid makes this hold with high probability, and $\hat{\mathfrak R}_S$ itself concentrates, so it can be estimated from data.
+**Meaning.** Capacity is set by norms, not the number of units: you can add hidden units forever at fixed $B_1B_2$. By positive homogeneity ($a_j\,\mathrm{relu}(w_j^\top x)=(ca_j)\,\mathrm{relu}(w_j^\top x/c)$) the right quantity is the path norm $\sum_j|a_j|\lVert w_j\rVert$. Weight decay on both layers controls it, since $\frac12(a_j^2+\lVert w_j\rVert^2)\ge|a_j|\lVert w_j\rVert$, with equality at the balanced rescaling. With a margin loss this gives generalization bounds that do not grow with width, one theoretical account of why overparameterized two-layer nets need not overfit.
 
-**Consistency checks:** for a VC class, Massart plus Sauer give $\hat{\mathfrak R}_S\le\sqrt{2d\ln(em/d)/m}$, recovering VC rates. For norm-bounded linear predictors it is $\le BX/\sqrt m$, dimension-free. Zhang et al. (2017) is the measure in action: nets that fit random labels have $\hat{\mathfrak R}_S\approx1$, so class-level bounds are vacuous.""",
+**Catch.** For deep nets the analogous bounds multiply per-layer norms (e.g. products of spectral norms, Bartlett et al. 2017). These are numerically huge for trained networks, so the bounds stay loose, even though they correctly rank real-label vs random-label training.""",
         "key_points": [
-            "define R̂_S(F) = E_σ sup_f (1/m) Σ σ_i f(x_i): best correlation with random ±1 labels on this sample",
-            "it is ≈ 1 when F can fit arbitrary labelings and 0 for a single function; it adapts to where the data lie",
-            "symmetrization: the gap is bounded by the gap between two samples, which random signs model, so E[gap] ≤ 2R_m",
-            "McDiarmid concentration makes the bound hold w.h.p. and lets you use the empirical R̂_S",
-            "it recovers VC rates via Massart + Sauer and gives dimension-free BX/√m for norm-bounded linear classes",
+            "Hölder / ℓ1–ℓ∞ duality: sup over ‖a‖₁ ≤ B₁ of Σ a_j g_j = B₁ max_j |g_j|, reducing to a single hidden unit",
+            "Ledoux–Talagrand contraction for the 1-Lipschitz relu with relu(0) = 0 removes the nonlinearity at a factor 2 (absolute-value version)",
+            "the linear class gives (B₂/n) E‖Σ σ_i x_i‖ ≤ B₂X/√n by Cauchy–Schwarz and Jensen, so R̂_S ≤ 2B₁B₂X/√n",
+            "the bound is independent of width: capacity is controlled by the path norm Σ|a_j|‖w_j‖, which weight decay on both layers controls (AM–GM)",
+            "catch: deep versions multiply per-layer norms, which are huge for trained nets, so the bounds stay loose",
         ],
+        "links": [{"label": "CS229M/STATS214 notes (Ma), §5.3", "url": "https://tselilschramm.org/mltheory/ma.pdf"}],
     },
     {
         "id": "thy-invent-occam-bound",
@@ -611,6 +721,70 @@ What must be fixed: the language (equivalently a prior $P(h)=2^{-|d(h)|}$) must 
             "infinite VC dimension means shattered sets of every size, so NFL applies inside H and it is not PAC learnable",
             "no contradiction with deep learning: real tasks are far from uniform; architectures and SGD encode matching priors",
         ],
+    },
+    # ------------------------------------------------------------------ stability
+    {
+        "id": "thy-ridge-stability",
+        "type": "math",
+        "track": "theory",
+        "concept": "Stability",
+        "title": "Uniform stability of regularized ERM",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://lowrank.github.io/rtg-mfdl/lectures/03-learning-theory/PRACTICE/",
+        "prompt": r"""Let $A(S)=\arg\min_w F_S(w)$ with $F_S(w)=\frac1n\sum_{i=1}^n\ell(w,z_i)+\lambda\lVert w\rVert^2$, where $\ell(\cdot,z)$ is convex and $\rho$-Lipschitz. Let $S^{(i)}$ be $S$ with $z_i$ replaced by an independent $z'$.
+(a) Show $\mathbb E_S\big[L_D(A(S))-L_S(A(S))\big]=\mathbb E\big[\ell(A(S^{(i)}),z_i)-\ell(A(S),z_i)\big]$.
+(b) Prove $|\ell(A(S^{(i)}),z)-\ell(A(S),z)|\le\frac{2\rho^2}{\lambda n}$ for every $z$.
+(c) Combine with the regularization bias to choose $\lambda$ and state the resulting rate for $\lVert w^\star\rVert\le B$. What happens to the argument as $\lambda\to0$ (e.g. ridge regression with $d>n$)?""",
+        "answer": r"""**(a)** $z_i$ is independent of $S^{(i)}$, so $\mathbb E\,\ell(A(S^{(i)}),z_i)=\mathbb E\,L_D(A(S))$ (relabel $S^{(i)}$ as $S$). Averaging over $i$, $\mathbb E\,\ell(A(S),z_i)=\mathbb E\,L_S(A(S))$. Subtract. The generalization gap is exactly the average change in the loss on a point when it is swapped out of the training set.
+
+**(b)** $F_S$ is $2\lambda$-strongly convex and $u=A(S)$ minimizes it, so $F_S(v)-F_S(u)\ge\lambda\lVert v-u\rVert^2$ for $v=A(S^{(i)})$. Write
+$$F_S(v)-F_S(u)=F_{S^{(i)}}(v)-F_{S^{(i)}}(u)+\frac{\ell(v,z_i)-\ell(u,z_i)}n+\frac{\ell(u,z')-\ell(v,z')}n.$$
+The first difference is $\le0$ because $v$ minimizes $F_{S^{(i)}}$; each loss difference is $\le\rho\lVert v-u\rVert$. Hence $\lambda\lVert v-u\rVert^2\le\frac{2\rho}n\lVert v-u\rVert$, so $\lVert v-u\rVert\le\frac{2\rho}{\lambda n}$ and the loss changes by at most $\frac{2\rho^2}{\lambda n}$: **uniform stability $\beta=2\rho^2/(\lambda n)$**.
+
+**(c)** For any $w^\star$: $\mathbb EL_D(A(S))\le\mathbb EL_S(A(S))+\beta\le L_D(w^\star)+\lambda\lVert w^\star\rVert^2+\frac{2\rho^2}{\lambda n}$. With $\lVert w^\star\rVert\le B$, $\lambda=\frac{\rho}{B}\sqrt{2/n}$ gives excess risk $\le\rho B\sqrt{8/n}$: the same $1/\sqrt n$ rate as a Rademacher bound, with no reference to a hypothesis class.
+
+**$\lambda\to0$.** The strong-convexity modulus vanishes and $\beta=O(1/(\lambda n))$ blows up. For ridge with $d>n$, $\lambda\to0$ gives the min-norm interpolant, and swapping one point can move the solution a lot (the smallest singular value of $X$ controls it). Stability, not class size, is what regularization buys. For high-probability statements, Bousquet & Elisseeff's bound adds $O\big((n\beta+M)\sqrt{\ln(1/\delta)/n}\big)$, so it needs $\beta=o(1/\sqrt n)$; Feldman & Vondrák (2019) removed most of that requirement up to log factors.""",
+        "key_points": [
+            "the expected generalization gap equals the expected change in loss on z_i when z_i is replaced (z_i is a fresh test point for A(S^(i)))",
+            "λ‖w‖² makes F_S 2λ-strongly convex: F_S(v) − F_S(u) ≥ λ‖v − u‖² at the minimizer u",
+            "comparing F_S and F_{S^(i)} leaves only the two swapped loss terms, each ≤ ρ‖v − u‖/n, so ‖v − u‖ ≤ 2ρ/(λn)",
+            "uniform stability β = 2ρ²/(λn); excess risk ≤ λB² + 2ρ²/(λn), optimized to ρB·sqrt(8/n)",
+            "as λ → 0 (min-norm interpolation, d > n) the stability bound blows up: regularization buys stability",
+        ],
+        "links": [{"label": "Bousquet & Elisseeff, Stability and Generalization (JMLR 2002)", "url": "https://www.jmlr.org/papers/v2/bousquet02a.html"}],
+    },
+    {
+        "id": "thy-invent-stability",
+        "type": "intuition",
+        "track": "theory",
+        "concept": "Stability",
+        "title": "Invent algorithmic stability (and apply it to SGD)",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/1509.01240",
+        "prompt": r"""Uniform-convergence bounds fail for deep nets: the class can fit any labeling, so any bound that only looks at $\mathcal H$ is vacuous. Propose a property of the **learning algorithm** (not of $\mathcal H$) that implies a small expected generalization gap, and show why it does. Give one algorithm that has the property and one that does not. Then apply the idea to SGD: what would it predict about the number of epochs and the step sizes?""",
+        "answer": r"""**Property: stability.** An algorithm $A$ is $\beta$-uniformly stable if replacing any single training example changes the loss of the output on every point by at most $\beta$: $\sup_z|\ell(A(S),z)-\ell(A(S^{(i)}),z)|\le\beta$.
+
+**Why it controls the gap.** $z_i$ is an unseen test point for $A(S^{(i)})$, so $\mathbb E[L_D(A(S))-L_S(A(S))]=\mathbb E[\ell(A(S^{(i)}),z_i)-\ell(A(S),z_i)]\le\beta$. Overfitting *is* sensitivity to individual examples, and no complexity of $\mathcal H$ enters. McDiarmid gives a high-probability version (Bousquet & Elisseeff, 2002).
+
+**Examples.**
+- *Stable:* regularized ERM with a $\lambda$-strongly convex objective and $\rho$-Lipschitz loss, $\beta=O(\rho^2/(\lambda n))$.
+- *Unstable:* a memorizer, e.g. 1-nearest-neighbour or ERM that interpolates noisy labels. Swapping $z_i$ flips the prediction at $x_i$, so the loss change is $O(1)$.
+
+**SGD** (Hardt, Recht & Singer, 2016). Run SGD on $S$ and $S^{(i)}$ with the same sample order. For a convex, $\gamma$-smooth, $L$-Lipschitz loss and steps $\alpha_t\le2/\gamma$, a gradient step on a *shared* example is non-expansive, so the two trajectories separate only on steps that touch the differing example (probability $1/n$), each adding at most $2\alpha_tL$. Result:
+$$\epsilon_{\text{stab}}\le\frac{2L^2}n\sum_{t=1}^T\alpha_t.$$
+**Predictions:** train faster, generalize better. Fewer passes, smaller cumulative step size and early stopping all improve stability. In the non-convex case the bound grows polynomially in $T$, so long training on hard (e.g. random-label) data gives large bounds, consistent with Zhang et al.
+
+**Limits.** For nets trained to convergence over many epochs $\sum\alpha_t$ is large and the bounds are loose. Stability also connects to differential privacy (DP implies stability) and to the characterization of learnability in general learning settings, where uniform convergence fails but stability still works (Shalev-Shwartz et al., 2010).""",
+        "key_points": [
+            "define uniform stability: replacing one training example changes the output's loss on any point by at most β",
+            "the expected generalization gap equals the expected loss change on a swapped-out point, so it is ≤ β; no hypothesis-class complexity appears",
+            "regularized ERM with a strongly convex objective is stable (β ~ ρ²/(λn)); memorizers such as 1-NN or noisy-label interpolation are not",
+            "SGD (Hardt–Recht–Singer): convex γ-smooth L-Lipschitz losses with α_t ≤ 2/γ give ε_stab ≤ (2L²/n) Σ_t α_t, since trajectories only diverge on steps using the differing example",
+            "prediction: fewer epochs / smaller total step size / early stopping generalize better; bounds become loose for long non-convex training",
+        ],
+        "links": [{"label": "Hardt, Recht & Singer (arXiv 1509.01240)", "url": "https://arxiv.org/abs/1509.01240"}],
     },
     # ------------------------------------------------------------------ deep learning generalization
     {
@@ -727,6 +901,62 @@ If the training loss stays low under perturbations of size $\sigma$ (a **flat** 
         ],
         "links": [{"label": "Dziugaite & Roy (arXiv 1703.11008)", "url": "https://arxiv.org/abs/1703.11008"}],
     },
+    # ------------------------------------------------------------------ expressivity
+    {
+        "id": "thy-universal-approximation",
+        "type": "recall",
+        "track": "theory",
+        "concept": "Expressivity & approximation",
+        "title": "Universal approximation, Barron, and depth separation",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/1602.04485",
+        "prompt": r"""State the universal approximation theorem for one-hidden-layer networks precisely: which functions, in which norm, on what domain, for which activations. List what it does *not* say. Then explain what Barron's theorem adds and what depth-separation results (Telgarsky 2016; Eldan & Shamir 2016) show.""",
+        "answer": r"""**UAT** (Cybenko 1989 for sigmoids; Hornik 1991; Leshno et al. 1993 for any continuous non-polynomial activation): for every continuous $f$ on a **compact** $K\subset\mathbb R^d$ and every $\epsilon>0$ there is a **finite** width $w$ and a network $\sum_{j=1}^wa_j\sigma(w_j^\top x+b_j)$ within $\epsilon$ of $f$ **uniformly on $K$**. One hidden layer is dense in $C(K)$. A polynomial activation fails, because the network is then a polynomial of bounded degree.
+
+**What it does not say.**
+- *How wide.* For generic $s$-smooth functions the width needed scales like $\epsilon^{-d/s}$: the curse of dimensionality.
+- *Learnability.* Nothing about whether gradient descent finds the weights, or how many samples are needed.
+- *Off $K$.* Nothing about extrapolation outside the compact domain.
+
+**Barron (1993).** If $C_f=\int\lVert\omega\rVert\,|\hat f(\omega)|\,d\omega<\infty$, a width-$k$ sigmoidal network achieves squared $L_2(\mu)$ error $\le(2rC_f)^2/k$ on a ball of radius $r$. The rate $1/k$ does not depend on $d$: for this function class, shallow networks escape the curse that linear combinations of fixed basis functions suffer.
+
+**Depth separation.**
+- *Telgarsky (2016):* there are functions computed by networks with $\Theta(k^3)$ layers of constant width that networks with $O(k)$ layers cannot approximate unless they have $\Omega(2^k)$ nodes. Mechanism: composing the tent map $k$ times gives $2^k$ linear pieces, while a ReLU net's piece count grows only polynomially in width for fixed depth.
+- *Eldan & Shamir (2016):* an essentially radial function on $\mathbb R^d$ that a small 3-layer net computes but any 2-layer net needs width exponential in $d$ to approximate to constant accuracy.
+
+**Takeaway.** Expressivity is cheap. What matters is efficiency, meaning how many units for which function class, plus optimization and generalization. Depth buys compositional structure exponentially more cheaply than width.""",
+        "key_points": [
+            "one hidden layer with a continuous non-polynomial activation is dense in C(K) under the sup norm on compact K: finite width suffices for any ε",
+            "it says nothing about the width needed (can be exponential in d), about optimization or sample complexity, or about behavior outside K",
+            "Barron: functions with finite ∫‖ω‖|f̂(ω)|dω are approximated by width-k nets with squared L2 error O(C_f²/k), independent of dimension",
+            "Telgarsky: Θ(k³)-layer constant-width ReLU nets need Ω(2^k) nodes at depth O(k); composed tent maps create 2^k linear pieces",
+            "Eldan & Shamir: a 3-layer net computes a function that 2-layer nets need width exponential in d to approximate",
+        ],
+        "links": [
+            {"label": "Telgarsky, Benefits of depth (arXiv 1602.04485)", "url": "https://arxiv.org/abs/1602.04485"},
+            {"label": "Eldan & Shamir, The Power of Depth (arXiv 1512.03965)", "url": "https://arxiv.org/abs/1512.03965"},
+        ],
+    },
+    {
+        "id": "thy-sawtooth-depth-puzzle",
+        "type": "puzzle",
+        "track": "theory",
+        "concept": "Expressivity & approximation",
+        "title": "Width a shallow ReLU net needs for a 10-fold tent map",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://arxiv.org/abs/1602.04485",
+        "prompt": r"""The tent map $t(x)=2\,\mathrm{relu}(x)-4\,\mathrm{relu}(x-\tfrac12)$ maps $[0,1]$ onto $[0,1]$. Let $f_k=t\circ t\circ\cdots\circ t$ ($k$ times): a ReLU network of depth $k$ with 2 units per layer computes it.
+
+A one-hidden-layer ReLU network with $w$ hidden units, $g(x)=\sum_{j=1}^wa_j\,\mathrm{relu}(w_jx+b_j)+c$, is piecewise linear on $\mathbb R$ with at most $w+1$ linear pieces. For $k=10$, what is the smallest $w$ that this piece-counting argument allows for a one-hidden-layer network to equal $f_{10}$ on $[0,1]$?""",
+        "final_answer": "1023",
+        "accept": ["1023", "2^10-1", "2^10 - 1"],
+        "answer_tol": 0.5,
+        "answer": r"""$t$ is $2x$ on $[0,\frac12]$ and $2-2x$ on $[\frac12,1]$: each half is mapped linearly onto all of $[0,1]$. So composing with $t$ once more splits every linear piece of $f_{k-1}$ into two, and $f_k$ is a sawtooth with $2^k$ linear pieces ($2^{k-1}$ teeth). $f_{10}$ has $1024$ pieces, so $g$ needs $w+1\ge1024$, i.e. $w\ge1023$ hidden units, versus 20 units for the depth-10 network.
+
+Each hidden unit contributes one breakpoint, which is where the $w+1$ comes from. More generally, a ReLU network of width $w$ and depth $L$ has at most $(O(w))^L$ pieces in 1-D. Telgarsky turns this counting into an approximation lower bound: a shallow network with few pieces cannot even approximate the highly oscillating $f_k$ in $L_1$. Depth multiplies pieces; width only adds them.""",
+    },
     # ------------------------------------------------------------------ lower bounds
     {
         "id": "thy-statistical-vs-computational",
@@ -800,6 +1030,40 @@ with $I(J;\text{data})\le n\max_{j,k}\mathrm{KL}(P_{\theta_j}\Vert P_{\theta_k})
 
 So no classifier can beat 25% error, whatever its architecture. The bound is crude (we replaced $h(P_e)$ by 1). Solving the full inequality $1.5\le h(P_e)+2P_e$ numerically gives a larger bound, about 0.31.""",
     },
+    {
+        "id": "thy-le-cam-coin",
+        "type": "math",
+        "track": "theory",
+        "concept": "Lower bounds",
+        "title": "Le Cam's two-point method: why 1/ε² coin flips",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://web.stanford.edu/class/stats311/lecture-notes.pdf",
+        "prompt": r"""A coin has bias $\frac12+\epsilon$ or $\frac12-\epsilon$, each with prior probability $\frac12$, and you see $n$ flips.
+(a) Show that the smallest possible average error of any test is $\frac12\big(1-\mathrm{TV}(P_+^n,P_-^n)\big)$.
+(b) Use Pinsker's inequality and the additivity of KL over i.i.d. samples to show that $n=\Omega(1/\epsilon^2)$ flips are needed to get error below $1/4$.
+(c) Turn this into a minimax lower bound for estimating a Bernoulli mean under squared error, and compare with the sample mean.
+(d) Why bound TV through KL (or Hellinger) instead of computing it directly?""",
+        "answer": r"""**(a)** A test is a set $A$ (say "$+$" on $A$). Its average error is $\frac12[P_+(A^c)+P_-(A)]=\frac12[1-(P_+(A)-P_-(A))]\ge\frac12(1-\mathrm{TV})$, since $\mathrm{TV}=\sup_A(P_+(A)-P_-(A))$. Equality holds for the likelihood-ratio test $A=\{p_+>p_-\}$.
+
+**(b)** $\mathrm{KL}(P_+^n\Vert P_-^n)=n\,\mathrm{KL}(\mathrm{Bern}(\tfrac12+\epsilon)\Vert\mathrm{Bern}(\tfrac12-\epsilon))=n\cdot2\epsilon\ln\frac{1+2\epsilon}{1-2\epsilon}\approx8n\epsilon^2$ (at most $9n\epsilon^2$ for $\epsilon\le\frac14$). Pinsker: $\mathrm{TV}\le\sqrt{\mathrm{KL}/2}\le\epsilon\sqrt{4.5n}$. If $n\le1/(18\epsilon^2)$ then $\mathrm{TV}\le\frac12$ and every test errs with probability $\ge\frac14$. Distinguishing an $\epsilon$ edge takes $\Theta(1/\epsilon^2)$ samples; the majority vote achieves it.
+
+**(c) Estimation to testing.** If $\hat p$ were within $\epsilon$ of the truth under both coins, thresholding $\hat p$ at $\frac12$ would test perfectly. So $\max_\pm P(|\hat p-p|\ge\epsilon)\ge\frac12(1-\mathrm{TV})$ and
+$$\inf_{\hat p}\max_{p}\mathbb E(\hat p-p)^2\ge\epsilon^2\cdot\tfrac12(1-\mathrm{TV}).$$
+Choosing $\epsilon\asymp1/\sqrt n$ keeps TV $\le\frac12$ and gives $\Omega(1/n)$. The sample mean has risk $p(1-p)/n\le\frac1{4n}$, so the rate is optimal up to constants.
+
+**(d)** TV does not tensorize: $\mathrm{TV}(P^n,Q^n)$ has no simple formula in terms of $\mathrm{TV}(P,Q)$. KL adds ($n\cdot\mathrm{KL}$) and the Hellinger affinity multiplies, so they turn an $n$-sample question into a one-sample computation.
+
+**Uses.** The same two-point construction gives the $\Omega(1/\epsilon^2)$ agnostic PAC lower bound, says that detecting a 1-point accuracy difference between two models needs on the order of $10^4$ eval examples, and underlies bandit regret lower bounds. Fano's method is the multi-hypothesis version.""",
+        "key_points": [
+            "best test error under a uniform prior is ½(1 − TV(P₊ⁿ, P₋ⁿ)), achieved by the likelihood-ratio test",
+            "KL tensorizes: KL(P₊ⁿ‖P₋ⁿ) = n·2ε ln((1+2ε)/(1−2ε)) ≈ 8nε²",
+            "Pinsker TV ≤ sqrt(KL/2) ≈ 2ε√n, so n ≲ 1/ε² leaves error bounded away from 0: Θ(1/ε²) samples are needed",
+            "estimation reduces to testing: separation 2ε and ε ~ 1/√n give a minimax squared-error lower bound Ω(1/n), matched by the sample mean's p(1−p)/n",
+            "TV is bounded via KL or Hellinger because those tensorize over i.i.d. samples and TV does not",
+        ],
+        "links": [{"label": "Duchi, Lecture Notes on Statistics and Information Theory (§8.3)", "url": "https://web.stanford.edu/class/stats311/lecture-notes.pdf"}],
+    },
     # ------------------------------------------------------------------ information theory
     {
         "id": "thy-entropy-mi-properties",
@@ -842,6 +1106,40 @@ Symmetric, 0 iff independent, $I(X;X)=H(X)$, invariant under separate bijections
         "answer": r"""$C=\max_{p(x)}I(X;Y)=1-h(0.11)$, achieved by a uniform input. $h(0.11)=-0.11\log_20.11-0.89\log_20.89\approx0.350+0.150=0.4999$, so $C\approx0.50$ bits per use. Even 11% noise halves the rate.
 
 $I(X;Y)=H(Y)-H(Y\mid X)$, where $H(Y\mid X)=h(p)$ regardless of the input and $H(Y)\le1$, with equality for uniform input.""",
+    },
+    {
+        "id": "thy-infonce-mi-bound",
+        "type": "math",
+        "track": "theory",
+        "concept": "Entropy & mutual information",
+        "title": "InfoNCE is a mutual-information lower bound capped at log K",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://arxiv.org/abs/1905.06922",
+        "prompt": r"""Draw $(x,y_1)\sim p(x,y)$ and negatives $y_2,\dots,y_K\sim p(y)$ i.i.d. For a critic $f(x,y)$ define
+$$I_{\text{NCE}}(f)=\mathbb E\Big[\log\frac{e^{f(x,y_1)}}{\frac1K\sum_{k=1}^Ke^{f(x,y_k)}}\Big].$$
+(a) Show $I_{\text{NCE}}(f)\le\log K$ for every critic.
+(b) Show $I_{\text{NCE}}(f)\le I(X;Y)$. Hint: treat it as identifying which of the $K$ candidates is the positive.
+(c) What do (a) and (b) imply for estimating a large MI, and how do the DV/MINE and NWJ bounds trade this off?
+(d) What is the fundamental limit on certifying large MI from samples?""",
+        "answer": r"""**(a)** $e^{f(x,y_1)}$ is one of the $K$ terms in the denominator sum, so the ratio inside the log is $\le K$ for every sample. Hence $I_{\text{NCE}}\le\log K$.
+
+**(b)** Put the positive at a uniformly random index $J$. Then $q_f(J\mid x,y_{1:K})=e^{f(x,y_J)}/\sum_ke^{f(x,y_k)}$ is a classifier for $J$, and $I_{\text{NCE}}=\log K+\mathbb E\log q_f(J\mid\cdot)$. Cross-entropy is at least the conditional entropy: $-\mathbb E\log q_f\ge H(J\mid X,Y_{1:K})=\log K-I(J;X,Y_{1:K})$. So $I_{\text{NCE}}\le I(J;X,Y_{1:K})$. The $Y$'s alone are i.i.d. $p(y)$ whatever $J$ is, so $I(J;X,Y_{1:K})=I(J;X\mid Y_{1:K})\le I(X;J,Y_{1:K})=I(X;Y_J)=I(X;Y)$. The bound is tight as $K\to\infty$ with the optimal critic $f=\log p(y\mid x)+c(x)$.
+
+**(c)** InfoNCE has low variance but is **capped at $\log K$**: with a batch of 1024 it can never report more than $\ln1024\approx6.9$ nats (10 bits), so it is badly biased when the true MI is large, and certifying $I$ nats needs $K\gtrsim e^I$. The **DV** bound $I\ge\mathbb E_p[T]-\log\mathbb E_{p(x)p(y)}e^T$ (used by MINE) and the **NWJ** bound $I\ge\mathbb E_p[f]-e^{-1}\mathbb E_{p(x)p(y)}e^f$ are not capped, but their estimators average $e^{T}$ under the product of marginals, and that term's variance grows roughly like $e^{I}$. MINE also has biased minibatch gradients because of the log of an expectation. Poole et al. (2019) unify these as one family and interpolate the bias–variance trade-off.
+
+**(d)** McAllester & Stratos (2020): any distribution-free, high-confidence lower bound on MI computed from $N$ samples is at most $O(\ln N)$. Large MI cannot be certified from data. In representation learning these bounds work as training objectives, not estimators, and their success depends on the critic and encoder inductive biases more than on MI itself (Tschannen et al., 2020).""",
+        "key_points": [
+            "the positive's exponentiated score is one of the K summands, so each log-ratio is ≤ log K and I_NCE ≤ log K for any critic",
+            "InfoNCE is log K minus the cross-entropy of identifying the positive index J; cross-entropy ≥ H(J | data) gives I_NCE ≤ I(J; X, Y_1:K) ≤ I(X;Y)",
+            "consequence: estimates saturate at log K (≈ 6.9 nats for K = 1024), so certifying I nats needs K ≳ e^I",
+            "DV/MINE and NWJ bounds are not capped but their estimators have variance growing roughly like e^I (bias–variance trade-off, Poole et al.)",
+            "McAllester & Stratos: any distribution-free high-confidence MI lower bound from N samples is O(ln N)",
+        ],
+        "links": [
+            {"label": "Poole et al., On Variational Bounds of MI (arXiv 1905.06922)", "url": "https://arxiv.org/abs/1905.06922"},
+            {"label": "McAllester & Stratos (arXiv 1811.04251)", "url": "https://arxiv.org/abs/1811.04251"},
+        ],
     },
     {
         "id": "thy-data-processing-inequality",
@@ -908,7 +1206,7 @@ compress $X$ as much as possible while keeping information about $Y$. As $\beta\
         "title": "Prediction is compression: LMs as compressors",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""Explain precisely why a probabilistic model is a compressor and vice versa. With arithmetic coding, what is the code length of a sequence under a model $q$, and what is the expected cost when data come from $p$? What did "Language Modeling Is Compression" (Delétang et al., 2023) show? How do you account for the size of the model itself?""",
+        "prompt": r"""Explain precisely why a probabilistic model is a compressor and vice versa. With arithmetic coding, what is the code length of a sequence under a model $q$, and what is the expected cost when data come from $p$? How does perplexity fit in, and why do LM loss curves plateau above zero? What did "Language Modeling Is Compression" (Delétang et al., 2023) show? How do you account for the size of the model itself?""",
         "answer": r"""**Codes ⇔ distributions.** Kraft: the lengths $\ell(x)$ of any prefix code satisfy $\sum_x2^{-\ell(x)}\le1$, so $q(x)=2^{-\ell(x)}$ is a (sub)distribution. Conversely, any $q$ yields a prefix code with $\ell(x)=\lceil-\log_2q(x)\rceil$.
 
 **Arithmetic coding** with an autoregressive model encodes a whole sequence in
@@ -916,6 +1214,8 @@ $$\ell(x_{1:n})\le-\log_2q(x_{1:n})+2=\sum_t-\log_2q(x_t\mid x_{<t})+2\ \text{bi
 the summed per-token log loss, with no per-symbol rounding overhead. If data come from $p$:
 $$\mathbb E_p[-\log_2q(X)]=H(p)+\mathrm{KL}(p\Vert q).$$
 Cross-entropy loss is literally bits per symbol, entropy is the floor, and KL is the redundancy you pay for a wrong model. Minimizing log loss and minimizing compressed size are the same objective.
+
+**Perplexity** $=\exp(\text{mean NLL in nats})=2^{\text{bits/token}}$, an effective branching factor: a uniform model over $V$ tokens scores exactly $V$, and $\mathrm{PPL}\ge e^{H(p)}$ with equality iff $q=p$. Text has positive entropy, so the loss plateaus at an irreducible floor (the $E$ in $L(N,D)=E+A/N^\alpha+B/D^\beta$); only the KL part can be trained away. Per-token perplexity depends on the tokenizer, so compare models in bits per byte.
 
 **Delétang et al.** used pretrained LMs as arithmetic-coding compressors. Chinchilla-70B, trained mainly on text, compressed ImageNet patches to 43.4% and LibriSpeech audio to 16.4% of raw size, beating PNG (58.5%) and FLAC (30.3%), using only in-context prediction. Caveat: this ignores the model's size.
 
@@ -926,40 +1226,10 @@ Cross-entropy loss is literally bits per symbol, entropy is the floor, and KL is
             "Kraft: prefix-code lengths define a distribution 2^{−ℓ}, and any model q gives code lengths ≈ −log2 q(x)",
             "arithmetic coding with an autoregressive model encodes x_{1:n} in ≈ −log2 q(x_{1:n}) + 2 bits, i.e. the summed per-token log loss",
             "expected code length under p is H(p) + KL(p‖q): cross-entropy is bits per symbol and KL is the redundancy",
+            "perplexity = exp(mean NLL) ≥ e^{H(p)} (uniform model: V); the entropy is the irreducible loss floor (E in scaling laws); compare tokenizers in bits per byte",
             "Delétang et al.: Chinchilla-70B as an arithmetic coder beats PNG/FLAC on image patches and audio, ignoring model size",
             "count the model with a two-part code L(model) + L(data|model), or a prequential code = sum of online losses (area under the one-pass training curve) with no parameter cost",
         ],
         "links": [{"label": "Language Modeling Is Compression (arXiv 2309.10668)", "url": "https://arxiv.org/abs/2309.10668"}],
-    },
-    {
-        "id": "thy-ce-kl-perplexity",
-        "type": "math",
-        "track": "theory",
-        "concept": "Coding & compression",
-        "title": "Cross-entropy, KL and perplexity",
-        "difficulty": "easy",
-        "priority": 3,
-        "prompt": r"""For a true next-token distribution $p$ and model $q$ over a vocabulary of size $V$: derive $\mathrm{CE}(p,q)=H(p)+\mathrm{KL}(p\Vert q)$ and define perplexity. Show (a) minimizing cross-entropy over $q$ minimizes forward KL, (b) $\mathrm{PPL}\ge e^{H(p)}$ with equality iff $q=p$, (c) a uniform model has perplexity $V$. Interpret perplexity, and explain why LM loss curves plateau above zero.""",
-        "answer": r"""$$\mathrm{CE}(p,q)=-\sum_xp\log q=-\sum_xp\log p+\sum_xp\log\frac pq=H(p)+\mathrm{KL}(p\Vert q).$$
-(a) $H(p)$ does not depend on $q$, so $\arg\min_q\mathrm{CE}=\arg\min_q\mathrm{KL}(p\Vert q)$. This is the **forward**, mass-covering KL: the model pays heavily wherever $p>0$ but $q\approx0$.
-
-**Perplexity** $=\exp(\mathrm{CE})$ with CE in nats ($=2^{\text{bits per token}}$). On a corpus it is $\exp$ of the mean per-token NLL.
-
-(b) $\mathrm{KL}\ge0$ gives $\mathrm{PPL}\ge e^{H(p)}$, with equality iff $q=p$ (Gibbs' inequality).
-
-(c) Uniform $q$: $\mathrm{CE}=-\sum_xp(x)\log\frac1V=\log V$ for any $p$, so $\mathrm{PPL}=V$.
-
-**Interpretation:** an effective branching factor. Perplexity $k$ means the model is as uncertain as a uniform choice among $k$ tokens.
-
-**Plateau:** natural text has positive conditional entropy (genuinely unpredictable continuations), so loss can never go below $H$. Only the KL part is reducible. This is the irreducible term $E$ in scaling laws $L(N,D)=E+A/N^\alpha+B/D^\beta$.
-
-Caveats: per-token perplexity depends on the tokenizer, so compare in bits per byte. The mean of per-document perplexities $\ne$ the perplexity of the mean loss (Jensen).""",
-        "key_points": [
-            "CE(p,q) = H(p) + KL(p‖q), so minimizing CE over q minimizes forward KL(p‖q)",
-            "perplexity = exp(mean NLL in nats) = 2^(bits per token)",
-            "KL ≥ 0 gives PPL ≥ exp(H(p)), with equality iff q = p",
-            "a uniform model has CE = log V for any p, so PPL = V: perplexity is an effective branching factor",
-            "text has positive entropy, so the loss plateaus at an irreducible floor (the E term in scaling laws); only the KL part is reducible",
-        ],
     },
 ]

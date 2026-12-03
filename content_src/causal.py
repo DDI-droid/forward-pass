@@ -38,7 +38,7 @@ backdoor_adjust(t) -> {"p_do1": 0.83255, "p_do0": 0.77888, "ate": 0.05367, "naiv
         ],
         "answer": r"""Compute $P(z)$ from the margin, $P(Y{=}1\mid x,z)$ per cell, then average the stratum-specific rates with the **population** weights $P(z)$. The naive contrast instead weights by $P(z\mid x)$: $P(y\mid x) = \sum_z P(y\mid x,z)P(z\mid x)$. They differ exactly when $Z$ and $X$ are dependent.
 
-In the kidney-stone data, A is better in both strata (93% vs 87% small, 73% vs 69% large) but worse overall (78% vs 83%) because A was given mostly to large stones, which have worse outcomes. Adjusting gives A +5.4 points. Whether to adjust is a causal question, not a statistical one: if $Z$ were a mediator (e.g. post-treatment blood pressure), the unadjusted contrast would be the right total effect.
+In the kidney-stone data (recovered/treated: A 81/87 small, 192/263 large; B 234/270 small, 55/80 large), A is better in both strata (93% vs 87% small, 73% vs 69% large) but worse overall (78% vs 83%) because A was given mostly to large stones (263 of 350), which have worse outcomes. Adjusting with $P(\text{small}) = 357/700 = 0.51$ gives $0.8325 - 0.7789$: A is better by +5.4 points. Whether to adjust is a causal question, not a statistical one: if $Z$ were a mediator (e.g. post-treatment blood pressure), the unadjusted contrast would be the right total effect.
 
 Pitfalls: normalizing per stratum instead of globally; empty cells (positivity failure) make $P(y\mid x,z)$ undefined; with many strata use a model (outcome regression / g-formula) instead of cell means.""",
     },
@@ -272,7 +272,7 @@ Identification needs differ: ATT requires only $Y_0\perp T\mid X$ and overlap fo
         "id": "cau-scm-counterfactual",
         "type": "code",
         "track": "causal",
-        "concept": "Counterfactuals",
+        "concept": "SCMs & counterfactuals",
         "title": "Counterfactuals in a linear SCM (abduction, action, prediction)",
         "difficulty": "medium",
         "priority": 3,
@@ -308,12 +308,114 @@ Upstream variables keep their observed values; downstream ones change. Interveni
 
 Contrast with rung 2: $\mathbb E[X_2\mid do(X_0{=}2)]$ averages over the noise *distribution* ($= 2 + 3\cdot 4 = 14$ if noises are mean zero), while the counterfactual for this unit (19) uses its own noise. Counterfactuals need the functional form: two SCMs with identical observational and interventional distributions can disagree on counterfactuals, so the DAG plus data do not determine them in general. Pitfall: recomputing from $U$ must use the **new** values of parents, not the observed ones.""",
     },
+    {
+        "id": "cau-aipw",
+        "type": "code",
+        "track": "causal",
+        "concept": "Propensity methods",
+        "title": "Doubly robust AIPW estimate of the ATE with its standard error",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement the augmented IPW (doubly robust) estimator, `aipw(y, t, e, mu0, mu1)`.
+
+- All inputs are 1-D arrays of length $n$: outcomes `y`, binary treatment `t`, propensity scores `e` $=\hat P(T{=}1\mid X)$, and outcome-model predictions `mu0` $=\hat\mu_0(X)$, `mu1` $=\hat\mu_1(X)$ for every unit.
+- Per-unit score:
+$$\psi_i = \hat\mu_1(X_i) - \hat\mu_0(X_i) + \frac{t_i\,(y_i - \hat\mu_1(X_i))}{e_i} - \frac{(1-t_i)\,(y_i - \hat\mu_0(X_i))}{1-e_i}.$$
+- Return a dict: `"ate"` $=\bar\psi$ and `"se"` $=\sqrt{\widehat{\mathrm{Var}}(\psi)/n}$ using the sample variance with `ddof=1`. Both floats.
+
+**Example**
+```
+aipw(np.array([3., 1., 4., 2.]), np.array([1, 1, 0, 0]), np.array([0.5, 0.8, 0.25, 0.5]),
+     np.array([1., 1., 2., 2.]), np.array([2., 2., 3., 3.]))
+-> {"ate": 0.5208333, "se": 0.9897478}          # psi = [3, -0.25, -1.6667, 1]
+```""",
+        "starter": "def aipw(y, t, e, mu0, mu1):\n    import numpy as np\n    pass\n",
+        "solution": """def aipw(y, t, e, mu0, mu1):
+    import numpy as np
+    y, t, e, mu0, mu1 = (np.asarray(a, dtype=float) for a in (y, t, e, mu0, mu1))
+    psi = mu1 - mu0 + t * (y - mu1) / e - (1.0 - t) * (y - mu0) / (1.0 - e)
+    n = psi.size
+    return {"ate": float(psi.mean()), "se": float(psi.std(ddof=1) / np.sqrt(n))}
+""",
+        "tests": [
+            {"call": "aipw(np.array([3., 1., 4., 2.]), np.array([1, 1, 0, 0]), np.array([0.5, 0.8, 0.25, 0.5]), np.array([1., 1., 2., 2.]), np.array([2., 2., 3., 3.]))",
+             "expect": "{'ate': 0.5208333333333334, 'se': 0.989747793351642}", "tol": 1e-9},
+            {"call": "(lambda m0, m1, t: aipw(np.where(t == 1, m1, m0), t, np.array([0.1, 0.9, 0.5, 0.3, 0.7]), m0, m1)['ate'])(np.array([1., 2., 0., 4., 3.]), np.array([2., 2., 3., 5., 3.5]), np.array([1, 0, 1, 1, 0]))",
+             "expect": "1.1"},
+            {"call": "aipw(np.array([2., 0.5, -1., 3., 1.5, 0.]), np.array([1, 0, 1, 0, 1, 0]), np.array([0.6, 0.3, 0.7, 0.4, 0.9, 0.2]), np.array([1., 0., 0., 2., 1., 0.5]), np.array([2.5, 1., -0.5, 2., 2., 1.]))",
+             "expect": "{'ate': -0.0598545, 'se': 0.45533889}", "tol": 1e-6, "hidden": True},
+            {"call": "(lambda x: (lambda e: (lambda t: aipw(2 * t + 3 * x + np.random.randn(40000), t, e, np.zeros(40000), np.zeros(40000))['ate'])((np.random.rand(40000) < e).astype(float)))(1 / (1 + np.exp(-x))))(np.random.randn(40000))",
+             "check": "abs(out - 2.0) < 0.15", "hidden": True},
+            {"call": "(lambda x: (lambda e: (lambda t: (aipw(2 * t + 3 * x + np.random.randn(40000), t, np.full(40000, 0.5), 3 * x, 2 + 3 * x)['ate'], (2 * t + 3 * x)[t == 1].mean() - (3 * x)[t == 0].mean()))((np.random.rand(40000) < e).astype(float)))(1 / (1 + np.exp(-x))))(np.random.randn(40000))",
+             "check": "abs(out[0] - 2.0) < 0.1 and abs(out[1] - 2.0) > 1.0", "hidden": True},
+        ],
+        "answer": r"""Read the score as "outcome-model estimate plus an IPW-weighted correction of its residuals". If the outcome models are right, the residual terms have mean zero whatever $e$ is. If the propensities are right, the correction exactly removes the outcome model's bias, since $\mathbb E[T(Y-\hat\mu_1)/e\mid X] = \mu_1(X)-\hat\mu_1(X)$. So the estimator is consistent if **either** model is correct (double robustness); the hidden tests check both cases.
+
+Why it is the default in modern practice: $\psi$ is the efficient influence function of the ATE, so (1) AIPW reaches the semiparametric efficiency bound when both models are right; (2) its error depends on the **product** of the two models' errors, so flexible ML nuisances converging at $n^{-1/4}$ still give $\sqrt n$-consistent, asymptotically normal estimates, provided the nuisances are **cross-fitted** (trained on other folds), which is the double/debiased ML recipe; (3) the standard error comes free from the influence function, $\mathrm{sd}(\psi)/\sqrt n$.
+
+Pitfalls: extreme propensities still blow up the correction terms (clip or trim, and report the overlap population); in-sample nuisance fits overfit and bias the estimate; and AIPW is not guaranteed to stay inside the range of the outcome (a Hajek-normalized or TMLE variant does).""",
+        "source": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf",
+        "links": [{"label": "Neal, Introduction to Causal Inference (PDF)", "url": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf"}],
+    },
+    {
+        "id": "cau-markov-equivalence",
+        "type": "code",
+        "track": "causal",
+        "concept": "Causal discovery",
+        "title": "Markov equivalence of two DAGs (skeleton and v-structures)",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Two DAGs are **Markov equivalent** when they imply exactly the same conditional independences. Implement `markov_equivalent(edges1, edges2)` returning `True` iff the two DAGs are Markov equivalent.
+
+- Each argument is a list of `(u, v)` pairs meaning $u\to v$, node names are strings, and both inputs are valid DAGs.
+- Use the Verma-Pearl characterization: same **skeleton** (undirected adjacencies) and same set of **v-structures** $a\to c\leftarrow b$ with $a$ and $b$ **not adjacent**. A collider whose parents are adjacent ("shielded") is not a v-structure.
+
+**Example**
+```
+markov_equivalent([("A","B"), ("B","C")], [("C","B"), ("B","A")])   -> True    # chain reversed
+markov_equivalent([("A","B"), ("B","C")], [("A","B"), ("C","B")])   -> False   # chain vs collider
+```""",
+        "starter": "def markov_equivalent(edges1, edges2):\n    pass\n",
+        "solution": """def markov_equivalent(edges1, edges2):
+    import itertools
+    def skeleton(E):
+        return {frozenset(e) for e in E}
+    def vstructures(E):
+        adj = skeleton(E)
+        parents = {}
+        for u, v in E:
+            parents.setdefault(v, set()).add(u)
+        out = set()
+        for c, ps in parents.items():
+            for a, b in itertools.combinations(sorted(ps), 2):
+                if frozenset((a, b)) not in adj:
+                    out.add((a, c, b))
+        return out
+    return skeleton(edges1) == skeleton(edges2) and vstructures(edges1) == vstructures(edges2)
+""",
+        "tests": [
+            {"call": "markov_equivalent([('A','B'), ('B','C')], [('C','B'), ('B','A')])", "expect": "True"},
+            {"call": "markov_equivalent([('A','B'), ('B','C')], [('A','B'), ('C','B')])", "expect": "False"},
+            {"call": "markov_equivalent([('B','A'), ('B','C')], [('A','B'), ('B','C')])", "expect": "True", "hidden": True},
+            {"call": "markov_equivalent([('a','b'), ('a','c'), ('c','b')], [('b','a'), ('a','c'), ('b','c')])", "expect": "True", "hidden": True},
+            {"call": "[markov_equivalent([('A','X'), ('A','M'), ('B','M'), ('B','Y')], E) for E in ([('X','A'), ('A','M'), ('B','M'), ('B','Y')], [('A','X'), ('M','A'), ('B','M'), ('B','Y')])]", "expect": "[True, False]", "hidden": True},
+            {"call": "[markov_equivalent([('a','b'), ('a','c'), ('b','d'), ('c','d')], E) for E in ([('b','a'), ('a','c'), ('b','d'), ('c','d')], [('b','a'), ('c','a'), ('b','d'), ('c','d')])]", "expect": "[True, False]", "hidden": True},
+            {"call": "[markov_equivalent([('a','b')], [('a','c')]), markov_equivalent([('Z1','X'), ('Z1','Z3'), ('Z2','Z3'), ('Z2','Y'), ('Z3','X'), ('Z3','Y'), ('X','W'), ('W','Y')], [('Z1','X'), ('Z1','Z3'), ('Z2','Z3'), ('Z2','Y'), ('Z3','X'), ('Z3','Y'), ('W','X'), ('W','Y')])]", "expect": "[False, False]", "hidden": True},
+        ],
+        "answer": r"""Skeleton: compare sets of unordered pairs. V-structures: for every node, every pair of its parents that are not adjacent forms one. Sorting the parent pair makes $(a,c,b)$ and $(b,c,a)$ the same key. $O(|E| + \sum_v \deg_{in}(v)^2)$. The expected values here were checked by brute force: enumerating every d-separation statement in both graphs.
+
+Why it matters: observational data (with faithfulness) can identify a DAG only up to this equivalence class. The PC algorithm outputs the class as a CPDAG: edges that belong to v-structures, or are forced by Meek's rules, are directed; the rest stay undirected. $X\to Y\to Z$, $X\leftarrow Y\leftarrow Z$ and $X\leftarrow Y\to Z$ are indistinguishable; only the collider $X\to Y\leftarrow Z$ is. A two-variable graph can never be oriented from conditional independences alone.
+
+To orient further you need more than independences: interventions (experimental data cut edges), functional assumptions (LiNGAM with non-Gaussian noise, additive-noise models), time order, or background knowledge. Pitfalls: treating shielded colliders as v-structures, and comparing directed edge sets, which calls the chain and its reversal different although no observational data can separate them.""",
+        "source": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf",
+        "links": [{"label": "Neal, Introduction to Causal Inference (PDF)", "url": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf"}],
+    },
     # ------------------------------------------------------------------ recall / math / intuition / puzzle
     {
         "id": "cau-ladder",
         "type": "recall",
         "track": "causal",
-        "concept": "Causal hierarchy",
+        "concept": "SCMs & counterfactuals",
         "title": "Pearl's ladder of causation",
         "difficulty": "easy",
         "priority": 3,
@@ -349,7 +451,7 @@ Contrast with rung 2: $\mathbb E[X_2\mid do(X_0{=}2)]$ averages over the noise *
 $$P(y\mid do(x)) = \sum_z P(y\mid x,z)\,P(z).$$
 The only difference is $P(z\mid x)$ vs $P(z)$: intervening does not change the distribution of $X$'s causes.
 
-They coincide when there is no open backdoor path from $X$ to $Y$, e.g. $X$ randomized ($Z\not\to X$), or $Z\perp X$. In general $P(y\mid do(x)) = P(y\mid x)$ iff all backdoor paths are blocked by the empty set (sufficient condition; do-calculus rule 2). Numeric case: in the kidney-stone data conditioning says treatment A is 4.6 points worse, intervening (adjusting for size) says 5.4 points better.""",
+They coincide when there is no open backdoor path from $X$ to $Y$, e.g. $X$ randomized ($Z\not\to X$), or $Z\perp X$. Graphically, the empty set satisfying the backdoor criterion is a sufficient condition for $P(y\mid do(x)) = P(y\mid x)$ (do-calculus rule 2); it is not necessary, since the two can also coincide numerically through exact cancellation along open paths. Numeric case: in the kidney-stone data conditioning says treatment A is 4.6 points worse, intervening (adjusting for size) says 5.4 points better.""",
         "key_points": [
             "P(y|x) = sum_z P(y|x,z) P(z|x): conditioning updates beliefs about confounders",
             "do(x) removes incoming edges to X (graph surgery) and fixes its value",
@@ -437,7 +539,7 @@ Then $\mathrm{ATE} = \mathbb E_X\big[\mathbb E[Y\mid T{=}1,X] - \mathbb E[Y\mid 
         "id": "cau-counterfactual-three-steps",
         "type": "math",
         "track": "causal",
-        "concept": "Counterfactuals",
+        "concept": "SCMs & counterfactuals",
         "title": "Abduction, action, prediction on a worked example",
         "difficulty": "medium",
         "priority": 3,
@@ -598,7 +700,7 @@ Consequence: you can match, stratify or weight on one dimension instead of all o
         "id": "cau-llm-forecaster-consistency",
         "type": "intuition",
         "track": "causal",
-        "concept": "Causality for LLM forecasting",
+        "concept": "Causal ML",
         "title": "Why LLM forecasters are incoherent, and how a causal model could constrain them",
         "difficulty": "hard",
         "priority": 3,
@@ -619,31 +721,167 @@ Consequence: you can match, stratify or weight on one dimension instead of all o
         ],
     },
     {
-        "id": "cau-simpson-kidney",
-        "type": "puzzle",
+        "id": "cau-dml-orthogonal",
+        "type": "math",
+        "track": "causal",
+        "concept": "Causal ML",
+        "title": "Double/debiased ML: partialling out, Neyman orthogonality, cross-fitting",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""Partially linear model: $Y = \theta T + g(X) + U$, $T = m(X) + V$, with $\mathbb E[U\mid X,T] = 0$ and $\mathbb E[V\mid X] = 0$. Let $\ell(X) = \mathbb E[Y\mid X]$.
+
+(a) Show $\theta = \mathbb E[(Y-\ell(X))(T-m(X))]\,/\,\mathbb E[(T-m(X))^2]$.
+(b) Show the score $\psi = \big(Y-\ell(X)-\theta(T-m(X))\big)\big(T-m(X)\big)$ is Neyman-orthogonal in $(\ell, m)$, and explain why that, plus cross-fitting, lets you plug in ML estimates of $\ell$ and $m$.
+(c) Why does "fit $\hat g$ with a random forest, then regress $Y-\hat g(X)$ on $T$" fail?""",
+        "answer": r"""(a) $\ell(X) = \theta m(X) + g(X)$, so $Y-\ell(X) = \theta V + U$. Multiply by $V$ and take expectations: $\mathbb E[(Y-\ell)V] = \theta\,\mathbb E[V^2] + \mathbb E[UV]$, and $\mathbb E[UV] = \mathbb E[V\,\mathbb E[U\mid X,T]] = 0$. This is Robinson's residual-on-residual regression (Frisch-Waugh-Lovell with nonparametric nuisances).
+
+(b) Perturb $\ell\to\ell+r\delta_\ell$, $m\to m+r\delta_m$ and differentiate $\mathbb E[\psi]$ at $r=0$:
+$\partial_\ell: -\mathbb E[\delta_\ell(X)V] = -\mathbb E[\delta_\ell(X)\,\mathbb E[V\mid X]] = 0$;
+$\partial_m: \theta\,\mathbb E[\delta_m(X)V] - \mathbb E[(\theta V + U - \theta V)\delta_m(X)] = 0 - \mathbb E[U\delta_m(X)] = 0$.
+First-order nuisance errors do not move the moment, so the bias of $\hat\theta$ is second order, roughly $\|\hat\ell-\ell\|\cdot\|\hat m-m\|$. Each nuisance may converge as slowly as $o(n^{-1/4})$ and $\hat\theta$ is still $\sqrt n$-consistent and asymptotically normal. **Cross-fitting** (fit nuisances on $K-1$ folds, form residuals on the held-out fold, average over folds) removes the bias from a unit's own noise leaking into its fitted nuisance, without Donsker-type conditions on the ML learner.
+
+(c) That plug-in score is not orthogonal: regularization bias in $\hat g$ (and its correlation with $T$ through $m$) enters $\hat\theta$ at first order. It shrinks slower than $1/\sqrt n$, so the estimate is biased at the $\sqrt n$ scale and confidence intervals undercover. For binary $T$ with arbitrary heterogeneity, the orthogonal score for the ATE is the AIPW score.""",
+        "key_points": [
+            "Y - l(X) = theta V + U, so theta is the regression of outcome residuals on treatment residuals (Robinson / FWL)",
+            "orthogonality: derivatives of E[psi] w.r.t. l and m vanish because E[V|X] = 0 and E[U|X,T] = 0",
+            "bias is second order (product of nuisance errors), so n^{-1/4} nuisance rates still give root-n, asymptotically normal theta",
+            "cross-fitting: nuisances fit on other folds remove own-observation overfitting bias",
+            "naive plug-in of an ML g-hat is not orthogonal: regularization bias enters at first order, CIs undercover",
+        ],
+        "source": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf",
+        "links": [{"label": "Chernozhukov et al. DML (arXiv 1608.00060)", "url": "https://arxiv.org/abs/1608.00060"}],
+    },
+    {
+        "id": "cau-meta-learners",
+        "type": "recall",
+        "track": "causal",
+        "concept": "Causal ML",
+        "title": "CATE meta-learners (S, T, X, DR, R) and how to evaluate uplift models",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""You need $\tau(x) = \mathbb E[Y(1)-Y(0)\mid X=x]$ to decide whom to treat (uplift modeling). Explain the S-, T-, X-, DR- and R-learners and when each fails. How do you evaluate a CATE model when no individual effect is ever observed?""",
+        "answer": r"""**S-learner**: one model $\hat\mu(x,t)$, $\hat\tau(x) = \hat\mu(x,1)-\hat\mu(x,0)$. Regularization or tree splits can ignore $t$ when it is a weak predictor compared with $x$, which shrinks $\hat\tau$ toward 0.
+
+**T-learner**: separate $\hat\mu_1$, $\hat\mu_0$. No information sharing; the difference of two independently regularized fits creates spurious heterogeneity, and with few treated units $\hat\mu_1$ is poor.
+
+**X-learner** (Künzel et al.): impute individual effects, $D^1_i = Y_i-\hat\mu_0(X_i)$ for treated and $D^0_i = \hat\mu_1(X_i)-Y_i$ for controls; regress each on $X$; combine $\hat\tau = e(x)\hat\tau_0 + (1-e(x))\hat\tau_1$. Each arm's effect model is built from the other arm's outcome model, so the large arm carries the small one. It is strong under imbalance.
+
+**DR-learner**: regress the cross-fitted AIPW pseudo-outcome on $X$; doubly robust and orthogonal. **R-learner** (Nie and Wager): minimize $\sum_i\big[(Y_i-\hat\ell(X_i)) - \tau(X_i)(T_i-\hat e(X_i))\big]^2$, the Robinson residual loss. Neural variants (TARNet, DragonNet) share a representation with one head per arm.
+
+**Evaluation** without ground truth: on a randomized holdout, rank units by $\hat\tau$ and plot uplift/Qini curves (treated-minus-control outcome among the top $k$); estimate the policy value of "treat if $\hat\tau>0$" with IPW or AIPW; check calibration by comparing average predicted vs estimated effects in bins of $\hat\tau$; compare models by held-out R-loss or DR pseudo-outcome MSE. Semi-synthetic benchmarks (e.g. IHDP) supply known effects. Overlap is required throughout.""",
+        "key_points": [
+            "S-learner: single model with t as a feature; regularization can shrink the effect toward zero",
+            "T-learner: separate outcome models per arm; noisy difference, poor with few treated units",
+            "X-learner: impute individual effects using the other arm's model, combine with propensity weights; good under imbalance",
+            "DR-learner regresses AIPW pseudo-outcomes; R-learner minimizes the Robinson residual loss",
+            "evaluate with randomized holdout: uplift/Qini curves, policy value, binned calibration, held-out R-loss",
+        ],
+        "source": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf",
+        "links": [{"label": "Künzel et al. meta-learners (arXiv 1706.03461)", "url": "https://arxiv.org/abs/1706.03461"}],
+    },
+    {
+        "id": "cau-invariance-shift",
+        "type": "recall",
+        "track": "causal",
+        "concept": "Causal ML",
+        "title": "Causality and distribution shift: invariance, ICP, IRM, anticausal learning",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""A classifier trained on images where cows mostly stand on grass fails on cows on a beach; a model trained on several hospitals fails at a new one. Explain the failure in causal terms. How do invariant causal prediction (ICP) and invariant risk minimization (IRM) use multiple environments, what does the evidence say about IRM, and what does the causal vs anticausal distinction predict about semi-supervised learning?""",
+        "answer": r"""ERM uses every feature that predicts $Y$ in the training mix, including **spurious** ones (background, scanner or hospital markers) whose relation to $Y$ comes from the data-collection environment. Causal view: the mechanism $P(Y\mid \mathrm{Pa}(Y))$ is invariant when other parts of the system change (modularity), while $P(Y\mid\text{spurious feature})$ changes across environments, so a model that relies on it breaks under shift.
+
+**ICP** (Peters, Bühlmann, Meinshausen 2016): with data from several environments, accept every feature subset $S$ for which the conditional distribution of $Y$ given $X_S$ (e.g. regression residuals) is the same across environments; the intersection of accepted sets is contained in the causal parents with controlled error, under its assumptions (e.g. linear models, interventions not on $Y$).
+
+**IRM** (Arjovsky et al. 2019): learn a representation $\Phi$ such that one classifier on top is simultaneously optimal in every environment; IRMv1 penalizes the gradient of each environment's risk with respect to a fixed scalar classifier. Evidence: Rosenfeld et al. show IRMv1 can fail in nonlinear settings or with too few environments, and DomainBed (Gulrajani and Lopez-Paz) found carefully tuned ERM matches most domain-generalization methods. Practical tools: group DRO, reweighting, augmentation that breaks the spurious cue, and above all diverse environments.
+
+**Causal vs anticausal** (Schölkopf et al. 2012): if $X$ causes $Y$, $P(X)$ carries no information about $P(Y\mid X)$ (independent mechanisms), so unlabeled $X$ should not help and covariate shift is benign; if $Y$ causes $X$ (label to image), $P(X)$ is informative about $P(Y\mid X)$, so semi-supervised learning can help and label shift is the natural shift model.""",
+        "key_points": [
+            "ERM exploits spurious features whose relation to Y varies across environments; causal mechanisms P(Y | parents) stay invariant",
+            "ICP: accept feature sets whose conditional of Y is invariant across environments; intersection lies within the causal parents",
+            "IRM: one classifier on a learned representation must be optimal in all environments (IRMv1 gradient penalty)",
+            "evidence: IRMv1 can fail (nonlinear, few environments); tuned ERM is competitive (DomainBed)",
+            "causal vs anticausal: unlabeled X helps only in the anticausal direction; covariate shift benign when X causes Y",
+        ],
+        "source": "https://arxiv.org/abs/1907.02893",
+        "links": [{"label": "IRM (arXiv 1907.02893)", "url": "https://arxiv.org/abs/1907.02893"}],
+    },
+    {
+        "id": "cau-gformula-time-varying",
+        "type": "intuition",
         "track": "causal",
         "concept": "Adjustment",
-        "title": "Simpson's paradox: adjusted effect in the kidney-stone data",
+        "title": "Invent the g-formula for time-varying treatments",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""Two treatment decisions: $A_0$ at baseline (randomized) and $A_1$ later. In between you measure $L_1$ (say a biomarker). $A_0$ affects $L_1$; $L_1$ affects both $A_1$ (doctors treat when $L_1$ is bad) and the outcome $Y$; an unmeasured $U$ affects $L_1$ and $Y$ (not the treatments). You want $\mathbb E[Y^{a_0,a_1}]$, the mean outcome if everyone followed the plan $(a_0, a_1)$. Show why one regression of $Y$ on $(A_0, A_1, L_1)$ cannot give it, and invent an estimator that does.""",
+        "answer": r"""**Why one regression fails.** $L_1$ plays three roles: a confounder for $A_1$ ($A_1\leftarrow L_1\to Y$), a mediator of $A_0$ ($A_0\to L_1\to Y$), and a collider ($A_0\to L_1\leftarrow U\to Y$). Conditioning on $L_1$ blocks part of $A_0$'s effect and opens a path through $U$; not conditioning leaves $A_1$ confounded. No adjustment set works. This is treatment-confounder feedback.
+
+**What does hold**: sequential exchangeability. $Y^{a_0,a_1}\perp A_0$, and $Y^{a_0,a_1}\perp A_1\mid A_0, L_1$, because $U$ does not affect $A_1$. Plus positivity at each step and consistency.
+
+**g-formula** (simulate the plan step by step): let $L_1$ respond to $a_0$ as it naturally would, then average the outcome model over that distribution:
+$$\mathbb E[Y^{a_0,a_1}] = \sum_{l_1}\mathbb E[Y\mid A_0{=}a_0, L_1{=}l_1, A_1{=}a_1]\;P(L_1{=}l_1\mid A_0{=}a_0).$$
+The weights are $P(l_1\mid a_0)$, not the marginal $P(l_1)$ (which would erase $A_0$'s effect through $L_1$), and not conditioning on $l_1$ (which would block it).
+
+**Equivalent IPW / marginal structural model**: weight each unit by $1/\big[P(A_0\mid\cdot)\,P(A_1\mid A_0, L_1)\big]$ (stabilize with numerators $P(A_1\mid A_0)$). In the pseudo-population, $A_1$ no longer depends on $L_1$, so treatment is as if sequentially randomized; then fit $\mathbb E[Y^{a_0,a_1}] = \beta_0+\beta_1a_0+\beta_2a_1$ by weighted regression. G-estimation of structural nested models is the third g-method.
+
+RL link: this is off-policy evaluation of a fixed two-step plan. The IPW weights are the per-decision importance ratios of a deterministic target policy, and the g-formula is fitted-Q evaluation.""",
+        "key_points": [
+            "L1 is a confounder of A1, a mediator of A0 and a collider (A0 -> L1 <- U), so no single adjustment set works",
+            "identification rests on sequential exchangeability, positivity at each step, and consistency",
+            "g-formula: sum_l1 E[Y | a0, l1, a1] P(l1 | a0), averaging over L1's distribution under a0",
+            "equivalent IPW: weight by 1 / [P(A0) P(A1 | A0, L1)], then fit a marginal structural model",
+            "same problem as off-policy evaluation of a multi-step plan in RL",
+        ],
+        "source": "https://www.hsph.harvard.edu/miguel-hernan/wp-content/uploads/sites/1268/2024/04/hernanrobins_WhatIf_26apr24.pdf",
+    },
+    {
+        "id": "cau-rdd",
+        "type": "recall",
+        "track": "causal",
+        "concept": "Quasi-experiments",
+        "title": "Regression discontinuity (and when to use synthetic control)",
         "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""Kidney-stone treatments (recovered / treated):
+        "prompt": r"""Students scoring at least 80 on an exam get a scholarship. Explain how regression discontinuity estimates its effect on later earnings: the identifying assumption, the estimand, sharp vs fuzzy designs, estimation choices, and the validity checks. When would you use synthetic control instead?""",
+        "answer": r"""**Sharp RDD**: treatment is a deterministic function of the running variable, $D = \mathbb 1[X\ge c]$. **Assumption**: $\mathbb E[Y(0)\mid X=x]$ and $\mathbb E[Y(1)\mid X=x]$ are continuous at $c$; nothing else jumps there and units cannot precisely sort around the cutoff. **Estimand**: the jump $\lim_{x\downarrow c}\mathbb E[Y\mid X=x]-\lim_{x\uparrow c}\mathbb E[Y\mid X=x] = \mathbb E[Y(1)-Y(0)\mid X=c]$, an effect for students right at 80 only. Students at 60 or 95 may respond differently.
 
-| | Treatment A | Treatment B |
-|---|---|---|
-| Small stones | 81 / 87 | 234 / 270 |
-| Large stones | 192 / 263 | 55 / 80 |
-| Total | 273 / 350 | 289 / 350 |
+**Fuzzy RDD**: crossing $c$ changes the probability of treatment without making it 0 or 1 (some decline the scholarship). The cutoff is then an instrument: the jump in $Y$ divided by the jump in $P(D=1)$ is a Wald ratio, the LATE for compliers at $c$.
 
-Stone size affects both which treatment a patient gets and recovery. Compute the backdoor-adjusted effect $P(\text{rec}\mid do(A)) - P(\text{rec}\mid do(B))$, as a probability difference rounded to 3 decimals.""",
-        "final_answer": "0.054",
-        "accept": ["0.0537", "5.4%", "5.37%"],
-        "answer_tol": 0.0015,
-        "answer": r"""$P(\text{small}) = (87+270)/700 = 0.51$, $P(\text{large}) = 0.49$.
+**Estimation**: local linear regression on each side within a bandwidth, triangular kernel, MSE-optimal bandwidth with robust bias-corrected confidence intervals (Calonico-Cattaneo-Titiunik). Avoid high-order global polynomials (Gelman and Imbens): they overweight distant points and produce spurious jumps.
 
-$P(\text{rec}\mid do(A)) = 0.51\cdot\frac{81}{87} + 0.49\cdot\frac{192}{263} = 0.51(0.9310) + 0.49(0.7300) = 0.8325$.
+**Checks**: a density test at $c$ (McCrary or `rddensity`) for bunching, since students who can retake the exam to reach 80 break the design; predetermined covariates should not jump (covariate balance); placebo cutoffs should show no effect; the estimate should be stable across bandwidths and with a "donut" that drops points at $c$.
 
-$P(\text{rec}\mid do(B)) = 0.51\cdot\frac{234}{270} + 0.49\cdot\frac{55}{80} = 0.51(0.8667) + 0.49(0.6875) = 0.7789$.
+**Synthetic control** fits a different setting: one or a few treated aggregate units (a state passes a law) with a long pre-period. Weight untreated units (non-negative, summing to 1) to reproduce the treated unit's pre-treatment path, read the effect as the post-period gap, and do inference with placebo runs on each donor (ratio of post- to pre-period RMSPE). It replaces DiD's parallel-trends assumption with an explicit pre-period fit.""",
+        "key_points": [
+            "sharp RDD: treatment jumps deterministically at cutoff c; assumption is continuity of potential-outcome means at c",
+            "estimand is the local effect at the cutoff, E[Y(1) - Y(0) | X = c]",
+            "fuzzy RDD: cutoff as instrument; jump in Y / jump in treatment probability = LATE for compliers at c",
+            "estimate with local linear regression, data-driven bandwidth, robust CIs; avoid high-order global polynomials",
+            "checks: density/manipulation test, covariate balance, placebo cutoffs, bandwidth sensitivity; synthetic control for few treated aggregate units",
+        ],
+        "source": "https://mixtape.scunning.com/06-regression_discontinuity",
+        "links": [{"label": "Causal Inference: The Mixtape, ch. 6", "url": "https://mixtape.scunning.com/06-regression_discontinuity"}],
+    },
+    {
+        "id": "cau-manski-bounds",
+        "type": "puzzle",
+        "track": "causal",
+        "concept": "Identification",
+        "title": "No-assumption (Manski) bounds on the ATE",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Binary outcome $Y\in\{0,1\}$, observational data only, and you are unwilling to assume anything about confounding. You observe $P(T{=}1) = 0.4$, $P(Y{=}1\mid T{=}1) = 0.7$, $P(Y{=}1\mid T{=}0) = 0.5$. Assuming only consistency, what is the largest value the ATE $\mathbb E[Y(1) - Y(0)]$ could take (the upper end of the identified interval)?""",
+        "final_answer": "0.58",
+        "accept": ["0.580", "29/50"],
+        "answer_tol": 1e-6,
+        "answer": r"""Split each potential-outcome mean into the observed and the missing part:
+$\mathbb E[Y(1)] = \pi\,\mathbb E[Y\mid T{=}1] + (1-\pi)\,\mathbb E[Y(1)\mid T{=}0]$, where the second expectation is unobserved but lies in $[0,1]$. With $\pi = 0.4$:
+- $\mathbb E[Y(1)]\in[0.28,\ 0.28+0.6] = [0.28, 0.88]$
+- $\mathbb E[Y(0)]\in[0.6\cdot0.5,\ 0.30+0.4] = [0.30, 0.70]$
 
-Difference $\approx 0.054$: A is better by about 5.4 points, although the crude rates (78.0% vs 82.6%) favour B. The reversal happens because A was given mostly to large stones (263 of 350), which recover less often, while B was given mostly to small stones. Adjusting is correct here because stone size is a pre-treatment cause of both; if the stratifying variable were a consequence of treatment, the crude comparison would be the right one. Same numbers, different answers: the data alone cannot settle it.""",
+So ATE $\in[0.28-0.70,\ 0.88-0.30] = [-0.42, 0.58]$. The upper bound is **0.58**.
+
+The interval always has width 1 (the outcome range) and always contains 0, so without assumptions the data cannot even sign the effect. Adding assumptions narrows it: monotone treatment response ($Y(1)\ge Y(0)$ for everyone) raises the lower bound to 0; monotone treatment selection or an instrument narrows it further. This is partial identification: report the set the data and the stated assumptions allow instead of a point estimate under an untestable assumption. Sensitivity analysis is the middle ground: it asks how strong unmeasured confounding would have to be to change the conclusion (Rosenbaum bounds, E-values, DoWhy's simulated confounder).""",
+        "source": "https://bradyneal.github.io/Introduction_to_Causal_Inference-Dec17_2020-Neal.pdf",
     },
 ]

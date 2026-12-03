@@ -1,9 +1,10 @@
 # ML Systems & Design track for Forward Pass.
 # Vector search, retrieval/recsys, distributed-training comms, experiment statistics,
 # load balancing & reliability, production ML, and design-round prompts.
+# Quality pass 2026-12-02: see reports/quality/systems.md.
 
 ITEMS = [
-    # ================================================================== Vector search (code)
+    # ================================================================== Vector search
     {
         "id": "sys-ivf-recall",
         "type": "code",
@@ -235,7 +236,122 @@ graph_search(X, adj, q, 0, ef=3, k=1)  ->  ([3], 4)   # wider beam goes through 
 Implementation detail: use an epoch-stamped visited array, not a Python set.""",
         "links": [{"label": "HNSW (arXiv)", "url": "https://arxiv.org/abs/1603.09320"}],
     },
-    # ================================================================== Retrieval & recommenders (code)
+    {
+        "id": "sys-ann-tradeoffs",
+        "type": "recall",
+        "track": "systems",
+        "concept": "Vector search",
+        "title": "Flat vs HNSW vs IVF-PQ vs ScaNN vs DiskANN",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""You need k-NN search over embeddings at scales from 1M to 1B vectors. Compare flat search, HNSW, IVF-PQ, ScaNN and DiskANN on memory, latency/recall, build and update cost, and filtering. When would you choose each?""",
+        "answer": r"""**Flat (exact).** Brute-force matrix multiply, ideally on GPU. Perfect recall and trivial updates. Fine up to a few million vectors, and as the reranking stage.
+
+**HNSW.**
+- A multi-layer proximity graph searched best-first, with an `ef` knob.
+- Excellent recall at low latency in RAM, and incremental inserts.
+- Memory: full vectors plus graph links (about $2M$ neighbours per node at layer 0).
+- Slow builds, tombstone deletes, random memory access.
+- Restrictive metadata filters can disconnect the search.
+
+**IVF-PQ.**
+- A coarse k-means partition (`nlist`, `nprobe`) plus product-quantized residuals, at $M$ bytes per vector with lookup-table distances.
+- About 1B vectors fit on one big-RAM box or GPU.
+- Recall is capped by quantization, so rerank the top candidates with exact vectors.
+- Inserts are easy, but centroids go stale under drift and need retraining.
+- Filters can be applied during the list scan.
+
+**ScaNN** (Google). Partitioning plus *anisotropic* vector quantization. For inner-product search, the error component parallel to the datapoint hurts high-scoring pairs most, so it is penalized more. Combined with SIMD-friendly 4-bit lookup tables and exact rescoring, it gives a strong speed/recall frontier for maximum inner-product search.
+
+**DiskANN** (Microsoft Research). A Vamana graph whose full vectors and links live on SSD, while PQ codes in RAM guide the search. It serves billion-point indexes from a single node with modest RAM at millisecond-level latency.
+
+**Choosing.**
+- RAM-rich, latency-critical, up to ~100M vectors: HNSW.
+- Memory-bound, or GPU batch search near 1B: IVF-PQ.
+- Billion scale on a budget: DiskANN.
+- Whatever you pick, measure recall@k against flat search on your own data and queries, then tune for QPS at your target recall.""",
+        "key_points": [
+            "flat/exact search is perfect recall and fine to a few million vectors (and as a reranker)",
+            "HNSW: graph, high recall/low latency in RAM, memory-heavy (vectors + links), slow build, awkward deletes and filters",
+            "IVF-PQ: coarse partition + PQ codes (M bytes/vector), billion-scale memory, quantization caps recall so rerank with exact vectors, centroids need retraining",
+            "ScaNN: anisotropic quantization that penalizes parallel error more for inner-product search, plus fast 4-bit LUT scans",
+            "DiskANN: SSD-resident graph + in-RAM PQ codes for billion scale on one node",
+            "choose by memory budget, latency, scale and update/filter needs; always measure recall@k against exact search",
+        ],
+    },
+    {
+        "id": "sys-invent-pq",
+        "type": "intuition",
+        "track": "systems",
+        "concept": "Vector search",
+        "title": "Invent product quantization",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""You must serve nearest-neighbour search over 1B 768-dimensional fp32 embeddings (3 TB) from one machine with ~128 GB of RAM, and each query must be compared against millions of candidates in milliseconds. Plain k-means vector quantization with one byte per vector is far too coarse, and a codebook with $2^{64}$ centroids can be neither trained nor stored. Invent a compression scheme, and a fast way to compute query distances against the compressed vectors.""",
+        "answer": r"""**Product quantization.**
+- Split each vector into $M$ sub-vectors of $D/M$ dimensions and run k-means with $K = 256$ independently in each subspace.
+- A vector's code is its $M$ centroid indices: $M$ bytes.
+- The implicit codebook is the Cartesian product, with $K^M$ centroids ($2^{64}$ already at $M = 8$), yet only $K \cdot D$ floats are trained and stored.
+- With $M = 64$, the codes for 1B vectors take 64 GB, which fits in RAM.
+- Ids cost another 8 bytes per vector unless compressed or implicit. With $M = 96$: $96 + 8 = 104$ B per vector, 104 GB for 1B vectors, versus 3.07 TB raw. Codebooks and coarse centroids are negligible (under 1 GB).
+
+**Asymmetric distance computation (ADC).**
+- Keep the query uncompressed.
+- Once per query, precompute $T[m][j] = \lVert q_m - c_{m,j}\rVert^2$, an $M \times K$ table.
+- The squared distance to any database vector is then $\sum_m T[m][\text{code}_m]$: $M$ lookups and adds, no multiplies, cache- and SIMD-friendly.
+- Leaving the query unquantized avoids adding its quantization error to every distance.
+
+**Making it fast and accurate.**
+- Put an IVF coarse quantizer in front so only a few lists are scanned per query.
+- Encode the *residual* from the coarse centroid. Residuals have lower variance, so the same bytes buy more accuracy.
+- Rerank the top few hundred candidates with full vectors stored on SSD.
+- OPQ learns a rotation that balances variance across subspaces.
+- 4-bit codes with in-register lookups ("fast scan") speed up the scan further.""",
+        "key_points": [
+            "split vectors into M subspaces and run k-means (K=256) per subspace; code = M bytes",
+            "implicit Cartesian-product codebook of K^M centroids while storing only K*D floats",
+            "asymmetric distance: query stays uncompressed, M x K lookup table, distance = sum of M table lookups",
+            "combine with IVF coarse partitioning and residual encoding for non-exhaustive search",
+            "rerank top candidates with exact vectors; OPQ rotation balances subspace variance",
+        ],
+    },
+    {
+        "id": "sys-simhash-lsh",
+        "type": "math",
+        "track": "systems",
+        "concept": "Vector search",
+        "title": "Random-hyperplane LSH: collision probability and amplification",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""SimHash hashes a vector with a random hyperplane: $h(x) = \mathrm{sign}(r \cdot x)$, $r \sim \mathcal N(0, I_d)$.
+
+(a) Derive $P[h(x) = h(y)]$ in terms of the angle $\theta$ between $x$ and $y$.
+(b) Each table key concatenates $b$ independent bits, and there are $L$ tables; a pair is a candidate if it collides in at least one table. Give the candidate probability, and evaluate it for $b = 10$, $L = 20$ at $\theta = 30°$ and $60°$.
+(c) How do you estimate $\theta$ from two $b$-bit sketches? Why do graph and IVF indexes usually beat LSH for ANN search in practice?""",
+        "answer": r"""(a) Only the projection of $r$ onto the 2-D plane spanned by $x$ and $y$ matters. Because the Gaussian is rotation-invariant, that projection's direction is uniform on the circle. The two signs differ exactly when the line orthogonal to the projected $r$ falls between $x$ and $y$. That set of directions has angular measure $2\theta$ out of $2\pi$. So $P[h(x) \ne h(y)] = \theta/\pi$ and
+$$P[h(x) = h(y)] = 1 - \theta/\pi.$$
+
+(b) With $p = 1 - \theta/\pi$, AND over $b$ bits gives $p^b$, and OR over $L$ tables gives
+$$P_{\text{cand}} = 1 - (1 - p^b)^L.$$
+- $\theta = 30°$: $p = 5/6$, $p^{10} = 0.161$, $P = 1 - 0.839^{20} \approx 0.97$.
+- $\theta = 60°$: $p = 2/3$, $p^{10} = 0.0173$, $P \approx 0.30$.
+
+The S-curve separates near from far pairs. $b$ sets where the threshold sits and $L$ sets recall, at the cost of $L$ tables of memory.
+
+(c) The Hamming distance between sketches is Binomial$(b, \theta/\pi)$, so $\hat\theta = \pi \cdot \mathrm{hamming}/b$ is unbiased (Charikar). Sketches double as compact cosine estimators, and they are the basis of binary embedding quantization.
+
+**LSH vs graph and IVF indexes in practice.** LSH comes with sublinear-query guarantees and trivial inserts. But it is data-independent: it ignores where the data actually lie, so high recall needs many tables (memory) and long candidate lists. Learned partitions (IVF k-means) and proximity graphs (HNSW) adapt to the data and dominate ann-benchmarks at equal recall. LSH remains useful for streaming dedup and sketching.""",
+        "key_points": [
+            "rotational invariance: the projection of r onto span(x, y) has a uniform direction",
+            "signs differ iff the separating line falls between x and y, probability theta/pi; collision probability 1 - theta/pi",
+            "b-bit AND then L-table OR: 1 - (1 - p^b)^L, an S-curve (~0.97 at 30 degrees vs ~0.30 at 60 degrees for b=10, L=20)",
+            "Hamming distance / b estimates theta/pi unbiasedly (sketch-based cosine estimation)",
+            "data-independent LSH needs many tables for high recall; data-adaptive IVF/HNSW usually win at equal memory",
+        ],
+        "source": "http://www.mmds.org/",
+        "links": [{"label": "Locality-sensitive hashing (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Locality-sensitive_hashing"}],
+    },
+    # ================================================================== Retrieval & recommenders
     {
         "id": "sys-retrieval-metrics",
         "type": "code",
@@ -451,7 +567,120 @@ in_batch_softmax_loss(I2, I2, tau=0.5)                   ->  0.126928
 
 The same loss is CLIP/DPR-style InfoNCE; the logQ term is what distinguishes the recsys version.""",
     },
-    # ================================================================== Distributed training comms (code)
+    {
+        "id": "sys-ope-estimators",
+        "type": "code",
+        "track": "systems",
+        "concept": "Retrieval & recommenders",
+        "title": "Off-policy evaluation from logs: IPS, SNIPS, doubly robust",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Estimate how a new recommendation policy would perform, using only logs collected under the old (logging) policy.
+
+```python
+ope_estimates(actions, rewards, logging_probs, target_probs, reward_hat=None)
+    -> {"ips": float, "snips": float, "dr": float | None, "ess": float}
+```
+
+- `n` logged rounds. `actions[i]` is the action shown, `rewards[i]` the observed reward, `logging_probs[i]` $= \pi_0(a_i \mid x_i) > 0$ the logged propensity.
+- `target_probs`: `(n, K)`, the new policy's action probabilities $\pi(\cdot \mid x_i)$ in each logged context.
+- `reward_hat`: optional `(n, K)` reward-model predictions $\hat r(x_i, a)$.
+- Importance weight $w_i = \pi(a_i \mid x_i) / \pi_0(a_i \mid x_i)$.
+  - `ips` $= \frac1n\sum_i w_i r_i$
+  - `snips` $= \sum_i w_i r_i / \sum_i w_i$ (0.0 if $\sum w = 0$)
+  - `dr` $= \frac1n\sum_i \Big[\sum_a \pi(a \mid x_i)\,\hat r(x_i, a) + w_i\big(r_i - \hat r(x_i, a_i)\big)\Big]$, or `None` without `reward_hat`
+  - `ess` $= (\sum w)^2 / \sum w^2$ (0.0 if all weights are 0)
+
+**Example** (the old policy showed action 0 with probability 0.8; the new one prefers action 1)
+```
+ope_estimates([0, 1, 1, 0], [1, 0, 1, 0], [0.8, 0.2, 0.2, 0.8], [[0.2, 0.8]] * 4, [[0.5, 0.5]] * 4)
+-> {"ips": 1.0625, "snips": 0.5, "dr": 0.5, "ess": 2.249}
+```
+Weights are `[0.25, 4, 4, 0.25]`. IPS exceeds 1 for a 0/1 reward, which shows its variance; SNIPS stays in range.""",
+        "starter": "def ope_estimates(actions, rewards, logging_probs, target_probs, reward_hat=None):\n    import numpy as np\n    pass\n",
+        "solution": r"""def ope_estimates(actions, rewards, logging_probs, target_probs, reward_hat=None):
+    import numpy as np
+    a = np.asarray(actions, dtype=int)
+    r = np.asarray(rewards, dtype=float)
+    p0 = np.asarray(logging_probs, dtype=float)
+    P = np.asarray(target_probs, dtype=float)
+    rows = np.arange(len(a))
+    w = P[rows, a] / p0
+    ips = float(np.mean(w * r))
+    sw = float(w.sum())
+    snips = float((w * r).sum() / sw) if sw > 0 else 0.0
+    ess = float(sw ** 2 / (w ** 2).sum()) if sw > 0 else 0.0
+    dr = None
+    if reward_hat is not None:
+        Rh = np.asarray(reward_hat, dtype=float)
+        dm = (P * Rh).sum(axis=1)                     # model's estimate of the new policy's reward
+        dr = float(np.mean(dm + w * (r - Rh[rows, a])))
+    return {"ips": ips, "snips": snips, "dr": dr, "ess": ess}
+""",
+        "tests": [
+            {"call": "ope_estimates([0, 1, 1, 0], [1, 0, 1, 0], [0.8, 0.2, 0.2, 0.8], [[0.2, 0.8]] * 4, [[0.5, 0.5]] * 4)",
+             "expect": "{'ips': 1.0625, 'snips': 0.5, 'dr': 0.5, 'ess': 72.25 / 32.125}"},
+            {"call": "ope_estimates([0, 1, 2], [1.0, 0.0, 2.0], [0.5, 0.3, 0.2], [[0.5, 0.3, 0.2]] * 3)", "expect": "{'ips': 1.0, 'snips': 1.0, 'dr': None, 'ess': 3.0}"},
+            {"call": "ope_estimates([1, 1, 0], [1.0, 0.0, 1.0], [0.5, 0.5, 0.5], [[1.0, 0.0]] * 3, [[0.9, 0.2]] * 3)",
+             "expect": "{'ips': 2/3, 'snips': 1.0, 'dr': (0.9 + 0.9 + 0.9 + 2 * (1 - 0.9)) / 3, 'ess': 1.0}", "hidden": True},
+            {"call": "ope_estimates([1, 0], [1.0, 1.0], [0.5, 0.5], [[1.0, 0.0], [0.0, 1.0]])", "expect": "{'ips': 0.0, 'snips': 0.0, 'dr': None, 'ess': 0.0}", "hidden": True},
+            {"call": "(lambda r, n: (lambda A: ope_estimates(A, (r.random(n) < np.array([0.2, 0.5, 0.9])[A]).astype(float), np.full(n, 1/3), np.tile([0.7, 0.2, 0.1], (n, 1)), np.tile([0.5, 0.5, 0.5], (n, 1))))(r.integers(0, 3, n)))(np.random.default_rng(0), 200000)",
+             "check": "abs(out['ips'] - 0.33) < 0.01 and abs(out['snips'] - 0.33) < 0.01 and abs(out['dr'] - 0.33) < 0.01 and 0.58 * 200000 < out['ess'] < 0.66 * 200000", "hidden": True},
+            {"call": "(lambda r, n: (lambda A, Pi: (ope_estimates(A, np.array([1.0, 0.0, 0.5, 0.0])[A], np.full(n, 0.25), Pi, np.tile([1.0, 0.0, 0.5, 0.0], (n, 1)))['dr'], float((Pi @ np.array([1.0, 0.0, 0.5, 0.0])).mean())))(r.integers(0, 4, n), r.dirichlet(np.ones(4), n)))(np.random.default_rng(1), 50)",
+             "check": "abs(out[0] - out[1]) < 1e-12", "hidden": True},
+        ],
+        "answer": r"""**Why it works.** $E_{a\sim\pi_0}[w\,r] = \sum_a \pi_0(a)\frac{\pi(a)}{\pi_0(a)}\,r(a) = E_{a\sim\pi}[r]$, so IPS is unbiased whenever $\pi_0 > 0$ wherever $\pi > 0$ (support). Its variance grows with $E[w^2]$: one action the old policy rarely showed, but the new one loves, dominates the estimate. ESS $=(\sum w)^2/\sum w^2$ is the diagnostic. In the example 4 logs carry the information of about 2.25.
+
+**SNIPS** divides by $\sum w$ (whose expectation is $n$). It is slightly biased but bounded by the reward range and far less noisy. It is the usual default.
+
+**Doubly robust** (Dudík, Langford & Li 2011) uses the reward model as a baseline and importance-weights only its residual. It is unbiased if the propensities are right, low-variance if the model is good, and consistent if *either* is correct.
+
+**Practice**
+- Log propensities at serving time. Without them none of this works.
+- Keep a little exploration (epsilon-greedy or randomized slots) so that $\pi_0 > 0$ on actions a new policy might pick.
+- Clip weights at a cap $M$ (trading bias for variance).
+- For slates and rankings, full-slate weights explode; use position-based or pseudo-inverse estimators.
+- Validate OPE against a few online A/B results before trusting it for launch decisions.""",
+        "source": "https://arxiv.org/abs/1103.4601",
+        "links": [{"label": "Doubly Robust Policy Evaluation (arXiv)", "url": "https://arxiv.org/abs/1103.4601"}],
+    },
+    {
+        "id": "sys-ltr-objectives",
+        "type": "recall",
+        "track": "systems",
+        "concept": "Retrieval & recommenders",
+        "title": "Pointwise vs pairwise vs listwise ranking; why LambdaRank works",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Compare pointwise, pairwise and listwise learning-to-rank objectives. Why can't you just run gradient descent on nDCG? Why does LambdaRank multiply the RankNet pair gradient by $|\Delta\mathrm{nDCG}|$? Which objective would you use at each stage of a retrieval + ranking stack?""",
+        "answer": r"""**Pointwise.** Regress or classify each item's relevance or click (MSE or cross-entropy). It is simple and gives *calibrated* scores, but it spends capacity on absolute values and treats an error at rank 50 like one at rank 1.
+
+**Pairwise (RankNet).** Model $P(i \succ j) = \sigma(s_i - s_j)$ and minimize cross-entropy over preference pairs. It learns relative order, but every misordered pair costs the same wherever it sits in the list.
+
+**Why not nDCG directly.** IR metrics depend on scores only through the sorted order. They are piecewise constant in the scores, so their gradient is zero almost everywhere and undefined at ties.
+
+**LambdaRank.** Skip the loss and define the gradient. For a pair with $\mathrm{rel}_i > \mathrm{rel}_j$,
+$$\lambda_{ij} = \frac{-\sigma}{1 + e^{\sigma(s_i - s_j)}}\,\bigl|\Delta\mathrm{nDCG}_{ij}\bigr|,$$
+where $|\Delta\mathrm{nDCG}_{ij}|$ is the metric change from swapping $i$ and $j$ in the current ranking. Pairs whose swap matters at the top get large gradients, and pairs deep in the list barely move. Empirically this optimizes nDCG. LambdaMART, which fits these lambdas with gradient-boosted trees (Burges 2010), remains a strong ranking baseline.
+
+**Listwise.** ListNet (cross-entropy between softmaxed labels and scores), ListMLE (Plackett-Luce likelihood), and the softmax over one positive plus negatives. The last is the in-batch or sampled softmax used to train two-tower retrievers.
+
+**In a stack**
+- Retrieval: softmax or contrastive (listwise) training for recall.
+- Ranking: either pointwise multi-task heads (when calibrated probabilities are needed for blending or ad auctions) or lambda-style losses (when only order matters).
+
+Click labels are position-biased. Unbiased LTR reweights by examination propensity.""",
+        "key_points": [
+            "pointwise: per-item regression/classification, calibrated but ignores relative order and position",
+            "pairwise (RankNet): sigmoid of score difference on preference pairs; all pairs weighted equally",
+            "nDCG is piecewise constant in the scores (depends only on the sort), so it has no useful gradient",
+            "LambdaRank scales each pair's RankNet gradient by |delta nDCG| from swapping the pair, focusing on top positions; LambdaMART = boosted trees on these lambdas",
+            "listwise: ListNet/ListMLE/softmax over a positive and negatives (two-tower retrieval); pointwise when calibration matters; debias position-biased clicks",
+        ],
+        "source": "https://www.microsoft.com/en-us/research/publication/from-ranknet-to-lambdarank-to-lambdamart-an-overview/",
+        "links": [{"label": "Burges 2010, RankNet to LambdaMART (MSR)", "url": "https://www.microsoft.com/en-us/research/publication/from-ranknet-to-lambdarank-to-lambdamart-an-overview/"}],
+    },
+    # ================================================================== Distributed training comms
     {
         "id": "sys-allreduce-time",
         "type": "code",
@@ -494,6 +723,8 @@ allreduce_time(1e3, 64, 1e10, 5e-6)  ->  {"ring": 6.302e-4, "tree": 6.12e-5, "be
             {"call": "allreduce_time(1e9, 1024, 1e10, 0.0)['ring']", "expect": "2 * 1023 / 1024 * 0.1", "tol": 1e-12, "hidden": True},
         ],
         "answer": r"""**Ring is bandwidth-optimal.** Each GPU sends and receives $2\frac{p-1}{p}n$ bytes, which matches the lower bound for all-reduce. So the bandwidth term $\approx 2n/\text{bw}$ is essentially independent of $p$. The latency term grows linearly in $p$, though. For small messages or very large $p$, $\alpha$ dominates and tree-shaped algorithms win with $O(\log p)$ latency.
+
+**Worked example:** 7B bf16 gradients ($n = 14$ GB) on 8 GPUs with 50 GB/s per direction. Each GPU moves $2\cdot\frac78\cdot 14 = 24.5$ GB, so the all-reduce takes about 0.49 s per step, tending to $2n/\text{bw} = 0.56$ s as $p$ grows. Unless forward plus backward takes well over that, you need overlap (bucketing), fewer all-reduces (gradient accumulation) or compression.
 
 **In practice:**
 - NCCL implements ring and pipelined double-binary-tree algorithms and picks per message size and topology.
@@ -584,7 +815,7 @@ PyTorch also makes the first bucket small (1 MB) so communication starts early.
 
 If the exposed communication is still large, the job is bandwidth-bound: use larger per-GPU batches, gradient compression, or fewer, larger data-parallel replicas (more TP/PP).""",
     },
-    # ================================================================== Experiment statistics (code)
+    # ================================================================== Experiment statistics
     {
         "id": "sys-ab-ztest",
         "type": "code",
@@ -640,7 +871,7 @@ def sample_size_per_arm(p0, mde, alpha=0.05, power=0.8):
             {"call": "sample_size_per_arm(0.2, -0.02)", "expect": "6036", "hidden": True},
             {"call": "sample_size_per_arm(0.05, 0.005, alpha=0.01)", "expect": "46471", "hidden": True},
         ],
-        "answer": r"""**Rule of thumb:** with $\alpha=0.05$ and power 0.8, $(1.96+0.84)^2 \approx 7.85$, so $n \approx 16\,\sigma^2/\delta^2$ per arm. Halving the MDE quadruples $n$, and small base rates make relative MDEs expensive.
+        "answer": r"""**Rule of thumb:** with $\alpha=0.05$ and power 0.8, $(1.96+0.84)^2 \approx 7.85$, so $n \approx 16\,\sigma^2/\delta^2$ per arm. Halving the MDE quadruples $n$, and small base rates make relative MDEs expensive. Example: detecting 5.0% to 5.5% needs about 31,200 users per arm. A 1% *relative* lift (5.00% to 5.05%) needs 100x more, about 3.1M per arm.
 
 **Which standard error:** use the pooled SE for the test, because $H_0$ says $p_1 = p_2$. Use the unpooled SE for the confidence interval of the difference.
 
@@ -827,7 +1058,268 @@ Step-up: the sorted p-value at rank 4 (0.039) passes $\le 4q/m = 0.04$, so every
 
 **Caveat:** FDR control says nothing about *which* rejections are false. Pre-registering a primary metric is still the cleanest fix.""",
     },
-    # ================================================================== Load balancing & reliability (code)
+    {
+        "id": "sys-peeking",
+        "type": "recall",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Peeking at A/B tests and sequential testing",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""An engineer checks an A/B dashboard every day and ships the first day the p-value dips below 0.05. Why is the false-positive rate far above 5%, and how do you run a test that can be monitored continuously?""",
+        "answer": r"""**Why it inflates.** Under $H_0$, the running z-statistic behaves like a normalized random walk in the sample size. Each look is another chance to cross $\pm 1.96$, and by the law of the iterated logarithm it eventually crosses any fixed boundary with probability 1. With 5 equally spaced looks the type-I error is about 14%; with 10 looks, about 19%. Stopping at a crossing also inflates the estimated effect, because you stop at random highs (winner's curse).
+
+**Fixes.**
+1. **Fixed horizon.** Pre-register the sample size from a power analysis and decide once. The dashboard can show numbers; nobody acts on them early.
+2. **Group sequential designs with alpha spending.**
+   - Pocock: a constant boundary at every look.
+   - O'Brien-Fleming: very strict early, with the final boundary close to 1.96.
+   - Lan-DeMets spending functions allow unplanned look times.
+3. **Always-valid inference.** Mixture SPRT or confidence sequences give p-values and intervals that are valid at *any* stopping time. The price is wider intervals at a fixed $n$. Continuous-monitoring platforms use these.
+4. **Bayesian stopping rules** do not automatically control the frequentist error rate under optional stopping. Simulate their operating characteristics before relying on them.
+
+**Hygiene.** Check for sample ratio mismatch first, run whole weeks to cover weekly seasonality, and expect novelty effects to fade before trusting an early win.""",
+        "key_points": [
+            "under H0 the test statistic is a random walk; repeated looks give repeated chances to cross the threshold, so type-I error grows (about 14% with 5 looks, toward 1 with unlimited looks)",
+            "early stopping at a crossing also inflates the estimated effect size",
+            "fixed-horizon design with sample size from a pre-registered power analysis",
+            "group sequential designs with alpha spending (Pocock, O'Brien-Fleming, Lan-DeMets)",
+            "always-valid methods (mixture SPRT, confidence sequences) permit continuous monitoring",
+        ],
+    },
+    {
+        "id": "sys-multiple-comparisons-seeds",
+        "type": "recall",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Multiple comparisons and seed variance in ML claims",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""You compared two fine-tuning methods on 30 benchmark tasks. 3 tasks show $p < 0.05$ in favour of the new method, and the headline +1.2-point average gain comes from one training seed per method. What do you conclude, and how should the comparison be run and reported?""",
+        "answer": r"""**Multiple comparisons.** With 30 tests at $\alpha = 0.05$, you expect about 1.5 false positives even if nothing changed, so 3 significant tasks is weak evidence.
+- Correct for it: Holm (which dominates Bonferroni's $\alpha/m$) for family-wise error, or Benjamini-Hochberg for FDR.
+- Better still, pre-declare the primary endpoint (for example the macro-average over the suite) and treat per-task results as exploratory.
+
+**Seeds.** Training randomness (initialization, data order, dropout) often moves fine-tuning results by as much as the claimed gain. Dodge et al. (2020) showed large seed variance on small GLUE tasks from initialization and data order alone.
+- Run at least 3-5 seeds per method.
+- Report mean ± std or a CI.
+- Test across seeds: Welch's t-test, or pair runs by seed and data order.
+- Never report the best seed. The max of $k$ runs is biased upward by about $\sigma\,E[\max_k Z]$, which is $0.85\sigma$ for $k=3$ and $1.16\sigma$ for $k=5$.
+
+**Two variance sources add:**
+- *eval-set sampling variance*, handled with item-level paired tests or a bootstrap;
+- *training variance*, handled with seeds.
+A proper analysis nests both: bootstrap over items within seeds, or a mixed model.
+
+**Report:** effect size with CI, the number of seeds and tasks, every task including the losses, and the minimum detectable effect. Tuning the new method's hyperparameters harder than the baseline's is a further common bias.""",
+        "key_points": [
+            "30 tests at alpha 0.05 give about 1.5 expected false positives, so 3 hits is weak evidence",
+            "correct with Holm/Bonferroni (FWER) or Benjamini-Hochberg (FDR), or pre-register one primary metric",
+            "seed variance can match the claimed gain: run 3-5+ seeds, report mean and CI, test across seeds",
+            "picking the best of k seeds is biased upward",
+            "separate eval-set sampling variance (bootstrap over items) from training variance (seeds); both add",
+        ],
+    },
+    {
+        "id": "sys-invent-cuped",
+        "type": "intuition",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Invent CUPED variance reduction",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Your A/B test on revenue per user needs 8 weeks to detect a 1% change, because revenue varies enormously across users. You also have each user's revenue from the 4 weeks before the experiment. Without biasing the treatment-effect estimate, how can you use that history to shrink the required sample size, and by how much?""",
+        "answer": r"""**CUPED** (Deng, Xu, Kohavi & Walker, WSDM 2013, developed on Microsoft's experimentation platform). Let $X$ be the pre-experiment covariate (last month's revenue) and analyse
+
+$$Y_{cv} = Y - \theta\,(X - \bar X), \qquad \theta = \frac{\mathrm{Cov}(X, Y)}{\mathrm{Var}(X)}$$
+
+with $\theta$ pooled across both arms.
+
+**Unbiased.** $X$ was measured before randomization, so its distribution is identical in both arms. The adjustment therefore has the same expectation in treatment and control, and the expected difference in means is unchanged.
+
+**Variance.** At the optimal $\theta$, $\mathrm{Var}(Y_{cv}) = \mathrm{Var}(Y)\,(1-\rho^2)$ with $\rho = \mathrm{corr}(X, Y)$. Required $n$ scales with variance, so $\rho = 0.7$ needs only 51% of the users ($1 - 0.49$), roughly halving the run time.
+
+This is the control-variates idea, equivalent to regression adjustment (ANCOVA).
+
+**Extensions.**
+- Use several covariates.
+- Use an ML prediction of $Y$ from pre-period features as $X$ (CUPAC). Anything works as long as treatment cannot affect it.
+- Users with no history get $X = 0$ plus an indicator variable.
+
+**Pitfall.** Never adjust for a covariate measured after assignment. If treatment can move it, the adjustment absorbs part of the true effect and biases it.""",
+        "key_points": [
+            "use the pre-period metric X: Y_cv = Y - theta (X - mean X) with theta = Cov(X,Y)/Var(X)",
+            "unbiased because X is pre-treatment, hence identically distributed across arms by randomization",
+            "variance shrinks by a factor (1 - rho^2), so required sample size shrinks by the same factor",
+            "equivalent to control variates / regression adjustment; extends to multiple covariates or ML predictions (CUPAC)",
+            "covariates must be unaffected by treatment",
+        ],
+    },
+    {
+        "id": "sys-delta-method-ratio",
+        "type": "math",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Delta method for ratio metrics (CTR under user randomization)",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""An A/B test randomizes **users**, but the metric is click-through rate per arm: total clicks / total page views. An analyst uses the binomial variance $\hat p(1-\hat p)/N_{\text{views}}$.
+
+Explain why that is wrong, and derive the correct large-sample variance of the arm-level CTR with the delta method, writing $X_i$ for user $i$'s clicks and $Y_i$ for user $i$'s views. When is the naive formula fine, and what are the alternatives?""",
+        "answer": r"""**Why naive fails.** The independent unit is the user, not the page view. Views from one user share that user's click propensity, so they are positively correlated. The binomial formula treats $N_{\text{views}}$ correlated trials as independent, so it understates the variance. The test then rejects far more often than $\alpha$.
+
+**Set-up.** Per-user pairs $(X_i, Y_i)$ are i.i.d. across the $n$ users. Arm CTR $= \sum X_i / \sum Y_i = \bar X/\bar Y = f(\bar X, \bar Y)$ with $f(x,y) = x/y$.
+
+**Delta method.** Linearize $f$ at $(\mu_X, \mu_Y)$: $\nabla f = (1/\mu_Y,\ -\mu_X/\mu_Y^2)$. Then
+$$\mathrm{Var}\!\left(\frac{\bar X}{\bar Y}\right) \approx \frac{1}{n\,\mu_Y^2}\left(\sigma_X^2 - 2R\,\sigma_{XY} + R^2\sigma_Y^2\right),\qquad R = \frac{\mu_X}{\mu_Y},$$
+using per-user variances and covariance, with sample moments plugged in. Equivalently it is $\mathrm{Var}(X - RY)/(n\mu_Y^2)$: the variance of each user's "residual clicks" after removing what the overall CTR predicts from their views.
+
+**The treatment effect.** Arms are independent, so $\mathrm{Var}(\widehat{\mathrm{CTR}}_T - \widehat{\mathrm{CTR}}_C)$ is the sum of the two variances. Relative lift needs one more delta-method step for the ratio of the two arms.
+
+**When naive is fine.** When every user contributes exactly one view ($Y_i \equiv 1$, so the formula reduces to the binomial), or when the analysis unit equals the randomization unit.
+
+**Alternatives**
+- A bootstrap that resamples *users*: correct, but costly at scale.
+- The per-user average CTR: a different estimand, which weights light users equally.
+- Cluster-robust regression.
+
+The delta method is the cheap, exact-enough default (Deng, Knoblich & Lu 2018), and it composes with CUPED.""",
+        "key_points": [
+            "randomization unit (user) differs from analysis unit (page view); views within a user are correlated, so the binomial variance is too small",
+            "write CTR as a ratio of per-user means X-bar / Y-bar, with (X_i, Y_i) i.i.d. over users",
+            "delta method: Var ~ (sigma_X^2 - 2R sigma_XY + R^2 sigma_Y^2) / (n mu_Y^2) with R = mu_X / mu_Y",
+            "equivalently the variance of the linearized per-user residual X - R*Y, divided by n mu_Y^2",
+            "naive formula is fine only when each user contributes one view; alternatives are a user-level bootstrap or cluster-robust SEs",
+        ],
+        "source": "https://arxiv.org/abs/1803.06336",
+        "links": [{"label": "Deng et al. 2018, delta method (arXiv)", "url": "https://arxiv.org/abs/1803.06336"}],
+    },
+    {
+        "id": "sys-puzzle-srm",
+        "type": "puzzle",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Sample ratio mismatch check",
+        "difficulty": "easy",
+        "priority": 3,
+        "prompt": r"""An experiment configured as a 50/50 split reports 50,600 users in control and 49,400 in treatment. Compute the chi-square goodness-of-fit statistic for sample ratio mismatch (1 degree of freedom).""",
+        "final_answer": "14.4",
+        "accept": ["14.40"],
+        "answer_tol": 0.05,
+        "answer": r"""Expected count is 50,000 per arm.
+
+$$\chi^2 = \frac{600^2}{50{,}000} + \frac{600^2}{50{,}000} = 7.2 + 7.2 = \mathbf{14.4},$$
+
+which gives $p = \mathrm{erfc}(\sqrt{14.4/2}) \approx 1.5\times10^{-4}$.
+
+A 50.6/49.4 split looks harmless, but with 100k users it is a 3.8-sigma deviation. Microsoft's experimentation platform flags SRM at $p < 0.0005$ (conservative, because every experiment is checked), so this one fails.
+
+**What to do.** Do not read any metric until the cause is found. An SRM means the arms no longer contain comparable users. Typical causes:
+- a variant that crashes or redirects, so users drop out of logging;
+- bot filtering that reacts to the treatment;
+- assignment or ID bugs;
+- uneven ramp-up;
+- joins that drop rows in one arm.
+
+Bias from SRM can easily exceed the effect you are measuring.""",
+        "source": "https://www.microsoft.com/en-us/research/articles/diagnosing-sample-ratio-mismatch-in-a-b-testing/",
+        "links": [{"label": "Microsoft ExP: diagnosing SRM", "url": "https://www.microsoft.com/en-us/research/articles/diagnosing-sample-ratio-mismatch-in-a-b-testing/"}],
+    },
+    {
+        "id": "sys-eval-error-bars",
+        "type": "code",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Eval error bars: clustered and paired standard errors",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Put honest error bars on an LLM eval score, following the CLT / clustered / paired recipe used for model evals.
+
+```python
+eval_error_bars(a, b=None, clusters=None) -> {"mean": float, "se": float, "ci95": (lo, hi)}
+```
+
+- `a`: per-question scores of model A (e.g. 0/1), length $n \ge 2$. If `b` is given (model B on the **same** questions), analyse the paired differences $s_i = a_i - b_i$; otherwise $s_i = a_i$.
+- `clusters`: optional list of hashable labels, one per question. Questions with the same label share a source (for example several questions about one passage).
+- Let $u_i = s_i - \bar s$.
+  - CLT: $\mathrm{SE}^2 = \dfrac{\sum_i u_i^2}{n(n-1)}$.
+  - Clustered: $\mathrm{SE}^2 = \dfrac{\sum_i u_i^2}{n(n-1)} + \dfrac{1}{n^2}\displaystyle\sum_c \sum_{i \ne j \in c} u_i u_j$.
+- `ci95` $= \bar s \pm 1.96\,\mathrm{SE}$. Return Python floats.
+
+**Example**
+```
+eval_error_bars([1, 0, 1, 1])                         -> mean 0.75, se 0.25,   ci95 (0.26, 1.24)
+eval_error_bars([1, 1, 0, 0], clusters=[0, 0, 1, 1])  -> mean 0.5,  se 0.3819
+eval_error_bars([1, 1, 0, 1, 0], b=[1, 0, 0, 1, 1])   -> mean 0.0,  se 0.3162   # paired
+```
+In the second case the unclustered SE would be 0.2887: correct answers come in passage-sized clumps, so there is less independent evidence than $n$ suggests.""",
+        "starter": "def eval_error_bars(a, b=None, clusters=None):\n    import numpy as np\n    pass\n",
+        "solution": r"""def eval_error_bars(a, b=None, clusters=None):
+    import numpy as np
+    s = np.asarray(a, dtype=float)
+    if b is not None:
+        s = s - np.asarray(b, dtype=float)
+    n = len(s)
+    mean = float(s.mean())
+    u = s - mean
+    var = float((u ** 2).sum()) / (n * (n - 1))
+    if clusters is not None:
+        sums, sq = {}, {}
+        for ui, c in zip(u, clusters):
+            sums[c] = sums.get(c, 0.0) + ui
+            sq[c] = sq.get(c, 0.0) + ui * ui
+        # sum over i != j in a cluster = (sum u)^2 - sum u^2
+        var += sum(sums[c] ** 2 - sq[c] for c in sums) / n ** 2
+    se = float(np.sqrt(var))
+    return {"mean": mean, "se": se, "ci95": (mean - 1.96 * se, mean + 1.96 * se)}
+""",
+        "tests": [
+            {"call": "eval_error_bars([1, 0, 1, 1])", "expect": "{'mean': 0.75, 'se': 0.25, 'ci95': (0.26, 1.24)}"},
+            {"call": "eval_error_bars([1, 1, 0, 0], clusters=[0, 0, 1, 1])", "expect": "{'mean': 0.5, 'se': math.sqrt(1/12 + 1/16), 'ci95': (0.5 - 1.96 * math.sqrt(1/12 + 1/16), 0.5 + 1.96 * math.sqrt(1/12 + 1/16))}"},
+            {"call": "eval_error_bars([1, 1, 0, 1, 0], b=[1, 0, 0, 1, 1])", "expect": "{'mean': 0.0, 'se': math.sqrt(0.1), 'ci95': (-1.96 * math.sqrt(0.1), 1.96 * math.sqrt(0.1))}"},
+            {"call": "(lambda r: (lambda s: (eval_error_bars(s)['se'], eval_error_bars(s, clusters=list(range(60)))['se']))(r.integers(0, 2, 60)))(np.random.default_rng(0))",
+             "check": "abs(out[0] - out[1]) < 1e-12", "hidden": True},
+            {"call": "(lambda r: (lambda s, c: (eval_error_bars(s, clusters=c)['se'], math.sqrt(np.sum((s - s.mean()) ** 2) / (len(s) * (len(s) - 1)) + sum((s[i] - s.mean()) * (s[j] - s.mean()) for i in range(len(s)) for j in range(len(s)) if i != j and c[i] == c[j]) / len(s) ** 2)))(r.integers(0, 2, 80).astype(float), r.integers(0, 12, 80).tolist()))(np.random.default_rng(1))",
+             "check": "abs(out[0] - out[1]) < 1e-12", "hidden": True},
+            {"call": "(lambda r: (lambda a, b, c: (eval_error_bars(a, b=b, clusters=c), (lambda d: (d.mean(), math.sqrt(np.sum((d - d.mean()) ** 2) / (len(d) * (len(d) - 1)) + sum((d[i] - d.mean()) * (d[j] - d.mean()) for i in range(len(d)) for j in range(len(d)) if i != j and c[i] == c[j]) / len(d) ** 2)))(a - b)))(r.integers(0, 2, 50).astype(float), r.integers(0, 2, 50).astype(float), [f'p{k // 5}' for k in range(50)]))(np.random.default_rng(2))",
+             "check": "abs(out[0]['mean'] - out[1][0]) < 1e-12 and abs(out[0]['se'] - out[1][1]) < 1e-12", "hidden": True},
+            {"call": "eval_error_bars([1, 1, 1, 0, 0, 0], clusters=['x', 'x', 'x', 'y', 'y', 'y'])['se'] / eval_error_bars([1, 1, 1, 0, 0, 0])['se']",
+             "expect": "math.sqrt((1.5 / 30 + 3.0 / 36) / (1.5 / 30))", "hidden": True},
+        ],
+        "answer": r"""**Clustering.** Questions about the same passage succeed or fail together. With $m$ questions per cluster and intra-cluster correlation $\rho$, the variance inflates by the design effect $1 + (m-1)\rho$. Miller (2024) reports clustered SEs more than 3x the naive ones on DROP. Resample or count *clusters*, not questions.
+
+**Pairing.** $\mathrm{Var}(\bar a - \bar b) = (\mathrm{Var}\,a + \mathrm{Var}\,b - 2\,\mathrm{Cov}(a,b))/n$. Two models' per-question scores are positively correlated through question difficulty, so the paired SE is much smaller than $\sqrt{\mathrm{SE}_A^2 + \mathrm{SE}_B^2}$. Always compare models on question-level differences.
+
+**Other variance levers**
+- Average $K$ samples per question, or use the probability of the correct answer, to remove within-question sampling noise.
+- Power analysis: $n \approx (z_{\alpha/2} + z_\beta)^2\,\omega^2/\delta^2$, where $\omega^2$ is the variance of the paired differences. It tells you whether an eval can resolve a 1-2 point gap at all.
+
+**Limits.** These are large-sample formulas. With few clusters (fewer than about 30-50) or very few questions, the CLT intervals are too narrow, so use a cluster bootstrap or a $t$ correction. They cover question sampling only, not training-seed or prompt-format variance.""",
+        "source": "https://arxiv.org/abs/2411.00640",
+        "links": [{"label": "Adding Error Bars to Evals (arXiv)", "url": "https://arxiv.org/abs/2411.00640"}],
+    },
+    {
+        "id": "sys-puzzle-design-effect",
+        "type": "puzzle",
+        "track": "systems",
+        "concept": "Experiment statistics",
+        "title": "Effective sample size of a clustered eval",
+        "difficulty": "easy",
+        "priority": 2,
+        "prompt": r"""A reading-comprehension eval has 2,000 questions: 400 passages with 5 questions each. Per-question correctness has an intra-cluster correlation of $\rho = 0.25$ within a passage. Using the design effect $1 + (m-1)\rho$, what is the **effective number of independent questions**?""",
+        "final_answer": "1000",
+        "accept": ["1,000", "1000 questions"],
+        "answer_tol": 0.5,
+        "answer": r"""Design effect $= 1 + (5-1)\times 0.25 = 2$, so $n_{\text{eff}} = 2000/2 = \mathbf{1000}$.
+
+The standard error is $\sqrt 2 \approx 1.41\times$ the naive value. At 70% accuracy the naive SE is 1.0 point; the honest one is 1.45 points, so a 95% CI is about $\pm 2.8$ points rather than $\pm 2.0$.
+
+Two consequences:
+- Writing more questions per passage has diminishing returns. As $m \to \infty$, $n_{\text{eff}} \to 400/\rho = 1600$ at most: you are limited by the number of passages.
+- To compare two models, pair by question *and* cluster by passage.""",
+        "source": "https://arxiv.org/abs/2411.00640",
+    },
+    # ================================================================== Load balancing & reliability
     {
         "id": "sys-p2c-routing",
         "type": "code",
@@ -1091,10 +1583,150 @@ ch_assign(["A","B","C"], ["user1","user3","user43","user42"])  ->  ["B","C","A",
 - **Jump consistent hash:** no memory, but buckets must be numbered and can only be added or removed at the end.
 - **Consistent hashing with bounded loads** (Mirrokni, Thorup & Zadimoghaddam): cap each node at $(1+\epsilon)\times$ average and spill to the next point. This is the standard answer for cache-affinity routing, such as sending the same prompt prefix to the same LLM replica without creating hot spots.""",
     },
-]
+    {
+        "id": "sys-invent-p2c",
+        "type": "intuition",
+        "track": "systems",
+        "concept": "Load balancing & reliability",
+        "title": "Invent power-of-two-choices load balancing",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Several stateless routers send requests to $n$ identical LLM workers. Uniform random routing leaves some queues long. Polling every worker on every request is too expensive, and periodically broadcast load reports are stale. Invent a cheap routing policy and say what theory predicts about it.""",
+        "answer": r"""**Power of two choices.** For each request, sample $d = 2$ workers uniformly at random and send the request to the less loaded one, measured by in-flight requests or queued tokens.
 
-ITEMS += [
-    # ================================================================== System design (design rounds)
+**Theory.**
+- *Balls into bins* ($n$ balls into $n$ bins): random placement gives max load $\Theta(\ln n/\ln\ln n)$, while two choices give $\ln\ln n/\ln 2 + O(1)$, an exponential improvement (Azar, Broder, Karlin & Upfal). Going from $d = 2$ to $d = 3$ only changes the constant ($\ln\ln n/\ln d$).
+- *Supermarket model* (arrival rate $\lambda < 1$ per server): the fraction of queues with at least $i$ jobs falls from $\lambda^i$ under random routing to $\lambda^{2^i - 1}$, a doubly exponential tail.
+
+**Why not join-the-shortest-queue?**
+- It needs every worker's load on every request.
+- With stale reports, every router sends to the same apparently idle worker at once (herding), which can be worse than random.
+- Sampling two workers limits how many routers can collide on one, and needs only two fresh probes, which can piggyback on responses.
+
+**LLM specifics.**
+- Measure load as work (prompt plus expected output tokens, KV memory), not request count.
+- Weight heterogeneous workers by capacity.
+- Combine with prefix-cache affinity carefully: route to the cache owner unless its load exceeds $(1+\epsilon)\times$ the average (bounded-load consistent hashing).""",
+        "key_points": [
+            "sample d = 2 random workers and route to the less loaded one",
+            "max load falls from about ln n / ln ln n to ln ln n / ln d + O(1); most of the gain is from 1 to 2 choices",
+            "supermarket model: queue-length tail becomes doubly exponential (lambda^(2^i - 1) vs lambda^i)",
+            "avoids the herding that join-the-shortest-queue suffers with stale load information",
+            "for LLMs measure load in tokens/KV, weight by capacity, and trade off against prefix-cache affinity",
+        ],
+    },
+    {
+        "id": "sys-tail-latency",
+        "type": "recall",
+        "track": "systems",
+        "concept": "Load balancing & reliability",
+        "title": "Tail latency at fan-out and how to cut it",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A user request fans out to 100 leaf servers and waits for all of them. Each leaf has a median latency of 10 ms but a p99 of 1 s. What fraction of user requests are slow, and which techniques reduce end-to-end tail latency? What are the LLM-serving analogues?""",
+        "answer": r"""**The math.** If each leaf is independently slow 1% of the time, $P(\text{all fast}) = 0.99^{100} \approx 0.366$, so **63%** of user requests wait about 1 s. At this fan-out the leaves' p99 sets the system's *median*. Leaf variability comes from queueing, GC pauses, background work such as compaction, contention for shared resources, and throttling. (Dean & Barroso, "The Tail at Scale", CACM 2013.) Inverting it: to keep only 1% of user requests slow at fan-out 100, each leaf would need $1 - 0.99^{1/100} \approx 0.01\%$ slow requests, a p99.99 target. That is impractical, so systems tolerate the tail instead.
+
+**Techniques.**
+- **Hedged requests.** If a request is still outstanding after about the p95 latency, send a copy to another replica and take whichever answers first. A few percent extra load cuts the tail sharply.
+- **Tied requests.** Enqueue on two servers that know about each other; the first to start cancels the other.
+- **Micro-partitioning and selective replication** of hot shards, so load can be rebalanced quickly.
+- **Latency-induced probation.** Temporarily stop sending to servers that are slow.
+- **Good-enough results.** Return partial results when a few leaves are late, if the product allows it.
+- **Less fan-out.** Fewer, bigger leaves, or a cache in front.
+
+**LLM-serving analogues.**
+- Long prompts block short ones (head-of-line blocking). Use chunked prefill, size-aware queues and preemption.
+- Under overload, use admission control and load shedding.
+- Hedging is expensive for long generations. Hedge only the cheap time-to-first-token stage, or route using a predicted output length.""",
+        "key_points": [
+            "1 - 0.99^100 is about 63% of requests hitting at least one slow leaf; fan-out amplifies leaf tails",
+            "hedged requests: send a backup after roughly the p95 delay, use the first reply, small extra load",
+            "tied requests with cancellation, micro-partitioning, selective replication, probation of slow servers",
+            "return partial ('good enough') results or reduce fan-out",
+            "LLM analogues: head-of-line blocking from long prompts -> chunked prefill, size-aware queues, admission control",
+        ],
+    },
+    {
+        "id": "sys-retries-backoff",
+        "type": "recall",
+        "track": "systems",
+        "concept": "Load balancing & reliability",
+        "title": "Retry storms, backoff with jitter, retry budgets",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""An upstream LLM provider starts timing out. Every client retries immediately, up to 3 times, at every layer of your stack. Explain what happens to the system, then design a correct retry policy.""",
+        "answer": r"""**What goes wrong.**
+- **Retry amplification.** With 3 retries at each of $k$ layers, load on the struggling dependency grows by up to $4^k$.
+- **Thundering herds.** Immediate, synchronized retries arrive in waves.
+- **Metastable failure.** Retry load keeps the system overloaded even after the original trigger is gone, and it stays down until load is shed.
+- **Duplicate side effects.** A "failed" call may actually have succeeded; the timeout fired after the work was done.
+
+**Policy.**
+1. **Timeouts and deadlines.** Set a per-attempt timeout and an overall deadline, and propagate the deadline downstream so servers drop work whose caller has already given up.
+2. **Retry only retryable errors:** timeouts, 503, and 429 (honouring `Retry-After`). Never other 4xx.
+3. **Retry only safe operations:** idempotent ones, or calls carrying an idempotency key that the server deduplicates.
+4. **Exponential backoff with full jitter:** sleep `uniform(0, min(max_delay, base * 2**attempt))`, which de-synchronizes clients.
+5. **Retry budget.** Limit retries to about 10% of request volume (a token bucket for retries), and retry at one layer only.
+6. **Circuit breakers** per dependency to fail fast, with half-open probes.
+7. **Server-side load shedding** and priority-aware admission control.
+8. **Fallbacks:** a secondary provider, a smaller model, or a cached answer.
+
+Alert on the retry rate itself.""",
+        "key_points": [
+            "retries multiply load across layers (up to 4^k) and synchronized retries cause thundering herds / metastable failure",
+            "per-attempt timeouts plus propagated deadlines",
+            "retry only retryable errors and idempotent (idempotency-keyed) operations",
+            "exponential backoff with jitter",
+            "retry budget (~10%) at a single layer, plus circuit breakers, load shedding and fallbacks",
+        ],
+    },
+    {
+        "id": "sys-mm1-queueing",
+        "type": "math",
+        "track": "systems",
+        "concept": "Load balancing & reliability",
+        "title": "Utilization vs latency: M/M/1 and Little's law",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""A model server handles one request at a time. Service times are exponential with mean 50 ms ($\mu = 20$/s), and arrivals are Poisson at rate $\lambda$.
+
+(a) Give the mean time in system $W$ and the mean number in system $L$ for $\lambda = 10, 16, 18, 19$ per second.
+(b) What is the highest utilization that keeps $W \le 4\times$ the service time?
+(c) Why does one shared queue feeding $c$ servers beat $c$ separate queues at the same utilization?
+(d) LLM requests have far more variable service times than exponential. What does that change, and what does it mean for capacity planning?""",
+        "answer": r"""(a) For M/M/1, $W = 1/(\mu - \lambda) = S/(1-\rho)$, with $\rho = \lambda/\mu$ and $S$ the mean service time, and $L = \rho/(1-\rho) = \lambda W$ (Little's law).
+
+| $\lambda$ | $\rho$ | $W$ | $L$ |
+|---|---|---|---|
+| 10/s | 0.50 | 100 ms (2x) | 1 |
+| 16/s | 0.80 | 250 ms (5x) | 4 |
+| 18/s | 0.90 | 500 ms (10x) | 9 |
+| 19/s | 0.95 | 1 s (20x) | 19 |
+
+The curve has a sharp knee: the last 5% of utilization doubles latency.
+
+(b) $1/(1-\rho) \le 4$ gives $\rho \le 0.75$.
+
+(c) With separate queues, a request can wait behind a busy server while another server sits idle. A shared queue (M/M/c) never does that. At the same per-server utilization, waiting falls sharply as $c$ grows (statistical multiplexing). This is also why least-loaded or power-of-two routing beats random assignment.
+
+(d) Pollaczek-Khinchine for M/G/1: $W_q = \dfrac{\rho\,S}{1-\rho}\cdot\dfrac{1 + C_s^2}{2}$, where $C_s$ is the coefficient of variation of service time. Output lengths varying from 10 to 4,000 tokens make $C_s \gg 1$, so waiting is many times worse than M/M/1 at the same load. Short requests also get stuck behind long ones.
+
+**Implications for capacity planning**
+- Run latency-sensitive tiers well below saturation (often 50-70%).
+- Use size-aware scheduling: chunked prefill, shortest-predicted-job-first, preemption.
+- Autoscale on queue depth or latency, not on GPU utilization alone.
+- Batching makes $\mu$ itself grow with load, which delays the knee but does not remove it.""",
+        "key_points": [
+            "M/M/1: W = 1/(mu - lambda) = S/(1 - rho); L = rho/(1 - rho); Little's law L = lambda W",
+            "latency at rho = 0.5/0.8/0.9/0.95 is 2x/5x/10x/20x the service time: a sharp knee",
+            "W <= 4S requires rho <= 0.75",
+            "a shared queue (M/M/c) beats separate queues because no server idles while requests wait",
+            "service-time variance multiplies waiting by (1 + C_s^2)/2 (Pollaczek-Khinchine); LLM output lengths make it large, so keep headroom and use size-aware scheduling",
+        ],
+        "source": "https://en.wikipedia.org/wiki/M/M/1_queue",
+        "links": [{"label": "M/M/1 queue (Wikipedia)", "url": "https://en.wikipedia.org/wiki/M/M/1_queue"}],
+    },
+    # ================================================================== System design
     {
         "id": "sys-design-llm-eval",
         "type": "recall",
@@ -1342,6 +1974,54 @@ ITEMS += [
             "context management for long tasks: compaction/summaries, scratch files, memory retrieval",
             "per-call tracing (tokens, cost, latency) and evaluation by success rate, pass^k, cost, intervention rate",
         ],
+    },
+    {
+        "id": "sys-design-safety-classifier",
+        "type": "recall",
+        "track": "systems",
+        "concept": "System design",
+        "title": "Design harmful-content detection for an LLM product",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""Design the system that detects harmful content in a consumer LLM product, on both user inputs and model outputs (self-harm, violence, sexual content, hate, illegal instructions). Cover the policy and labels, the models and where they sit in the request path, thresholds at low prevalence, evaluation, adversarial adaptation and failure modes.""",
+        "answer": r"""**Policy first.** Use a written taxonomy with severity tiers and per-category actions (block, warn, route to a safer response, escalate to human review). Labels are only as consistent as the policy, so annotators need guidelines, examples and agreement tracking. Changing the policy means relabelling.
+
+**Data**
+- Violations are rare (well under 1% of traffic), so labeling random traffic finds few positives.
+- Use active learning: label what the current model is uncertain about or flags.
+- Add red-team and synthetic adversarial examples.
+- Cover many languages and obfuscations (leetspeak, encodings, role-play framings).
+
+**Models and placement**
+- A cheap first stage: a small fine-tuned encoder with multi-label heads, or a fine-tuned LLM classifier that takes the policy as input, as in Llama Guard. It runs on every prompt and on streamed output chunks within a tight latency budget.
+- Escalate borderline cases to a larger LLM judge, and then to humans for high-severity, uncertain items.
+- Check outputs incrementally while streaming, so harmful text can be cut off.
+
+**Thresholds**
+- Set them per category from the precision-recall curve *at deployment prevalence*. At 0.1% prevalence, a classifier with 99% specificity still yields mostly false positives.
+- Weigh false negatives (harm) against false positives (over-refusal, which users experience as a broken product). Severe categories get high recall; mild ones favour precision.
+
+**Evaluation**
+- Prevalence-weighted precision and recall, measured on a stratified sample of *live* traffic, not on the balanced training set.
+- Per-language and per-category slices; adversarial test sets; and the over-refusal rate on benign look-alikes.
+
+**Adaptation.** Attackers adapt, so run continuous red-teaming, monitor flag rates and appeal outcomes, and retrain regularly.
+
+**Failure modes**
+- Distribution shift to new slang or jailbreak styles.
+- Label noise from ambiguous policy.
+- Over-blocking of minority dialects or health topics.
+- Latency added to every request.
+- Relying on the generating model to police itself instead of an independent check.""",
+        "key_points": [
+            "explicit policy taxonomy with severity tiers and actions; label guidelines and agreement tracking",
+            "rare positives: active learning, red-team/synthetic adversarial data, multilingual and obfuscation coverage",
+            "cascade in the request path: cheap classifier on inputs and streamed outputs, LLM judge for borderline cases, humans for severe uncertain ones",
+            "per-category thresholds chosen at deployment prevalence, trading harm (FN) against over-refusal (FP)",
+            "evaluate on stratified live traffic with prevalence-weighted metrics, slices and over-refusal rate; continuous red-teaming and retraining",
+        ],
+        "source": "https://bytebytego.com/courses/machine-learning-system-design-interview/harmful-content-detection",
+        "links": [{"label": "Llama Guard (arXiv)", "url": "https://arxiv.org/abs/2312.06674"}],
     },
     # ================================================================== Production ML
     {
@@ -1613,382 +2293,45 @@ This is routing *between models* by quality and cost. It is separate from load b
             "statistical reproducibility via multiple seeds and CIs, distinct from bitwise reproducibility",
         ],
     },
-    # ================================================================== Vector search (concepts)
     {
-        "id": "sys-ann-tradeoffs",
+        "id": "sys-test-in-production",
         "type": "recall",
         "track": "systems",
-        "concept": "Vector search",
-        "title": "Flat vs HNSW vs IVF-PQ vs ScaNN vs DiskANN",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""You need k-NN search over embeddings at scales from 1M to 1B vectors. Compare flat search, HNSW, IVF-PQ, ScaNN and DiskANN on memory, latency/recall, build and update cost, and filtering. When would you choose each?""",
-        "answer": r"""**Flat (exact).** Brute-force matrix multiply, ideally on GPU. Perfect recall and trivial updates. Fine up to a few million vectors, and as the reranking stage.
-
-**HNSW.**
-- A multi-layer proximity graph searched best-first, with an `ef` knob.
-- Excellent recall at low latency in RAM, and incremental inserts.
-- Memory: full vectors plus graph links (about $2M$ neighbours per node at layer 0).
-- Slow builds, tombstone deletes, random memory access.
-- Restrictive metadata filters can disconnect the search.
-
-**IVF-PQ.**
-- A coarse k-means partition (`nlist`, `nprobe`) plus product-quantized residuals, at $M$ bytes per vector with lookup-table distances.
-- About 1B vectors fit on one big-RAM box or GPU.
-- Recall is capped by quantization, so rerank the top candidates with exact vectors.
-- Inserts are easy, but centroids go stale under drift and need retraining.
-- Filters can be applied during the list scan.
-
-**ScaNN** (Google). Partitioning plus *anisotropic* vector quantization. For inner-product search, the error component parallel to the datapoint hurts high-scoring pairs most, so it is penalized more. Combined with SIMD-friendly 4-bit lookup tables and exact rescoring, it gives a strong speed/recall frontier for maximum inner-product search.
-
-**DiskANN** (Microsoft Research). A Vamana graph whose full vectors and links live on SSD, while PQ codes in RAM guide the search. It serves billion-point indexes from a single node with modest RAM at millisecond-level latency.
-
-**Choosing.**
-- RAM-rich, latency-critical, up to ~100M vectors: HNSW.
-- Memory-bound, or GPU batch search near 1B: IVF-PQ.
-- Billion scale on a budget: DiskANN.
-- Whatever you pick, measure recall@k against flat search on your own data and queries, then tune for QPS at your target recall.""",
-        "key_points": [
-            "flat/exact search is perfect recall and fine to a few million vectors (and as a reranker)",
-            "HNSW: graph, high recall/low latency in RAM, memory-heavy (vectors + links), slow build, awkward deletes and filters",
-            "IVF-PQ: coarse partition + PQ codes (M bytes/vector), billion-scale memory, quantization caps recall so rerank with exact vectors, centroids need retraining",
-            "ScaNN: anisotropic quantization that penalizes parallel error more for inner-product search, plus fast 4-bit LUT scans",
-            "DiskANN: SSD-resident graph + in-RAM PQ codes for billion scale on one node",
-            "choose by memory budget, latency, scale and update/filter needs; always measure recall@k against exact search",
-        ],
-    },
-    {
-        "id": "sys-invent-pq",
-        "type": "intuition",
-        "track": "systems",
-        "concept": "Vector search",
-        "title": "Invent product quantization",
+        "concept": "Production ML",
+        "title": "Shadow, canary, A/B, interleaving and bandits for model rollout",
         "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""You must serve nearest-neighbour search over 1B 768-dimensional fp32 embeddings (3 TB) from one machine with ~128 GB of RAM, and each query must be compared against millions of candidates in milliseconds. Plain k-means vector quantization with one byte per vector is far too coarse, and a codebook with $2^{64}$ centroids can be neither trained nor stored. Invent a compression scheme, and a fast way to compute query distances against the compressed vectors.""",
-        "answer": r"""**Product quantization.**
-- Split each vector into $M$ sub-vectors of $D/M$ dimensions and run k-means with $K = 256$ independently in each subspace.
-- A vector's code is its $M$ centroid indices: $M$ bytes.
-- The implicit codebook is the Cartesian product, with $K^M$ centroids ($2^{64}$ already at $M = 8$), yet only $K \cdot D$ floats are trained and stored.
-- With $M = 64$, the codes for 1B vectors take 64 GB, which fits in RAM.
+        "prompt": r"""A new model beats the current one offline. Compare shadow deployment, canary release, A/B testing, interleaving and bandits as ways to test it in production. For each, say what it measures, the risk to users, how much traffic and time it needs, and when you would use it.""",
+        "answer": r"""**Shadow deployment.** The new model receives a copy of live traffic, and its outputs are logged but never shown.
+- Measures: system behaviour (latency, errors, cost), prediction agreement, crashes on real inputs, training-serving skew.
+- Risk: zero user risk, but double inference cost.
+- Blind spot: it cannot measure user response.
+- Use it first, for every model.
 
-**Asymmetric distance computation (ADC).**
-- Keep the query uncompressed.
-- Once per query, precompute $T[m][j] = \lVert q_m - c_{m,j}\rVert^2$, an $M \times K$ table.
-- The squared distance to any database vector is then $\sum_m T[m][\text{code}_m]$: $M$ lookups and adds, no multiplies, cache- and SIMD-friendly.
-- Leaving the query unquantized avoids adding its quantization error to every distance.
+**Canary release.** Route a small, growing slice of traffic (1%, then 5%, then 25%) to the new model, with automatic rollback on guardrail regressions (errors, latency, complaints).
+- It is a safety mechanism, not a statistically powered comparison.
 
-**Making it fast and accurate.**
-- Put an IVF coarse quantizer in front so only a few lists are scanned per query.
-- Encode the *residual* from the coarse centroid. Residuals have lower variance, so the same bytes buy more accuracy.
-- Rerank the top few hundred candidates with full vectors stored on SSD.
-- OPQ learns a rotation that balances variance across subspaces.
-- 4-bit codes with in-register lookups ("fast scan") speed up the scan further.""",
+**A/B test.** Randomize users between models and compare the pre-registered primary metric with adequate power.
+- Measures: causal effect on business metrics.
+- Costs: weeks of traffic for small effects, exposure of half the users to a possibly worse model, and care about novelty effects and interference.
+
+**Interleaving (ranking and recommendation).** Merge both rankers' results into one list for the *same* user (team-draft: the rankers alternately pick their next-best item, with a coin flip deciding who picks first) and credit clicks to the ranker that contributed the clicked item.
+- Each user is their own control, so it detects preference with far less traffic than A/B; Netflix reported orders of magnitude fewer users.
+- It measures preference, not the business metric. Use it to prune candidates, then confirm the winners with A/B.
+
+**Bandits.** Shift traffic toward the better model while still learning (Thompson sampling, UCB), which minimizes regret during the test.
+- Good for many variants or short-lived decisions.
+- Needs fast reward feedback, and it complicates unbiased effect estimates and long-term metrics.
+
+**Typical pipeline:** offline eval, then shadow, then canary, then A/B or interleaving, then full rollout, with a long-term holdout.""",
         "key_points": [
-            "split vectors into M subspaces and run k-means (K=256) per subspace; code = M bytes",
-            "implicit Cartesian-product codebook of K^M centroids while storing only K*D floats",
-            "asymmetric distance: query stays uncompressed, M x K lookup table, distance = sum of M table lookups",
-            "combine with IVF coarse partitioning and residual encoding for non-exhaustive search",
-            "rerank top candidates with exact vectors; OPQ rotation balances subspace variance",
+            "shadow: mirrored traffic, outputs not shown; checks latency, errors, skew and agreement at zero user risk but cannot measure user response",
+            "canary: small ramping traffic slice with automatic rollback on guardrails; a safety gate, not a powered comparison",
+            "A/B: randomized users and causal effect on the primary metric; needs power and time, watch novelty and interference",
+            "interleaving: blend both rankers' results for the same user (team-draft) and credit clicks; far more sensitive but measures preference, so confirm with A/B",
+            "bandits: adaptive allocation that minimizes regret; needs fast feedback, complicates unbiased estimation",
         ],
-    },
-    # ================================================================== Experiment statistics (concepts)
-    {
-        "id": "sys-peeking",
-        "type": "recall",
-        "track": "systems",
-        "concept": "Experiment statistics",
-        "title": "Peeking at A/B tests and sequential testing",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""An engineer checks an A/B dashboard every day and ships the first day the p-value dips below 0.05. Why is the false-positive rate far above 5%, and how do you run a test that can be monitored continuously?""",
-        "answer": r"""**Why it inflates.** Under $H_0$, the running z-statistic behaves like a normalized random walk in the sample size. Each look is another chance to cross $\pm 1.96$, and by the law of the iterated logarithm it eventually crosses any fixed boundary with probability 1. With 5 equally spaced looks the type-I error is about 14%; with 10 looks, about 19%. Stopping at a crossing also inflates the estimated effect, because you stop at random highs (winner's curse).
-
-**Fixes.**
-1. **Fixed horizon.** Pre-register the sample size from a power analysis and decide once. The dashboard can show numbers; nobody acts on them early.
-2. **Group sequential designs with alpha spending.**
-   - Pocock: a constant boundary at every look.
-   - O'Brien-Fleming: very strict early, with the final boundary close to 1.96.
-   - Lan-DeMets spending functions allow unplanned look times.
-3. **Always-valid inference.** Mixture SPRT or confidence sequences give p-values and intervals that are valid at *any* stopping time. The price is wider intervals at a fixed $n$. Continuous-monitoring platforms use these.
-4. **Bayesian stopping rules** do not automatically control the frequentist error rate under optional stopping. Simulate their operating characteristics before relying on them.
-
-**Hygiene.** Check for sample ratio mismatch first, run whole weeks to cover weekly seasonality, and expect novelty effects to fade before trusting an early win.""",
-        "key_points": [
-            "under H0 the test statistic is a random walk; repeated looks give repeated chances to cross the threshold, so type-I error grows (about 14% with 5 looks, toward 1 with unlimited looks)",
-            "early stopping at a crossing also inflates the estimated effect size",
-            "fixed-horizon design with sample size from a pre-registered power analysis",
-            "group sequential designs with alpha spending (Pocock, O'Brien-Fleming, Lan-DeMets)",
-            "always-valid methods (mixture SPRT, confidence sequences) permit continuous monitoring",
-        ],
-    },
-    {
-        "id": "sys-multiple-comparisons-seeds",
-        "type": "recall",
-        "track": "systems",
-        "concept": "Experiment statistics",
-        "title": "Multiple comparisons and seed variance in ML claims",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""You compared two fine-tuning methods on 30 benchmark tasks. 3 tasks show $p < 0.05$ in favour of the new method, and the headline +1.2-point average gain comes from one training seed per method. What do you conclude, and how should the comparison be run and reported?""",
-        "answer": r"""**Multiple comparisons.** With 30 tests at $\alpha = 0.05$, you expect about 1.5 false positives even if nothing changed, so 3 significant tasks is weak evidence.
-- Correct for it: Holm (which dominates Bonferroni's $\alpha/m$) for family-wise error, or Benjamini-Hochberg for FDR.
-- Better still, pre-declare the primary endpoint (for example the macro-average over the suite) and treat per-task results as exploratory.
-
-**Seeds.** Training randomness (initialization, data order, dropout) often moves fine-tuning results by as much as the claimed gain. Dodge et al. (2020) showed large seed variance on small GLUE tasks from initialization and data order alone.
-- Run at least 3-5 seeds per method.
-- Report mean ± std or a CI.
-- Test across seeds: Welch's t-test, or pair runs by seed and data order.
-- Never report the best seed. The max of $k$ runs is biased upward by about $\sigma\,E[\max_k Z]$, which is $0.85\sigma$ for $k=3$ and $1.16\sigma$ for $k=5$.
-
-**Two variance sources add:**
-- *eval-set sampling variance*, handled with item-level paired tests or a bootstrap;
-- *training variance*, handled with seeds.
-A proper analysis nests both: bootstrap over items within seeds, or a mixed model.
-
-**Report:** effect size with CI, the number of seeds and tasks, every task including the losses, and the minimum detectable effect. Tuning the new method's hyperparameters harder than the baseline's is a further common bias.""",
-        "key_points": [
-            "30 tests at alpha 0.05 give about 1.5 expected false positives, so 3 hits is weak evidence",
-            "correct with Holm/Bonferroni (FWER) or Benjamini-Hochberg (FDR), or pre-register one primary metric",
-            "seed variance can match the claimed gain: run 3-5+ seeds, report mean and CI, test across seeds",
-            "picking the best of k seeds is biased upward",
-            "separate eval-set sampling variance (bootstrap over items) from training variance (seeds); both add",
-        ],
-    },
-    {
-        "id": "sys-invent-cuped",
-        "type": "intuition",
-        "track": "systems",
-        "concept": "Experiment statistics",
-        "title": "Invent CUPED variance reduction",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Your A/B test on revenue per user needs 8 weeks to detect a 1% change, because revenue varies enormously across users. You also have each user's revenue from the 4 weeks before the experiment. Without biasing the treatment-effect estimate, how can you use that history to shrink the required sample size, and by how much?""",
-        "answer": r"""**CUPED** (Deng, Xu, Kohavi & Walker, WSDM 2013, developed on Microsoft's experimentation platform). Let $X$ be the pre-experiment covariate (last month's revenue) and analyse
-
-$$Y_{cv} = Y - \theta\,(X - \bar X), \qquad \theta = \frac{\mathrm{Cov}(X, Y)}{\mathrm{Var}(X)}$$
-
-with $\theta$ pooled across both arms.
-
-**Unbiased.** $X$ was measured before randomization, so its distribution is identical in both arms. The adjustment therefore has the same expectation in treatment and control, and the expected difference in means is unchanged.
-
-**Variance.** At the optimal $\theta$, $\mathrm{Var}(Y_{cv}) = \mathrm{Var}(Y)\,(1-\rho^2)$ with $\rho = \mathrm{corr}(X, Y)$. Required $n$ scales with variance, so $\rho = 0.7$ needs only 51% of the users ($1 - 0.49$), roughly halving the run time.
-
-This is the control-variates idea, equivalent to regression adjustment (ANCOVA).
-
-**Extensions.**
-- Use several covariates.
-- Use an ML prediction of $Y$ from pre-period features as $X$ (CUPAC). Anything works as long as treatment cannot affect it.
-- Users with no history get $X = 0$ plus an indicator variable.
-
-**Pitfall.** Never adjust for a covariate measured after assignment. If treatment can move it, the adjustment absorbs part of the true effect and biases it.""",
-        "key_points": [
-            "use the pre-period metric X: Y_cv = Y - theta (X - mean X) with theta = Cov(X,Y)/Var(X)",
-            "unbiased because X is pre-treatment, hence identically distributed across arms by randomization",
-            "variance shrinks by a factor (1 - rho^2), so required sample size shrinks by the same factor",
-            "equivalent to control variates / regression adjustment; extends to multiple covariates or ML predictions (CUPAC)",
-            "covariates must be unaffected by treatment",
-        ],
-    },
-    # ================================================================== Load balancing & reliability (concepts)
-    {
-        "id": "sys-invent-p2c",
-        "type": "intuition",
-        "track": "systems",
-        "concept": "Load balancing & reliability",
-        "title": "Invent power-of-two-choices load balancing",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""Several stateless routers send requests to $n$ identical LLM workers. Uniform random routing leaves some queues long. Polling every worker on every request is too expensive, and periodically broadcast load reports are stale. Invent a cheap routing policy and say what theory predicts about it.""",
-        "answer": r"""**Power of two choices.** For each request, sample $d = 2$ workers uniformly at random and send the request to the less loaded one, measured by in-flight requests or queued tokens.
-
-**Theory.**
-- *Balls into bins* ($n$ balls into $n$ bins): random placement gives max load $\Theta(\ln n/\ln\ln n)$, while two choices give $\ln\ln n/\ln 2 + O(1)$, an exponential improvement (Azar, Broder, Karlin & Upfal). Going from $d = 2$ to $d = 3$ only changes the constant ($\ln\ln n/\ln d$).
-- *Supermarket model* (arrival rate $\lambda < 1$ per server): the fraction of queues with at least $i$ jobs falls from $\lambda^i$ under random routing to $\lambda^{2^i - 1}$, a doubly exponential tail.
-
-**Why not join-the-shortest-queue?**
-- It needs every worker's load on every request.
-- With stale reports, every router sends to the same apparently idle worker at once (herding), which can be worse than random.
-- Sampling two workers limits how many routers can collide on one, and needs only two fresh probes, which can piggyback on responses.
-
-**LLM specifics.**
-- Measure load as work (prompt plus expected output tokens, KV memory), not request count.
-- Weight heterogeneous workers by capacity.
-- Combine with prefix-cache affinity carefully: route to the cache owner unless its load exceeds $(1+\epsilon)\times$ the average (bounded-load consistent hashing).""",
-        "key_points": [
-            "sample d = 2 random workers and route to the less loaded one",
-            "max load falls from about ln n / ln ln n to ln ln n / ln d + O(1); most of the gain is from 1 to 2 choices",
-            "supermarket model: queue-length tail becomes doubly exponential (lambda^(2^i - 1) vs lambda^i)",
-            "avoids the herding that join-the-shortest-queue suffers with stale load information",
-            "for LLMs measure load in tokens/KV, weight by capacity, and trade off against prefix-cache affinity",
-        ],
-    },
-    {
-        "id": "sys-tail-latency",
-        "type": "recall",
-        "track": "systems",
-        "concept": "Load balancing & reliability",
-        "title": "Tail latency at fan-out and how to cut it",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""A user request fans out to 100 leaf servers and waits for all of them. Each leaf has a median latency of 10 ms but a p99 of 1 s. What fraction of user requests are slow, and which techniques reduce end-to-end tail latency? What are the LLM-serving analogues?""",
-        "answer": r"""**The math.** If each leaf is independently slow 1% of the time, $P(\text{all fast}) = 0.99^{100} \approx 0.366$, so **63%** of user requests wait about 1 s. At this fan-out the leaves' p99 sets the system's *median*. Leaf variability comes from queueing, GC pauses, background work such as compaction, contention for shared resources, and throttling. (Dean & Barroso, "The Tail at Scale", CACM 2013.)
-
-**Techniques.**
-- **Hedged requests.** If a request is still outstanding after about the p95 latency, send a copy to another replica and take whichever answers first. A few percent extra load cuts the tail sharply.
-- **Tied requests.** Enqueue on two servers that know about each other; the first to start cancels the other.
-- **Micro-partitioning and selective replication** of hot shards, so load can be rebalanced quickly.
-- **Latency-induced probation.** Temporarily stop sending to servers that are slow.
-- **Good-enough results.** Return partial results when a few leaves are late, if the product allows it.
-- **Less fan-out.** Fewer, bigger leaves, or a cache in front.
-
-**LLM-serving analogues.**
-- Long prompts block short ones (head-of-line blocking). Use chunked prefill, size-aware queues and preemption.
-- Under overload, use admission control and load shedding.
-- Hedging is expensive for long generations. Hedge only the cheap time-to-first-token stage, or route using a predicted output length.""",
-        "key_points": [
-            "1 - 0.99^100 is about 63% of requests hitting at least one slow leaf; fan-out amplifies leaf tails",
-            "hedged requests: send a backup after roughly the p95 delay, use the first reply, small extra load",
-            "tied requests with cancellation, micro-partitioning, selective replication, probation of slow servers",
-            "return partial ('good enough') results or reduce fan-out",
-            "LLM analogues: head-of-line blocking from long prompts -> chunked prefill, size-aware queues, admission control",
-        ],
-    },
-    {
-        "id": "sys-retries-backoff",
-        "type": "recall",
-        "track": "systems",
-        "concept": "Load balancing & reliability",
-        "title": "Retry storms, backoff with jitter, retry budgets",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""An upstream LLM provider starts timing out. Every client retries immediately, up to 3 times, at every layer of your stack. Explain what happens to the system, then design a correct retry policy.""",
-        "answer": r"""**What goes wrong.**
-- **Retry amplification.** With 3 retries at each of $k$ layers, load on the struggling dependency grows by up to $4^k$.
-- **Thundering herds.** Immediate, synchronized retries arrive in waves.
-- **Metastable failure.** Retry load keeps the system overloaded even after the original trigger is gone, and it stays down until load is shed.
-- **Duplicate side effects.** A "failed" call may actually have succeeded; the timeout fired after the work was done.
-
-**Policy.**
-1. **Timeouts and deadlines.** Set a per-attempt timeout and an overall deadline, and propagate the deadline downstream so servers drop work whose caller has already given up.
-2. **Retry only retryable errors:** timeouts, 503, and 429 (honouring `Retry-After`). Never other 4xx.
-3. **Retry only safe operations:** idempotent ones, or calls carrying an idempotency key that the server deduplicates.
-4. **Exponential backoff with full jitter:** sleep `uniform(0, min(max_delay, base * 2**attempt))`, which de-synchronizes clients.
-5. **Retry budget.** Limit retries to about 10% of request volume (a token bucket for retries), and retry at one layer only.
-6. **Circuit breakers** per dependency to fail fast, with half-open probes.
-7. **Server-side load shedding** and priority-aware admission control.
-8. **Fallbacks:** a secondary provider, a smaller model, or a cached answer.
-
-Alert on the retry rate itself.""",
-        "key_points": [
-            "retries multiply load across layers (up to 4^k) and synchronized retries cause thundering herds / metastable failure",
-            "per-attempt timeouts plus propagated deadlines",
-            "retry only retryable errors and idempotent (idempotency-keyed) operations",
-            "exponential backoff with jitter",
-            "retry budget (~10%) at a single layer, plus circuit breakers, load shedding and fallbacks",
-        ],
-    },
-    # ================================================================== Puzzles
-    {
-        "id": "sys-puzzle-allreduce",
-        "type": "puzzle",
-        "track": "systems",
-        "concept": "Distributed training comms",
-        "title": "Ring all-reduce time for a 7B model",
-        "difficulty": "easy",
-        "priority": 3,
-        "prompt": r"""Data-parallel training of a 7B-parameter model on 8 GPUs. Gradients are bf16 and are all-reduced once per step with a ring algorithm. Each GPU's link carries 50 GB/s in each direction ($1\text{ GB} = 10^9$ bytes). Ignoring latency and any overlap with compute, how many **seconds** does one all-reduce take?""",
-        "final_answer": "0.49",
-        "accept": ["0.49 s", "490 ms"],
-        "answer_tol": 0.005,
-        "answer": r"""The buffer is $n = 7\times10^9 \times 2\text{ B} = 14\times10^9$ bytes.
-
-In a ring all-reduce each GPU sends (and receives) $2\frac{p-1}{p}n = 2\cdot\frac{7}{8}\cdot 14\times10^9 = 24.5\times10^9$ bytes. The time is $24.5\times10^9 / 50\times10^9 = \mathbf{0.49\ s}$.
-
-This barely depends on $p$: as $p$ grows it tends to $2n/\text{bw} = 0.56$ s.
-
-**What it means in practice:**
-- If forward plus backward takes well over 0.5 s, bucketing can hide the all-reduce behind backward.
-- If not, all-reduce once per accumulated step (gradient accumulation), use bigger per-GPU batches, or compress gradients.
-- FSDP/ZeRO-3 replaces this with a reduce-scatter plus parameter all-gathers in both forward and backward, about $1.5\times$ the traffic of plain data parallelism, in exchange for sharded memory.""",
-    },
-    {
-        "id": "sys-puzzle-ab-sample-size",
-        "type": "puzzle",
-        "track": "systems",
-        "concept": "Experiment statistics",
-        "title": "A/B sample size for a 0.5-point conversion lift",
-        "difficulty": "easy",
-        "priority": 3,
-        "prompt": r"""Baseline conversion is 5.0%. You want to detect an absolute lift to 5.5% with a two-sided $\alpha = 0.05$ and 80% power. Using
-
-$$n = \frac{(z_{1-\alpha/2} + z_{0.8})^2\,\big(p_0(1-p_0) + p_1(1-p_1)\big)}{\delta^2},$$
-
-how many users do you need **per arm**? (Round up. Answers within ±1000 are accepted, so the $16\,p(1-p)/\delta^2$ rule of thumb counts.)""",
-        "final_answer": "31231",
-        "answer_tol": 1000,
-        "answer": r"""- $(z_{0.975} + z_{0.8})^2 = (1.95996 + 0.84162)^2 = 7.8489$.
-- Variance sum: $0.05\cdot0.95 + 0.055\cdot0.945 = 0.0475 + 0.051975 = 0.099475$.
-- $\delta^2 = 0.005^2 = 2.5\times10^{-5}$.
-
-$n = 7.8489 \times 0.099475 / 2.5\times10^{-5} = 7.8489 \times 3979 \approx 31{,}231$ per arm, about 62.5k users in total. The rule of thumb $16\,p(1-p)/\delta^2$ gives 30,400.
-
-Scaling: $n \propto 1/\delta^2$, so a 1% *relative* lift (5.00% to 5.05%) needs 100× more, about 3.1M per arm. That is why small-effect tests need variance reduction (CUPED) or more sensitive metrics.""",
-    },
-    {
-        "id": "sys-puzzle-pq-memory",
-        "type": "puzzle",
-        "track": "systems",
-        "concept": "Vector search",
-        "title": "IVF-PQ index size for a billion vectors",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""You index $10^9$ embeddings of dimension 768 (fp32) with IVF-PQ. Each vector is stored in its inverted list as a PQ code with 96 sub-quantizers of 8 bits each, plus an int64 id. How many GB ($10^9$ bytes) do the inverted lists take? Ignore coarse centroids and PQ codebooks.""",
-        "final_answer": "104",
-        "accept": ["104 GB"],
-        "answer_tol": 0.5,
-        "answer": r"""Per vector: 96 one-byte codes + 8 bytes of id = 104 B. Over $10^9$ vectors that is **104 GB**.
-
-**For comparison:**
-- Raw fp32 vectors: $768\times4 = 3072$ B each, so 3.07 TB. The codes alone are 32× smaller.
-- PQ codebooks: $96 \times 256 \times 8 \text{ dims} \times 4\text{ B} \approx 0.79$ MB.
-- A 65,536-centroid coarse quantizer: $65536\times768\times4\text{ B} \approx 0.2$ GB.
-Both are negligible.
-
-The ids are 8% of the index and can be compressed (or made implicit). Exact reranking still needs the full vectors somewhere, typically on SSD.""",
-    },
-    {
-        "id": "sys-puzzle-tail-fanout",
-        "type": "puzzle",
-        "track": "systems",
-        "concept": "Load balancing & reliability",
-        "title": "Slow requests at fan-out 100",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""A user request fans out to 100 independent leaf servers and must wait for all of them. Each leaf is slow (≥ 1 s) on 1% of its requests. What fraction of user requests are slow? Give a decimal to 3 places.""",
-        "final_answer": "0.634",
-        "accept": ["63.4%"],
-        "answer_tol": 0.005,
-        "answer": r"""$P(\text{slow}) = 1 - 0.99^{100} = 1 - 0.36603 = \mathbf{0.634}$.
-
-A 1-in-100 event at the leaves becomes the common case for users. To keep only 1% of user requests slow at fan-out 100, each leaf would need $1 - 0.99^{1/100} \approx 0.01\%$ slow requests, i.e. a p99.99 target. Since fixing leaves that much is impractical, systems instead *tolerate* the tail: hedged or tied requests, partial results, and less fan-out (Dean & Barroso, "The Tail at Scale").""",
-    },
-    {
-        "id": "sys-puzzle-mcnemar",
-        "type": "puzzle",
-        "track": "systems",
-        "concept": "Experiment statistics",
-        "title": "McNemar statistic for two models",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Models A and B are evaluated on the same 1000 questions. A is right and B wrong on 30 questions; B is right and A wrong on 15; they agree on the rest. Compute McNemar's continuity-corrected statistic $(|b-c|-1)^2/(b+c)$ to 2 decimals.""",
-        "final_answer": "4.36",
-        "accept": ["196/45"],
-        "answer_tol": 0.01,
-        "answer": r"""$(|30-15|-1)^2/45 = 14^2/45 = 196/45 = \mathbf{4.36}$.
-
-This exceeds the $\chi^2_1$ 5% critical value of 3.84 ($p \approx 0.037$; the exact binomial test gives $p \approx 0.036$), so the difference is significant.
-
-The accuracy gap is only 1.5 points ($= (30-15)/1000$). It is significant because the models disagree on just 45 items. With 165 vs 150 disagreements (the same 1.5-point gap), the statistic would be $14^2/315 = 0.62$, not significant. Always report the disagreement counts, not only the two accuracies.""",
+        "source": "https://github.com/alirezadir/Machine-Learning-Interviews/blob/main/src/MLSD/ml-system-design.md",
+        "links": [{"label": "ML system design checklist (GitHub)", "url": "https://github.com/alirezadir/Machine-Learning-Interviews/blob/main/src/MLSD/ml-system-design.md"}],
     },
 ]

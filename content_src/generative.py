@@ -1,4 +1,60 @@
-# Generative models track: VAEs, GANs, diffusion, guidance, flow matching.
+# Generative models track: VAEs, GANs, diffusion, score SDEs, guidance, flow matching,
+# normalizing flows, autoregressive models, evaluation. See CONTENT_SPEC.md.
+
+_CPL_REF = '''
+def _cpl_case(seed, B, D, scale=1.0):
+    g = np.random.default_rng(seed)
+    mask = (np.arange(D) % 2 == seed % 2).astype(float)
+    return (g.standard_normal((B, D)), mask, scale * g.standard_normal((D, D)), g.standard_normal(D),
+            scale * g.standard_normal((D, D)), g.standard_normal(D))
+
+def _cpl_row(x, mask, Ws, bs, Wt, bt):
+    # scalar-loop reference of one coupling layer on a single row
+    D = len(x)
+    xa = [x[i] * mask[i] for i in range(D)]
+    y = []
+    for j in range(D):
+        if mask[j] == 1:
+            y.append(x[j])
+        else:
+            s = math.tanh(sum(xa[i] * Ws[i, j] for i in range(D)) + bs[j])
+            t = sum(xa[i] * Wt[i, j] for i in range(D)) + bt[j]
+            y.append(x[j] * math.exp(s) + t)
+    return np.array(y)
+
+def _fd_logdet(x, mask, Ws, bs, Wt, bt, h=1e-6):
+    out = []
+    for row in x:
+        D = len(row)
+        J = np.zeros((D, D))
+        for k in range(D):
+            e = np.zeros(D); e[k] = h
+            J[:, k] = (_cpl_row(row + e, mask, Ws, bs, Wt, bt) - _cpl_row(row - e, mask, Ws, bs, Wt, bt)) / (2 * h)
+        out.append(np.log(abs(np.linalg.det(J))))
+    return np.array(out)
+
+def _ref_logprob(x, mask, Ws, bs, Wt, bt):
+    D = x.shape[1]
+    ys = np.array([_cpl_row(r, mask, Ws, bs, Wt, bt) for r in x])
+    return -0.5 * (ys ** 2).sum(1) - 0.5 * D * np.log(2 * np.pi) + _fd_logdet(x, mask, Ws, bs, Wt, bt)
+'''
+
+_FID_REF = '''
+def _feats(seed, n, d, shift=0.0, mix=None):
+    g = np.random.default_rng(seed)
+    A = g.standard_normal((d, d)) if mix is None else mix
+    return g.standard_normal((n, d)) @ A + shift
+
+def _fid_ref(a, b):
+    # independent route: symmetric square roots via eigh
+    m1, m2 = a.mean(0), b.mean(0)
+    S1 = np.atleast_2d(np.cov(a, rowvar=False)); S2 = np.atleast_2d(np.cov(b, rowvar=False))
+    w, V = np.linalg.eigh(S1)
+    R = V @ np.diag(np.sqrt(np.clip(w, 0, None))) @ V.T
+    M = R @ S2 @ R
+    w2 = np.linalg.eigvalsh((M + M.T) / 2)
+    return float(((m1 - m2) ** 2).sum() + np.trace(S1) + np.trace(S2) - 2 * np.sqrt(np.clip(w2, 0, None)).sum())
+'''
 
 ITEMS = [
     # ------------------------------------------------------------------ code
@@ -36,7 +92,9 @@ reparam_and_kl(np.array([[1., 2.]]), np.zeros((1, 2)), np.zeros((1, 2)))
         ],
         "answer": r"""Sampling $z \sim q_\phi(z\mid x)$ is not differentiable in $\phi$, but $z = \mu_\phi + \sigma_\phi \odot \epsilon$ with $\epsilon \sim \mathcal N(0,I)$ moves the randomness into an input, so $\partial z/\partial\mu = 1$ and $\partial z/\partial\sigma = \epsilon$ and gradients flow through the encoder. Parameterize $\log\sigma^2$ (unconstrained, so $\sigma > 0$ for free).
 
-The KL is analytic for two Gaussians: per dimension $\tfrac12(\mu^2+\sigma^2-1-\log\sigma^2)$, which is zero only at $\mu=0,\sigma=1$. Sum over latent dims (not mean) so it matches the log-likelihood term, which is also summed over data dims; averaging one and summing the other silently changes the effective $\beta$. Cost $O(BD)$.""",
+The KL is analytic for two Gaussians: per dimension $\tfrac12(\mu^2+\sigma^2-1-\log\sigma^2)$, which is zero only at $\mu=0,\sigma=1$. Sum over latent dims (not mean) so it matches the log-likelihood term, which is also summed over data dims; averaging one and summing the other silently changes the effective $\beta$. Cost $O(BD)$.
+
+Why reparameterize instead of the score-function (REINFORCE) estimator $\mathbb E[f(z)\nabla_\phi\log q_\phi(z)]$: the pathwise gradient uses $\nabla_z f$, while REINFORCE only sees values of $f$, so its variance grows with $|f|$ and with dimension (the bayes track works the numbers). Reparameterization needs a continuous, reparameterizable $q$ (location-scale, or implicit reparameterization) and a differentiable $f$. For discrete latents use REINFORCE with baselines/control variates, Gumbel-softmax relaxations (biased, temperature-controlled) or straight-through estimators (as in VQ-VAE).""",
         "links": [{"label": "Kingma & Welling 2013 (VAE)", "url": "https://arxiv.org/abs/1312.6114"}],
     },
     {
@@ -143,7 +201,7 @@ alpha_bar_schedule(2, "cosine", s=0.0)                         -> array([1. , 0.
         ],
         "answer": r"""Linear: $\bar\alpha_t = \prod_{i\le t}(1-\beta_i)$ via `cumprod`, prepending 1 for $t=0$. With DDPM defaults ($T=1000$, $10^{-4}\to 0.02$), $\bar\alpha_{500}\approx 0.079$: the signal is mostly destroyed by mid-chain and the last few hundred steps are nearly pure noise, wasting compute (and at low resolution information is gone too fast).
 
-Cosine: defines $\bar\alpha_t$ directly so that $\log$-SNR falls roughly linearly in the middle and $\bar\alpha_{T/2}\approx 0.49$. The offset $s$ keeps $\beta_1$ from being too tiny near $t=0$. In practice $\beta_t = 1-\bar\alpha_t/\bar\alpha_{t-1}$ is clipped to $\le 0.999$ because $\bar\alpha_T \to 0$ makes $\beta_T \to 1$. Related point: a schedule whose $\bar\alpha_T > 0$ (e.g. SD's) leaks low-frequency signal at $t=T$, so training and inference mismatch (the "zero terminal SNR" fix).""",
+Cosine: defines $\bar\alpha_t$ directly so that it falls roughly linearly in the middle of the chain and changes slowly near $t=0$ and $t=T$, with $\bar\alpha_{T/2}\approx 0.49$. The offset $s$ keeps $\beta_1$ from being too tiny near $t=0$. In practice $\beta_t = 1-\bar\alpha_t/\bar\alpha_{t-1}$ is clipped to $\le 0.999$ because $\bar\alpha_T \to 0$ makes $\beta_T \to 1$. Related point: a schedule whose $\bar\alpha_T > 0$ (e.g. SD's) leaks low-frequency signal at $t=T$, so training and inference mismatch (the "zero terminal SNR" fix).""",
         "links": [{"label": "Nichol & Dhariwal 2021 (improved DDPM)", "url": "https://arxiv.org/abs/2102.09672"}],
     },
     {
@@ -295,6 +353,146 @@ Sampling is plain ODE integration from $t=0$ to $1$. If paths were truly straigh
             {"label": "Liu et al. 2022 (rectified flow)", "url": "https://arxiv.org/abs/2209.03003"},
         ],
     },
+    {
+        "id": "gen-affine-coupling",
+        "type": "code",
+        "track": "generative",
+        "concept": "Normalizing flows",
+        "title": "RealNVP affine coupling: forward, inverse, log-det, log-likelihood",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement one RealNVP-style affine coupling layer. To keep it testable, the conditioner networks are single linear maps.
+
+- `x`: `(B, D)`; `mask`: `(D,)` of 0/1 where 1 marks **pass-through** dimensions; `Ws`, `Wt`: `(D, D)`; `bs`, `bt`: `(D,)`.
+- Conditioner (sees only the pass-through part): $x_a = x\odot m$, $\;s = \tanh(x_a W_s + b_s)\odot(1-m)$, $\;t = (x_a W_t + b_t)\odot(1-m)$.
+- Forward: $y = x_a + (1-m)\odot\big(x\odot e^{s} + t\big)$.
+
+Write three functions:
+1. `coupling_forward(x, mask, Ws, bs, Wt, bt) -> (y, log_det)` with `log_det` of shape `(B,)` equal to $\log\lvert\det \partial y/\partial x\rvert$ per row.
+2. `coupling_inverse(y, mask, Ws, bs, Wt, bt) -> x`, the exact inverse.
+3. `coupling_log_prob(x, mask, Ws, bs, Wt, bt) -> (B,)`: $\log p(x)$ when $y = f(x)$ has a standard normal base density $\mathcal N(0, I_D)$.
+
+**Example**
+```
+x = [[1., 2.]], mask = [1, 0], Ws = [[0, 0.5], [0, 0]], bs = [0, 0], Wt = [[0, 1], [0, 0]], bt = [0, 0.25]
+s = [0, tanh(0.5)], t = [0, 1.25]
+coupling_forward(...) -> (array([[1., 2*exp(tanh 0.5) + 1.25]]) = [[1., 4.42480...]], array([0.46211716]))
+```""",
+        "starter": "def coupling_forward(x, mask, Ws, bs, Wt, bt):\n    import numpy as np\n    pass\n\n\ndef coupling_inverse(y, mask, Ws, bs, Wt, bt):\n    import numpy as np\n    pass\n\n\ndef coupling_log_prob(x, mask, Ws, bs, Wt, bt):\n    import numpy as np\n    pass\n",
+        "solution": '''def _coupling_st(xa, mask, Ws, bs, Wt, bt):
+    import numpy as np
+    s = np.tanh(xa @ Ws + bs) * (1 - mask)
+    t = (xa @ Wt + bt) * (1 - mask)
+    return s, t
+
+
+def coupling_forward(x, mask, Ws, bs, Wt, bt):
+    import numpy as np
+    x = np.asarray(x, dtype=float)
+    mask = np.asarray(mask, dtype=float)
+    xa = x * mask
+    s, t = _coupling_st(xa, mask, Ws, bs, Wt, bt)
+    y = xa + (1 - mask) * (x * np.exp(s) + t)
+    return y, s.sum(axis=1)
+
+
+def coupling_inverse(y, mask, Ws, bs, Wt, bt):
+    import numpy as np
+    y = np.asarray(y, dtype=float)
+    mask = np.asarray(mask, dtype=float)
+    ya = y * mask
+    s, t = _coupling_st(ya, mask, Ws, bs, Wt, bt)
+    return ya + (1 - mask) * (y - t) * np.exp(-s)
+
+
+def coupling_log_prob(x, mask, Ws, bs, Wt, bt):
+    import numpy as np
+    y, log_det = coupling_forward(x, mask, Ws, bs, Wt, bt)
+    D = y.shape[1]
+    return -0.5 * (y ** 2).sum(axis=1) - 0.5 * D * np.log(2 * np.pi) + log_det
+''',
+        "setup": _CPL_REF,
+        "tests": [
+            {"call": "coupling_forward(np.array([[1., 2.]]), np.array([1., 0.]), np.array([[0., 0.5], [0., 0.]]), np.zeros(2), np.array([[0., 1.], [0., 0.]]), np.array([0., 0.25]))",
+             "expect": "(np.array([[1., 2 * np.exp(np.tanh(0.5)) + 1.25]]), np.array([np.tanh(0.5)]))"},
+            {"call": "(lambda c: coupling_inverse(coupling_forward(*c)[0], *c[1:]) - c[0])(_cpl_case(0, 4, 6))",
+             "check": "np.allclose(out, 0, atol=1e-10)"},
+            {"call": "coupling_forward(*_cpl_case(1, 3, 5))[1]", "expect": "_fd_logdet(*_cpl_case(1, 3, 5))", "tol": 1e-6, "hidden": True},
+            {"call": "coupling_forward(*_cpl_case(2, 3, 4))[0]", "expect": "np.array([_cpl_row(r, *_cpl_case(2, 3, 4)[1:]) for r in _cpl_case(2, 3, 4)[0]])", "hidden": True},
+            {"call": "coupling_log_prob(*_cpl_case(3, 4, 4, 2.0))", "expect": "_ref_logprob(*_cpl_case(3, 4, 4, 2.0))", "tol": 1e-6, "hidden": True},
+            {"call": "(lambda c: coupling_forward(coupling_inverse(c[0], *c[1:]), *c[1:])[0] - c[0])(_cpl_case(4, 5, 7, 3.0))",
+             "check": "np.allclose(out, 0, atol=1e-9)", "hidden": True},
+            {"call": "coupling_forward(np.array([[0.3, -1.2, 2.0]]), np.ones(3), np.ones((3, 3)), np.ones(3), np.ones((3, 3)), np.ones(3))",
+             "expect": "(np.array([[0.3, -1.2, 2.0]]), np.array([0.]))", "hidden": True},
+        ],
+        "answer": r"""Compute $s, t$ from the pass-through part only, then $y = x_a + (1-m)\odot(x e^{s} + t)$. The Jacobian is triangular (after permuting the pass-through dimensions first): identity on the pass-through block, $\mathrm{diag}(e^{s})$ on the transformed block, and an off-diagonal block that does not enter the determinant. So $\log\lvert\det J\rvert = \sum_j s_j$. Inversion is exact and cheap: $y_a = x_a$, so you recompute $s, t$ from $y_a$ and set $x_b = (y_b - t)\,e^{-s}$. The networks $s, t$ are never inverted, so they can be arbitrary (ResNets in RealNVP). Then $\log p(x) = \log\mathcal N(f(x); 0, I) + \log\lvert\det J\rvert$. Cost $O(BD^2)$ here.
+
+Pitfalls:
+- Letting the conditioner see the dimensions it transforms breaks both invertibility and the triangular structure.
+- Summing $s$ before masking puts pass-through dimensions into the log-det.
+- Inverting in the wrong order: it must be subtract $t$, then divide by $e^{s}$.
+- The $\tanh$ bound on $s$ (or a learned scale on it) keeps $e^{s}$ from exploding early in training.
+
+A real flow alternates masks (or adds permutations or Glow's invertible 1×1 convs) so every dimension is transformed, and the log-dets of the stacked layers add.""",
+        "links": [{"label": "RealNVP (arXiv 1605.08803)", "url": "https://arxiv.org/abs/1605.08803"},
+                  {"label": "Lilian Weng: flow-based models", "url": "https://lilianweng.github.io/posts/2018-10-13-flow-models/"}],
+        "source": "https://lilianweng.github.io/posts/2018-10-13-flow-models/",
+    },
+    {
+        "id": "gen-fid",
+        "type": "code",
+        "track": "generative",
+        "concept": "Evaluation",
+        "title": "Frechet Inception Distance from feature matrices",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement the Fréchet distance used by FID, given precomputed features (in practice 2048-d Inception pool features).
+
+`fid(feat_a, feat_b) -> float`
+
+- `feat_a`: `(N, d)`, `feat_b`: `(M, d)`, with $d \ge 1$.
+- Fit a Gaussian to each set: mean and **unbiased** covariance (`np.cov(..., rowvar=False)`, divisor $N-1$).
+- Return $\lVert\mu_a - \mu_b\rVert^2 + \mathrm{tr}\big(\Sigma_a + \Sigma_b - 2(\Sigma_a\Sigma_b)^{1/2}\big)$.
+- numpy only (no `scipy.linalg.sqrtm`). Covariances can be rank-deficient (fewer samples than dimensions); the result must still be finite and $\ge 0$ up to round-off.
+
+**Example** (1-D)
+```
+fid([[0.], [2.]], [[3.], [7.]])  ->  (1 - 5)^2 + (sqrt(2) - sqrt(8))^2 = 16 + 2 = 18.0
+```""",
+        "starter": "def fid(feat_a, feat_b):\n    import numpy as np\n    pass\n",
+        "solution": '''def fid(feat_a, feat_b):
+    import numpy as np
+    a = np.asarray(feat_a, dtype=float)
+    b = np.asarray(feat_b, dtype=float)
+    mu_a, mu_b = a.mean(axis=0), b.mean(axis=0)
+    Sa = np.atleast_2d(np.cov(a, rowvar=False))
+    Sb = np.atleast_2d(np.cov(b, rowvar=False))
+    # eigenvalues of Sa @ Sb equal those of Sa^1/2 Sb Sa^1/2: real and >= 0
+    ev = np.linalg.eigvals(Sa @ Sb)
+    tr_sqrt = np.sqrt(np.clip(ev.real, 0, None)).sum()
+    return float(((mu_a - mu_b) ** 2).sum() + np.trace(Sa) + np.trace(Sb) - 2 * tr_sqrt)
+''',
+        "setup": _FID_REF,
+        "tests": [
+            {"call": "fid(np.array([[0.], [2.]]), np.array([[3.], [7.]]))", "expect": "18.0"},
+            {"call": "fid(_feats(0, 50, 4), _feats(0, 50, 4))", "expect": "0.0", "tol": 1e-6},
+            {"call": "fid(_feats(1, 200, 6), _feats(2, 300, 6, mix=np.diag([1., 2, 3, 1, 1, 0.5]) + 0.3))", "expect": "_fid_ref(_feats(1, 200, 6), _feats(2, 300, 6, mix=np.diag([1., 2, 3, 1, 1, 0.5]) + 0.3))", "tol": 1e-6, "hidden": True},
+            {"call": "fid(_feats(3, 80, 5), _feats(3, 80, 5) + np.array([1., -2., 0., 0.5, 3.]))", "expect": "1 + 4 + 0 + 0.25 + 9", "tol": 1e-6, "hidden": True},
+            {"call": "fid(_feats(4, 3, 6), _feats(5, 4, 6))", "check": "np.isfinite(out) and out > -1e-6 and abs(out - _fid_ref(_feats(4, 3, 6), _feats(5, 4, 6))) < 1e-5", "hidden": True},
+            {"call": "(fid(_feats(6, 40, 3), _feats(7, 60, 3)), fid(_feats(7, 60, 3), _feats(6, 40, 3)))", "check": "abs(out[0] - out[1]) < 1e-8", "hidden": True},
+        ],
+        "answer": r"""Means, unbiased covariances, then the trace term. The matrix square root is the only hard part. $\Sigma_a\Sigma_b$ is similar to $\Sigma_a^{1/2}\Sigma_b\Sigma_a^{1/2}$, which is PSD, so its eigenvalues are real and non-negative and $\mathrm{tr}(\Sigma_a\Sigma_b)^{1/2} = \sum_i\sqrt{\lambda_i}$. Clip tiny negative and imaginary round-off. Cost $O(d^3)$, which is fine for $d = 2048$. The reference implementations use `scipy.linalg.sqrtm` and discard its spurious imaginary part.
+
+It is exactly the 2-Wasserstein distance squared between the two fitted Gaussians.
+
+Pitfalls:
+- $\mathrm{tr}(\Sigma_a^{1/2}\Sigma_b^{1/2})$ is wrong unless the covariances commute.
+- `np.sqrt` of the matrix product is elementwise, not a matrix root.
+- With $N < d$ the covariance is singular, so use $\gg d$ samples. Standard practice is 50k generated images against the training set.
+- FID is biased in $N$: fewer samples give a higher FID. Only compare numbers computed with the same $N$, the same feature extractor and the same resizing and compression pipeline (clean-fid showed that resize filters alone change the score).""",
+        "links": [{"label": "FID / TTUR (arXiv 1706.08500)", "url": "https://arxiv.org/abs/1706.08500"}],
+        "source": "https://www.techinterview.org/post/3233474434/ai-ml-interview-generative-ai-diffusion-models-stable-diffusion-gans-variational-autoencoders-image-generation-text-to-image/",
+    },
     # ------------------------------------------------------------------ recall / math / intuition
     {
         "id": "gen-family-tradeoffs",
@@ -321,10 +519,43 @@ The "trilemma": quality, coverage, speed; each family gets two. Diffusion won te
         ],
     },
     {
+        "id": "gen-ar-models",
+        "type": "recall",
+        "track": "generative",
+        "concept": "Model families",
+        "title": "Autoregressive image and audio models: PixelCNN, WaveNet, tokens, parallel decoding",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Autoregressive models factorize $p(x) = \prod_i p(x_i\mid x_{<i})$. How is this made to work for images and audio (PixelCNN, WaveNet), what are the blind-spot and output-distribution issues, and how do modern AR image and audio generators avoid producing one pixel or one audio sample at a time?""",
+        "answer": r"""**The trade-off**: exact likelihood by the chain rule, and training is parallel (teacher forcing with causal masks), but sampling is sequential.
+
+**PixelCNN**: masked convolutions in raster order. **Mask A** (first layer) excludes the current pixel. **Mask B** (later layers) includes the center, since that feature already depends only on earlier pixels. For RGB, the channels are also ordered R→G→B. Stacked masked 3×3 kernels leave a **blind spot** to the upper right. Gated PixelCNN fixes it with separate vertical and horizontal stacks and adds gated $\tanh\odot\sigma$ units and conditioning. For outputs, a 256-way softmax per subpixel ignores ordinal structure; PixelCNN++ uses a **discretized mixture of logistics**, which is smoother and cheaper.
+
+**WaveNet**: stacks of **dilated causal 1-D convolutions**, with dilation doubling from 1 to 512 and the pattern repeated, so the receptive field grows exponentially with depth. Audio is $\mu$-law companded to 256 levels with a softmax output. Generating 16-24k samples per second one at a time is slow, which motivated Parallel WaveNet (distilling into an IAF student) and WaveRNN.
+
+**Avoiding pixel-level sequences**: raw pixels are too long ($256^2\times3$ steps). Image GPT worked at low resolution with a 9-bit color palette.
+- **Image tokens**: a VQ-VAE or VQGAN tokenizer ($f = 8$ or 16, so 256-1024 tokens) plus a transformer prior (DALL-E, Parti).
+- **Audio tokens**: neural codecs (SoundStream, EnCodec) use **residual vector quantization**, several codebooks per frame, modeled by AudioLM or MusicGen (codebook delay patterns).
+- **Parallel decoding**: MaskGIT trains a bidirectional masked-token model, then decodes from all-masked in about 8 steps, committing the most confident tokens on a cosine schedule. VAR predicts whole token maps **coarse-to-fine by scale** (next-scale prediction).
+
+**Versus diffusion**: likelihoods and LLM-compatible tokens (unified multimodal models). The costs are an arbitrary raster order, error accumulation, and fidelity capped by the tokenizer.""",
+        "key_points": [
+            "chain-rule factorization: exact likelihood, parallel teacher-forced training with causal masks, sequential sampling",
+            "PixelCNN masks: type A excludes the current pixel in the first layer, type B includes it later; stacked masks leave a blind spot fixed by Gated PixelCNN's vertical/horizontal stacks",
+            "outputs: 256-way softmax per subpixel or a discretized logistic mixture (PixelCNN++)",
+            "WaveNet: dilated causal convolutions with exponentially growing receptive field, mu-law 256-level softmax, slow sample-by-sample generation",
+            "modern: VQ / residual-VQ tokenizers + transformer priors (DALL-E, Parti, AudioLM, MusicGen); parallel decoding via MaskGIT confidence-based unmasking or VAR next-scale prediction",
+        ],
+        "links": [{"label": "Gated PixelCNN (arXiv 1606.05328)", "url": "https://arxiv.org/abs/1606.05328"},
+                  {"label": "WaveNet (arXiv 1609.03499)", "url": "https://arxiv.org/abs/1609.03499"},
+                  {"label": "MaskGIT (arXiv 2202.04200)", "url": "https://arxiv.org/abs/2202.04200"}],
+        "source": "https://github.com/rll/deepul/blob/master/homeworks/hw1/hw1.ipynb",
+    },
+    {
         "id": "gen-eps-is-score",
         "type": "math",
         "track": "generative",
-        "concept": "Diffusion",
+        "concept": "Score-based view",
         "title": "Show that eps-prediction is a scaled score",
         "difficulty": "hard",
         "priority": 3,
@@ -343,6 +574,42 @@ The $\epsilon$-loss is just DSM with weight $(1-\bar\alpha_t)$.
             "Tweedie: E[x_0|x_t] = (x_t + (1 - alpha_bar) * score) / sqrt(alpha_bar), matching the x0-hat formula",
         ],
         "links": [{"label": "Song et al. 2020 (score SDE)", "url": "https://arxiv.org/abs/2011.13456"}],
+    },
+    {
+        "id": "gen-score-sde",
+        "type": "math",
+        "track": "generative",
+        "concept": "Score-based view",
+        "title": "Score SDEs: VP/VE, reverse-time SDE, probability-flow ODE",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""Song et al. (2021) unify DDPM and score-based models as SDEs. Write the forward SDE $dx = f(x,t)\,dt + g(t)\,dw$ for the variance-preserving (DDPM) and variance-exploding (SMLD/NCSN) cases. State the reverse-time SDE and the probability-flow ODE. What does each one let you do, and how do DDPM ancestral sampling and DDIM fit in?""",
+        "answer": r"""**Forward SDEs.**
+- **VP** (continuous DDPM): $dx = -\tfrac12\beta(t)\,x\,dt + \sqrt{\beta(t)}\,dw$. Its marginals are $x_t = \sqrt{\bar\alpha(t)}\,x_0 + \sqrt{1-\bar\alpha(t)}\,\epsilon$ with $\bar\alpha(t) = e^{-\int_0^t\beta}$.
+- **VE** (SMLD/NCSN): $dx = \sqrt{d\sigma^2(t)/dt}\;dw$, so $x_t = x_0 + \sigma(t)\epsilon$ and the variance explodes.
+
+**Reverse-time SDE** (Anderson 1982):
+$$dx = \big[f(x,t) - g(t)^2\,\nabla_x\log p_t(x)\big]dt + g(t)\,d\bar w,$$
+integrated from $T$ down to 0. The only unknown is the **score**, so train $s_\theta(x,t)\approx\nabla\log p_t$ by denoising score matching with a weighting $\lambda(t)$ (the $\epsilon$-loss up to scale). DDPM ancestral sampling is a discretization of the reverse VP SDE. A predictor-corrector sampler adds Langevin MCMC corrector steps at each noise level.
+
+**Probability-flow ODE**:
+$$\frac{dx}{dt} = f(x,t) - \tfrac12 g(t)^2\,\nabla_x\log p_t(x).$$
+It is deterministic and has the **same marginals** $p_t$ for every $t$ (same Fokker-Planck equation, with the diffusion term folded into the drift). It enables:
+- **Exact likelihoods** via the instantaneous change of variables, $\log p_0(x_0) = \log p_T(x_T) + \int_0^T\nabla\cdot\tilde f\,dt$, with the divergence estimated by Hutchinson's trick.
+- A **deterministic, invertible** noise-to-data map (encoding, interpolation, editing).
+- **Off-the-shelf and high-order ODE solvers.** DDIM ($\eta=0$) is a first-order discretization of this ODE; DPM-Solver exploits its semi-linear form to sample in about 10-20 steps.
+
+**Conditioning**: replacing the score with $\nabla\log p_t(x) + \nabla\log p_t(y\mid x)$ gives classifier guidance and inverse-problem solvers without retraining.""",
+        "key_points": [
+            "forward SDE dx = f dt + g dw; VP: f = -beta(t) x / 2, g = sqrt(beta(t)) (DDPM); VE: f = 0, g = sqrt(d sigma^2/dt) (SMLD/NCSN)",
+            "reverse SDE: dx = [f - g^2 grad log p_t(x)] dt + g dw_bar; only the score is unknown, learned by denoising score matching",
+            "probability-flow ODE dx/dt = f - (1/2) g^2 grad log p_t(x): deterministic with the same marginals p_t",
+            "DDPM ancestral sampling discretizes the reverse SDE; DDIM (eta = 0) discretizes the probability-flow ODE; higher-order ODE solvers (DPM-Solver) cut steps",
+            "the ODE gives exact likelihoods via the instantaneous change of variables (divergence/trace, Hutchinson) and an invertible latent map",
+        ],
+        "links": [{"label": "Score SDE (arXiv 2011.13456)", "url": "https://arxiv.org/abs/2011.13456"},
+                  {"label": "DPM-Solver (arXiv 2206.00927)", "url": "https://arxiv.org/abs/2206.00927"}],
+        "source": "https://lilianweng.github.io/posts/2021-07-11-diffusion-models/",
     },
     {
         "id": "gen-why-predict-noise",
@@ -437,6 +704,47 @@ Artifacts: SDS behaves like mode seeking on a sharpened distribution, and DreamF
         ],
     },
     {
+        "id": "gen-gan-divergences",
+        "type": "math",
+        "track": "generative",
+        "concept": "GANs",
+        "title": "Optimal discriminator, Jensen-Shannon, and why WGAN",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""For the minimax value $V(G,D) = \mathbb E_{p_\text{data}}[\log D(x)] + \mathbb E_{p_g}[\log(1-D(x))]$:
+(a) derive the optimal discriminator for a fixed generator;
+(b) show that the generator then minimizes a Jensen-Shannon divergence;
+(c) explain why this gives useless gradients when $p_g$ and $p_\text{data}$ have (nearly) disjoint supports;
+(d) describe how the Wasserstein GAN changes the objective and how its constraint is enforced.""",
+        "answer": r"""(a) $V = \int\big[p_d(x)\log D(x) + p_g(x)\log(1-D(x))\big]dx$. Maximize pointwise: $a\log y + b\log(1-y)$ peaks at $y = a/(a+b)$, so
+$$D^*(x) = \frac{p_d(x)}{p_d(x)+p_g(x)}.$$
+(b) Substitute and let $m = \tfrac12(p_d+p_g)$:
+$$V(G,D^*) = \mathbb E_{p_d}\log\frac{p_d}{2m} + \mathbb E_{p_g}\log\frac{p_g}{2m} = -\log 4 + 2\,\mathrm{JS}(p_d\,\|\,p_g).$$
+The minimum $-\log 4$ is reached iff $p_g = p_d$, where $D^* = \tfrac12$.
+
+(c) Natural images lie near low-dimensional manifolds, and early generators produce another low-dimensional set, so the supports generically do not overlap. Then $\mathrm{JS} = \log 2$ no matter how close the two sets are. A (near-)optimal $D$ separates them perfectly and gives no signal about which direction to move. The minimax generator loss saturates (vanishing gradients). The non-saturating loss keeps a gradient, but it is unstable and high-variance (Arjovsky and Bottou 2017).
+
+(d) **WGAN** minimizes the earth-mover distance $W_1(p_d, p_g) = \inf_\gamma\mathbb E_{(x,y)\sim\gamma}\lVert x-y\rVert$. It is continuous in the generator parameters and keeps shrinking as the supports approach each other. Kantorovich-Rubinstein duality gives
+$$W_1 = \sup_{\lVert f\rVert_L\le1}\mathbb E_{p_d}f(x) - \mathbb E_{p_g}f(x).$$
+The critic $f$ is unbounded (no sigmoid or log) and maximizes this gap; the generator minimizes $-\mathbb E_{p_g}f$. The 1-Lipschitz constraint can be enforced in three ways:
+- weight clipping (crude: it limits capacity and is sensitive to the clip value);
+- a **gradient penalty**, $\lambda\,\mathbb E_{\hat x}(\lVert\nabla f(\hat x)\rVert - 1)^2$ on random interpolates between real and fake samples ($\lambda = 10$);
+- **spectral normalization**, which divides each weight matrix by its largest singular value.
+
+Benefits: the critic can be trained close to optimality without killing gradients, and its loss tracks sample quality.""",
+        "key_points": [
+            "D*(x) = p_data(x) / (p_data(x) + p_g(x)) from pointwise maximization of a log y + b log(1 - y)",
+            "V(G, D*) = -log 4 + 2 JS(p_data || p_g), minimized iff p_g = p_data (D* = 1/2)",
+            "with (nearly) disjoint low-dimensional supports JS is constant log 2, so a near-optimal D gives vanishing (minimax) or unstable (non-saturating) gradients",
+            "WGAN uses W1 via Kantorovich-Rubinstein duality: sup over 1-Lipschitz critics of E_data f - E_g f, continuous even for disjoint supports",
+            "Lipschitz constraint enforced by weight clipping, gradient penalty on interpolates, or spectral normalization",
+        ],
+        "links": [{"label": "WGAN (arXiv 1701.07875)", "url": "https://arxiv.org/abs/1701.07875"},
+                  {"label": "WGAN-GP (arXiv 1704.00028)", "url": "https://arxiv.org/abs/1704.00028"},
+                  {"label": "Lilian Weng: from GAN to WGAN", "url": "https://lilianweng.github.io/posts/2017-08-20-gan/"}],
+        "source": "https://lilianweng.github.io/posts/2017-08-20-gan/",
+    },
+    {
         "id": "gen-cfg-tradeoff",
         "type": "math",
         "track": "generative",
@@ -481,6 +789,81 @@ SD3 uses a rectified-flow objective with a transformer backbone (MM-DiT) and sam
         "links": [{"label": "Esser et al. 2024 (SD3)", "url": "https://arxiv.org/abs/2403.03206"}],
     },
     {
+        "id": "gen-invent-coupling",
+        "type": "intuition",
+        "track": "generative",
+        "concept": "Normalizing flows",
+        "title": "Invent a normalizing-flow layer (coupling vs autoregressive flows)",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""You want a generative model with an **exact** log-likelihood: an invertible network $f$ maps data $x \in \mathbb R^d$ to $z = f(x) \sim \mathcal N(0, I)$. (a) Write $\log p(x)$. (b) A generic layer needs an $O(d^3)$ log-determinant and possibly an iterative inverse. Propose a layer family whose inverse and log-det are cheap but which can still use arbitrary neural networks. (c) Autoregressive flows come in two directions (MAF and IAF): which is fast for density evaluation, which for sampling, and why? (d) What structural limits explain why flows trail diffusion models in sample quality?""",
+        "answer": r"""(a) Change of variables: $\log p(x) = \log p_z(f(x)) + \log\lvert\det \partial f/\partial x\rvert$, summed over the stacked layers.
+
+(b) Make the Jacobian **triangular**, so the determinant is the product of the diagonal. **Coupling layer** (NICE, RealNVP): split $x = (x_a, x_b)$ and keep $y_a = x_a$; set $y_b = x_b\odot e^{s(x_a)} + t(x_a)$. Then $\log\lvert\det\rvert = \sum s(x_a)$. The inverse is $x_b = (y_b - t(x_a))e^{-s(x_a)}$, so $s$ and $t$ can be any networks and are never inverted. Alternate the split (or use Glow's invertible 1×1 convolutions) so every dimension gets transformed. Multi-scale squeezing keeps the cost manageable.
+
+(c) **Autoregressive flows** transform each dimension using all earlier ones: $y_i = x_i e^{s_i(x_{<i})} + t_i(x_{<i})$, with masked networks (MADE). They are more expressive per layer than coupling.
+- **MAF** computes $s_i, t_i$ from the data $x$. Density evaluation takes one parallel pass, but sampling must invert dimension by dimension ($d$ sequential passes).
+- **IAF** computes them from the noise side. Sampling is parallel, but the density of an external point is sequential.
+
+So MAF suits density estimation and IAF suits fast sampling, for example VAE posteriors or Parallel WaveNet's distilled student.
+
+(d) The limits are structural:
+- **Bijectivity**: no dimensionality reduction, so every layer runs at full data dimension.
+- **Topology**: a smooth bijection from a Gaussian cannot cleanly produce disconnected or manifold-supported data.
+- **Weak layers**: each layer is restricted, so flows need very deep stacks.
+- **Discrete data**: pixels must be dequantized (add uniform noise) to report bits/dim.
+
+Continuous flows (neural ODEs, FFJORD) relax the architecture. They replace the determinant with $\frac{d\log p}{dt} = -\mathrm{tr}\,\frac{\partial f}{\partial z}$, estimated by Hutchinson's trick. Flow matching trains such flows without simulating the ODE.""",
+        "key_points": [
+            "change of variables: log p(x) = log p_z(f(x)) + log |det df/dx|",
+            "a triangular Jacobian makes the log-det a sum of log-diagonal terms (O(d) instead of O(d^3))",
+            "coupling layer: x_a passes through, x_b is scaled and shifted by networks s(x_a), t(x_a); inverse needs no network inversion; log-det = sum s; alternate the partition",
+            "MAF: one-pass density, sequential sampling; IAF: parallel sampling, sequential density of external points",
+            "limits: dimension-preserving bijection, topology constraints, dequantization for discrete data; continuous flows use the Jacobian trace (Hutchinson)",
+        ],
+        "links": [{"label": "MAF (arXiv 1705.07057)", "url": "https://arxiv.org/abs/1705.07057"},
+                  {"label": "IAF (arXiv 1606.04934)", "url": "https://arxiv.org/abs/1606.04934"},
+                  {"label": "Lilian Weng: flow-based models", "url": "https://lilianweng.github.io/posts/2018-10-13-flow-models/"}],
+        "source": "https://lilianweng.github.io/posts/2018-10-13-flow-models/",
+    },
+    {
+        "id": "gen-eval-metrics",
+        "type": "recall",
+        "track": "generative",
+        "concept": "Evaluation",
+        "title": "IS, FID, precision/recall: what each measures and misses",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""How do you evaluate an image generative model? Define the Inception Score and FID and say what each misses. Explain precision and recall for generative models and why they are reported separately. What would you add for a text-to-image model, and why is likelihood (bits/dim) not enough?""",
+        "answer": r"""**Inception Score**: $\mathrm{IS} = \exp\big(\mathbb E_x\,\mathrm{KL}(p(y\mid x)\,\|\,p(y))\big)$ with an ImageNet classifier. It is high when each sample is confidently classified (fidelity) and the marginal $p(y)$ is spread over classes (diversity), with a maximum of 1000. It never looks at real data, it is blind to mode collapse *within* a class, and it is meaningless off ImageNet-like domains.
+
+**FID**: fit Gaussians to Inception pool features of real and generated images and compute $\lVert\mu_r-\mu_g\rVert^2 + \mathrm{tr}(\Sigma_r+\Sigma_g-2(\Sigma_r\Sigma_g)^{1/2})$. Lower is better. It compares against data and reacts to both fidelity and diversity, but folds them into one number. Its weaknesses:
+- It is biased in the sample count, so fix $N$ (for example 50k).
+- It assumes the features are Gaussian.
+- It inherits ImageNet feature biases, and can even be lowered by matching ImageNet class statistics.
+- It is sensitive to resizing and compression details.
+
+**Precision and recall** (Kynkäänniemi et al.): approximate each manifold by the union of k-NN balls around its samples in feature space.
+- Precision is the fraction of generated samples that land inside the real manifold (fidelity).
+- Recall is the fraction of real samples that land inside the generated manifold (coverage).
+
+Truncation or high guidance raises precision and lowers recall, which FID alone hides. Density and coverage are a more outlier-robust variant.
+
+**Text-to-image**: add CLIP score (image-prompt cosine) for prompt adherence, compositional benchmarks, and human preference studies. Plot FID against CLIP score across guidance scales. FID computed with DINOv2 features tracks human judgment better than with Inception features.
+
+**Likelihood**: bits/dim is dominated by imperceptible low-level detail. Good likelihood and good samples can come apart in both directions, and GANs have no likelihood at all.""",
+        "key_points": [
+            "IS = exp(E_x KL(p(y|x) || p(y))): confident per-sample predictions and a diverse class marginal; never compares to real data and misses within-class collapse",
+            "FID = ||mu_r - mu_g||^2 + tr(S_r + S_g - 2 (S_r S_g)^(1/2)) on Inception features; lower is better; one number mixing fidelity and diversity",
+            "FID pitfalls: biased in sample count (fix N), ImageNet-feature bias, Gaussian assumption, preprocessing sensitivity",
+            "precision = generated samples inside the real k-NN manifold (fidelity); recall = real samples inside the generated manifold (coverage); guidance/truncation trades them",
+            "text-to-image: CLIP score for prompt alignment plus human preference; bits/dim does not track perceptual sample quality",
+        ],
+        "links": [{"label": "Improved precision and recall (arXiv 1904.06991)", "url": "https://arxiv.org/abs/1904.06991"},
+                  {"label": "Exposing flaws of metrics (arXiv 2306.04675)", "url": "https://arxiv.org/abs/2306.04675"}],
+        "source": "https://sebastianraschka.com/books/ml-q-and-ai-chapters/ch09/",
+    },
+    {
         "id": "gen-elbo-derivation",
         "type": "math",
         "track": "generative",
@@ -504,28 +887,6 @@ Reconstruction rewards informative codes; the KL (the "rate") charges nats for e
             "KL term is the rate: penalizes information z carries about x",
             "posterior collapse: strong decoder ignores z, q matches the prior, KL goes to 0",
             "fixes: KL annealing, free bits, weaker decoder",
-        ],
-    },
-    {
-        "id": "gen-invent-reparam",
-        "type": "intuition",
-        "track": "generative",
-        "concept": "VAEs",
-        "title": "Invent the reparameterization trick",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""You need $\nabla_\phi\,\mathbb E_{z\sim q_\phi}[f(z)]$ where $q_\phi = \mathcal N(\mu_\phi, \sigma^2_\phi)$ and $f$ is a differentiable neural network. Sampling $z$ blocks backprop. The generic score-function estimator works but training is very noisy. Propose a lower-variance estimator, say when it is not available, and what to do then.""",
-        "answer": r"""Write the sample as a deterministic, differentiable transform of parameter-free noise: $z = \mu_\phi + \sigma_\phi\epsilon$, $\epsilon\sim\mathcal N(0,1)$. Then $\mathbb E_{q_\phi}[f(z)] = \mathbb E_\epsilon[f(\mu_\phi + \sigma_\phi\epsilon)]$, the expectation no longer depends on $\phi$, and you can move the gradient inside:
-$$\nabla_\phi\mathbb E[f] = \mathbb E_\epsilon\big[\nabla_z f(z)\,\partial z/\partial\phi\big].$$
-This uses the derivative of $f$ (pathwise), while the score-function (REINFORCE) estimator $\mathbb E[f(z)\nabla_\phi\log q_\phi(z)]$ only uses values of $f$ and its variance scales with $f$'s magnitude and with dimension; baselines help but rarely close the gap.
-
-It needs a reparameterizable family (location-scale, or any distribution with a differentiable inverse CDF or implicit reparameterization) and a differentiable $f$. For discrete latents use REINFORCE with control variates, Gumbel-softmax / concrete relaxations (biased, temperature-controlled), or straight-through estimators (as in VQ-VAE).""",
-        "key_points": [
-            "rewrite z = mu + sigma * eps with eps ~ N(0,1) independent of phi",
-            "gradient moves inside the expectation: pathwise estimator uses grad of f",
-            "score-function / REINFORCE estimator E[f grad log q] is unbiased but high variance",
-            "requires continuous reparameterizable distributions and differentiable f",
-            "discrete latents: Gumbel-softmax relaxation, straight-through, or REINFORCE with baselines",
         ],
     },
 ]

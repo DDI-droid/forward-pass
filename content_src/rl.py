@@ -220,45 +220,6 @@ Ties: the greedy policy is a deterministic function of $V$. If the policy change
 VI vs PI: PI takes few expensive iterations, VI many cheap ones; modified PI (k evaluation sweeps) sits in between.""",
     },
     {
-        "id": "rl-td0-update",
-        "type": "code",
-        "track": "rl",
-        "concept": "TD learning",
-        "title": "TD(0) prediction updates",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Implement `td0(V, transitions, alpha, gamma)`.
-
-- `V`: float array `(nS,)` of initial state values. **Do not modify it in place**; return a new array.
-- `transitions`: list of `(s, r, s_next, done)` processed **in order**.
-- Update: $V(s) \leftarrow V(s) + \alpha\big[r + \gamma (1-\text{done}) V(s') - V(s)\big]$.
-
-**Example**
-```
-td0(np.zeros(3), [(0, 1.0, 1, False), (1, 0.0, 2, False), (2, 5.0, 0, True),
-                  (0, 1.0, 1, False), (1, 0.0, 2, False)], 0.1, 0.9)
--> [0.19, 0.045, 0.5]
-```""",
-        "starter": "def td0(V, transitions, alpha, gamma):\n    import numpy as np\n    pass\n",
-        "solution": """def td0(V, transitions, alpha, gamma):
-    import numpy as np
-    V = np.array(V, dtype=float, copy=True)
-    for s, r, s2, done in transitions:
-        target = r + (0.0 if done else gamma * V[s2])
-        V[s] += alpha * (target - V[s])
-    return V
-""",
-        "tests": [
-            {"call": "td0(np.zeros(3), [(0, 1.0, 1, False), (1, 0.0, 2, False), (2, 5.0, 0, True), (0, 1.0, 1, False), (1, 0.0, 2, False)], 0.1, 0.9)",
-             "expect": "np.array([0.19, 0.045, 0.5])"},
-            {"call": "td0(np.array([1., 2.]), [(0, 0.0, 1, False)], 1.0, 0.5)", "expect": "np.array([1., 2.])"},
-            {"call": "(lambda V0: [td0(V0, [(0, 1.0, 1, False)], 0.5, 0.9), V0])(np.zeros(2))",
-             "expect": "[np.array([0.5, 0.]), np.zeros(2)]", "hidden": True},
-            {"call": "td0(np.array([0., 10.]), [(1, 1.0, 1, True), (0, 0.0, 1, False)], 0.5, 1.0)", "expect": "np.array([2.75, 5.5])", "hidden": True},
-        ],
-        "answer": r"""TD(0) bootstraps from the current estimate of the next state: the target $r+\gamma V(s')$ has low variance (one reward) but is biased while $V$ is wrong. With Robbins-Monro step sizes and a fixed policy it converges to $V^\pi$ in the tabular case. Order matters: later updates see earlier ones, so the result is not a batch average. Terminal transitions must not bootstrap. Copy the input; in-place mutation is a classic source of aliasing bugs when the caller keeps a reference to the old table. $O(1)$ per transition.""",
-    },
-    {
         "id": "rl-q-learning-updates",
         "type": "code",
         "track": "rl",
@@ -698,7 +659,7 @@ Thompson sampling (probability matching) pulls each arm with the posterior proba
         "id": "rl-puct-select",
         "type": "code",
         "track": "rl",
-        "concept": "MCTS & planning",
+        "concept": "Planning & model-based RL",
         "title": "PUCT child selection (AlphaZero-style)",
         "difficulty": "medium",
         "priority": 2,
@@ -733,6 +694,283 @@ puct_select([0, 0, 0], [0, 0, 0], [0.2, 0.5, 0.3], 1.5)  ->  (1, array([0.3, 0.7
 
 Details that matter: unvisited-child $Q$ initialization (0, parent value, or a pessimistic value; MuZero normalizes $Q$ to $[0,1]$ using min-max over the tree); with $\sum N=0$, a literal $\sqrt{0}$ makes the first pick ignore the prior, hence the `max(1, ...)`. Root Dirichlet noise is mixed into $P$ for self-play exploration. In two-player games $W$ must be backed up from the perspective of the player to move.""",
         "links": [{"label": "AlphaZero (arXiv 1712.01815)", "url": "https://arxiv.org/abs/1712.01815"}],
+    },
+    {
+        "id": "rl-td-lambda-traces",
+        "type": "code",
+        "track": "rl",
+        "concept": "TD learning",
+        "title": "Online TD(lambda) with accumulating eligibility traces",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement tabular online TD($\lambda$) prediction, `td_lambda(V, transitions, alpha, gamma, lam)`.
+
+- `V`: float array `(nS,)` of initial values. Return a **new** array; do not modify the input.
+- `transitions`: list of `(s, r, s_next, done)` processed **in order**. Several episodes may be concatenated; `done=True` ends an episode.
+- Keep one eligibility trace per state, all zero at the start of every episode. At each step:
+$$\delta = r + \gamma(1-\text{done})V(s') - V(s),\qquad e \leftarrow \gamma\lambda\, e,\quad e(s) \leftarrow e(s) + 1,\qquad V \leftarrow V + \alpha\,\delta\,e .$$
+- After a `done` transition, reset all traces to zero.
+
+`lam = 0` must reproduce TD(0).
+
+**Example**
+```
+td_lambda(np.zeros(3), [(0, 0., 1, False), (1, 0., 2, False), (2, 1., 0, True)], 0.5, 1.0, 0.5)
+-> [0.125, 0.25, 0.5]      # TD(0) would give [0, 0, 0.5]
+```""",
+        "starter": "def td_lambda(V, transitions, alpha, gamma, lam):\n    import numpy as np\n    pass\n",
+        "solution": """def td_lambda(V, transitions, alpha, gamma, lam):
+    import numpy as np
+    V = np.array(V, dtype=float, copy=True)
+    e = np.zeros_like(V)
+    for s, r, s2, done in transitions:
+        delta = r + (0.0 if done else gamma * V[s2]) - V[s]
+        e *= gamma * lam
+        e[s] += 1.0
+        V += alpha * delta * e
+        if done:
+            e[:] = 0.0
+    return V
+""",
+        "tests": [
+            {"call": "td_lambda(np.zeros(3), [(0, 0., 1, False), (1, 0., 2, False), (2, 1., 0, True)], 0.5, 1.0, 0.5)", "expect": "np.array([0.125, 0.25, 0.5])"},
+            {"call": "td_lambda(np.zeros(3), [(0, 1.0, 1, False), (1, 0.0, 2, False), (2, 5.0, 0, True), (0, 1.0, 1, False), (1, 0.0, 2, False)], 0.1, 0.9, 0.0)", "expect": "np.array([0.19, 0.045, 0.5])"},
+            {"call": "td_lambda(np.array([0.5, 0., -0.5, 1.0]), [(0, 1.0, 1, False), (1, -0.5, 0, False), (0, 1.0, 2, False), (2, 2.0, 1, False), (1, 0.0, 3, True), (3, 1.5, 2, False), (2, -1.0, 2, False), (2, 0.5, 0, True)], 0.1, 0.9, 0.8)",
+             "expect": "np.array([0.812797758543, 0.111374647628, -0.209384660855, 1.000940450266])", "tol": 1e-9, "hidden": True},
+            {"call": "td_lambda(np.zeros(3), [(0, 0., 1, True), (2, 1., 1, True)], 1.0, 1.0, 1.0)", "expect": "np.array([0., 0., 1.])", "hidden": True},
+            {"call": "td_lambda(np.zeros(2), [(0, 1.0, 0, False), (0, 1.0, 1, False), (1, 2.0, 0, True)], 0.5, 0.9, 1.0)", "expect": "np.array([2.685, 1.0])", "hidden": True},
+            {"call": "(lambda V0: [td_lambda(V0, [(0, 1.0, 1, False)], 0.5, 0.9, 0.7), V0])(np.zeros(2))", "expect": "[np.array([0.5, 0.]), np.zeros(2)]", "hidden": True},
+        ],
+        "answer": r"""The trace is the backward view of the $\lambda$-return: $e_t(x) = \sum_{k\le t,\,S_k=x}(\gamma\lambda)^{t-k}$ within the current episode, so each TD error is credited to every recently visited state, discounted by how long ago it was visited. $O(n_S)$ per step with a dense trace (sparse traces make it $O(\text{active states})$).
+
+Special cases: $\lambda=0$ updates only the current state (TD(0)). $\lambda=1$ with $\gamma=1$ spreads each error back to the start of the episode, which approximates every-visit Monte Carlo; with offline updates (accumulate, apply at episode end) TD(1) equals MC exactly, because the sum of discounted TD errors telescopes to $G_t - V(S_t)$ when $V$ is held fixed. For $0<\lambda<1$ the offline updates equal the forward-view $\lambda$-return update, weights $(1-\lambda)\lambda^{n-1}$ on the $n$-step returns. Online, the equivalence is approximate; true online TD($\lambda$) with dutch traces makes it exact.
+
+Pitfalls: not resetting traces at episode boundaries (credit leaks into the previous episode), bootstrapping through a terminal transition, and replacing traces ($e(s)=1$) when the spec says accumulating: they differ on revisits. GAE is the same $\gamma\lambda$-weighted sum of TD errors, computed backward over a finished rollout instead of online.""",
+        "source": "http://incompleteideas.net/book/RLbook2020.pdf",
+    },
+    {
+        "id": "rl-is-off-policy-eval",
+        "type": "code",
+        "track": "rl",
+        "concept": "Offline RL & imitation",
+        "title": "Off-policy evaluation: ordinary, weighted and per-decision importance sampling",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Logged episodes were generated by a behavior policy $b$. Estimate the value $v_\pi(s_0)$ of a target policy $\pi$ from them. Implement `is_estimates(episodes, pi, b, gamma=1.0)` returning a dict with three floats.
+
+- `episodes`: list of episodes, each a list of `(s, a, r)` steps. `pi`, `b`: arrays `(nS, nA)` of action probabilities; $b(a|s)>0$ for every logged action.
+- For episode $i$ of length $T_i$: $\rho^{(i)}_{0:t} = \prod_{k=0}^{t}\frac{\pi(a_k|s_k)}{b(a_k|s_k)}$, $G^{(i)} = \sum_t\gamma^t r_t$, and $\rho^{(i)} = \rho^{(i)}_{0:T_i-1}$.
+- `"ordinary"`: $\frac1n\sum_i \rho^{(i)}G^{(i)}$
+- `"weighted"`: $\sum_i\rho^{(i)}G^{(i)}\big/\sum_i\rho^{(i)}$, and `0.0` if $\sum_i\rho^{(i)} = 0$
+- `"per_decision"`: $\frac1n\sum_i\sum_t\gamma^t\rho^{(i)}_{0:t}\,r_t$ (each reward is weighted only by the ratios of the actions taken up to it)
+
+**Example** (one state, two actions, one-step episodes)
+```
+is_estimates([[(0, 0, 1.)], [(0, 0, 3.)], [(0, 1, 5.)]], np.array([[0.8, 0.2]]), np.array([[0.5, 0.5]]))
+-> {"ordinary": 2.8, "weighted": 2.3333, "per_decision": 2.8}
+```""",
+        "starter": "def is_estimates(episodes, pi, b, gamma=1.0):\n    import numpy as np\n    pass\n",
+        "solution": """def is_estimates(episodes, pi, b, gamma=1.0):
+    import numpy as np
+    pi = np.asarray(pi, dtype=float); b = np.asarray(b, dtype=float)
+    n = len(episodes)
+    rho_all = np.zeros(n); G_all = np.zeros(n); pd_all = np.zeros(n)
+    for i, ep in enumerate(episodes):
+        rho, G, pd, disc = 1.0, 0.0, 0.0, 1.0
+        for s, a, r in ep:
+            rho *= pi[s, a] / b[s, a]
+            G += disc * r
+            pd += disc * rho * r
+            disc *= gamma
+        rho_all[i], G_all[i], pd_all[i] = rho, G, pd
+    tot = rho_all.sum()
+    weighted = float((rho_all * G_all).sum() / tot) if tot > 0 else 0.0
+    return {"ordinary": float((rho_all * G_all).mean()), "weighted": weighted,
+            "per_decision": float(pd_all.mean())}
+""",
+        "tests": [
+            {"call": "is_estimates([[(0, 0, 1.)], [(0, 0, 3.)], [(0, 1, 5.)]], np.array([[0.8, 0.2]]), np.array([[0.5, 0.5]]))",
+             "expect": "{'ordinary': 2.8, 'weighted': 7/3, 'per_decision': 2.8}"},
+            {"call": "is_estimates([[(0, 0, 1.0), (1, 1, 2.0)], [(0, 1, 0.0), (1, 0, 4.0)]], np.array([[0.9, 0.1], [0.2, 0.8]]), np.full((2, 2), 0.5), 0.9)",
+             "expect": "{'ordinary': 4.176, 'weighted': 2.8216216216216212, 'per_decision': 3.636}"},
+            {"call": "is_estimates([[(0, 1, 1.0), (1, 1, 0.5), (0, 0, 2.0)], [(0, 0, -1.0), (1, 0, 3.0)], [(1, 1, 1.0)], [(0, 0, 0.0), (0, 0, 1.0), (1, 1, 1.0), (1, 1, -2.0)]], np.array([[0.7, 0.3], [0.1, 0.9]]), np.array([[0.4, 0.6], [0.5, 0.5]]), 0.95)",
+             "expect": "{'ordinary': 2.24508109375, 'weighted': 0.658019738047, 'per_decision': -1.07808140625}", "tol": 1e-9, "hidden": True},
+            {"call": "is_estimates([[(0, 1, 2.0), (0, 0, 1.0)], [(0, 0, 4.0)]], np.array([[0.3, 0.7]]), np.array([[0.3, 0.7]]), 0.5)",
+             "expect": "{'ordinary': 3.25, 'weighted': 3.25, 'per_decision': 3.25}", "hidden": True},
+            {"call": "is_estimates([[(0, 1, 3.0)], [(0, 1, 1.0)]], np.array([[1.0, 0.0]]), np.array([[0.5, 0.5]]))",
+             "expect": "{'ordinary': 0.0, 'weighted': 0.0, 'per_decision': 0.0}", "hidden": True},
+            {"call": "(lambda a: is_estimates([[(0, int(x), [1.0, 0.0, 3.0][int(x)])] for x in a], np.array([[0.2, 0.2, 0.6]]), np.array([[0.5, 0.3, 0.2]])))(np.random.choice(3, 20000, p=[0.5, 0.3, 0.2]))",
+             "check": "abs(out['ordinary'] - 2.0) < 0.1 and abs(out['weighted'] - 2.0) < 0.1", "hidden": True},
+        ],
+        "answer": r"""All three reweight trajectories by how much more (or less) likely $\pi$ was to produce them than $b$; the dynamics cancel in the ratio, so no model is needed.
+
+- **Ordinary IS** is unbiased (given coverage, $b>0$ wherever $\pi>0$) but its variance can be huge or infinite: the product of ratios grows multiplicatively with horizon. Sutton and Barto show an infinite-variance case where estimates never settle.
+- **Weighted IS** normalizes by $\sum\rho$: biased for finite $n$ (with one episode it returns that episode's return, the bias vanishes asymptotically), but bounded by the largest observed return and usually far lower variance. It is the default in practice.
+- **Per-decision IS** uses the fact that $r_t$ cannot depend on later actions, so ratios after $t$ (expectation 1) are dropped: still unbiased, lower variance than ordinary IS.
+
+Further steps: doubly robust OPE adds a model $\hat Q$ as a control variate; truncated or clipped ratios (Retrace, V-trace) trade bias for variance; the effective sample size $(\sum\rho)^2/\sum\rho^2$ diagnoses weight degeneracy. Pitfalls: inverting the ratio ($b/\pi$), forgetting the coverage requirement (if $\pi$ takes actions $b$ never takes, no reweighting can recover them), and multiplying probabilities in linear space for long LLM sequences: sum log-ratios instead. The PPO/GRPO ratio is the one-step version of the same correction.""",
+        "source": "http://incompleteideas.net/book/RLbook2020.pdf",
+    },
+    {
+        "id": "rl-lstd",
+        "type": "code",
+        "track": "rl",
+        "concept": "Value function approximation",
+        "title": "LSTD: the linear TD fixed point in closed form",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Linear value function $\hat v(s) = x(s)^\top w$. Given a batch of transitions, implement `lstd(X, rewards, X_next, dones, gamma, reg=0.0)` returning the weight vector `w` (shape `(d,)`) of least-squares TD:
+$$A = \sum_t x_t\big(x_t - \gamma(1-d_t)\,x_{t+1}\big)^\top + \texttt{reg}\cdot I,\qquad b = \sum_t r_t\,x_t,\qquad w = A^{-1}b.$$
+
+- `X`, `X_next`: `(n, d)` features of $s_t$ and $s_{t+1}$; `rewards`, `dones`: `(n,)`. With `dones[t] = 1` the next state is terminal and contributes no bootstrap.
+- Assume $A$ is invertible.
+
+**Example** (one-hot features, deterministic chain $s_0\to s_1\to s_2\to$ end, rewards 1, 0, 2)
+```
+I = np.eye(3)
+lstd(I, np.array([1., 0., 2.]), np.vstack([I[1], I[2], np.zeros(3)]), np.array([0, 0, 1.]), 0.9)
+-> [2.62, 1.8, 2.0]
+```""",
+        "setup": """def _ce_value(states, rewards, next_states, dones, nS, gamma):
+    # certainty-equivalence (maximum-likelihood model) value of the data, for tabular checks
+    cnt = np.zeros(nS); R = np.zeros(nS); P = np.zeros((nS, nS))
+    for s, r, s2, d in zip(states, rewards, next_states, dones):
+        cnt[s] += 1; R[s] += r
+        if not d:
+            P[s, s2] += 1
+    R = R / cnt; P = P / cnt[:, None]
+    return np.linalg.solve(np.eye(nS) - gamma * P, R)
+""",
+        "starter": "def lstd(X, rewards, X_next, dones, gamma, reg=0.0):\n    import numpy as np\n    pass\n",
+        "solution": """def lstd(X, rewards, X_next, dones, gamma, reg=0.0):
+    import numpy as np
+    X = np.asarray(X, dtype=float); Xn = np.asarray(X_next, dtype=float)
+    r = np.asarray(rewards, dtype=float); d = np.asarray(dones, dtype=float)
+    A = X.T @ (X - gamma * (1.0 - d)[:, None] * Xn) + reg * np.eye(X.shape[1])
+    b = X.T @ r
+    return np.linalg.solve(A, b)
+""",
+        "tests": [
+            {"call": "lstd(np.eye(3), np.array([1., 0., 2.]), np.vstack([np.eye(3)[1], np.eye(3)[2], np.zeros(3)]), np.array([0, 0, 1.]), 0.9)", "expect": "np.array([2.62, 1.8, 2.0])"},
+            {"call": "lstd(np.ones((3, 1)), np.array([1., 0., 2.]), np.ones((3, 1)), np.array([0, 0, 1.]), 0.9)", "expect": "np.array([2.5])"},
+            {"call": "lstd(np.array([[1., 0.5], [0.2, 1.], [1., 1.], [0., 1.], [0.5, 0.5]]), np.array([1., 0., -1., 2., 0.5]), np.array([[0.2, 1.], [1., 1.], [0., 1.], [0.5, 0.5], [0., 0.]]), np.array([0, 0, 0, 0, 1.]), 0.9)",
+             "expect": "np.array([0.161931635991, 2.084268582056])", "tol": 1e-9, "hidden": True},
+            {"call": "lstd(np.array([[1., 0.5], [0.2, 1.], [1., 1.], [0., 1.], [0.5, 0.5]]), np.array([1., 0., -1., 2., 0.5]), np.array([[0.2, 1.], [1., 1.], [0., 1.], [0.5, 0.5], [0., 0.]]), np.array([0, 0, 0, 0, 1.]), 0.9, reg=0.5)",
+             "expect": "np.array([0.118923857228, 1.299499102164])", "tol": 1e-9, "hidden": True},
+            {"call": "(lambda s, r, s2, d: (lstd(np.eye(4)[s], r, np.eye(4)[s2] * (1 - d)[:, None], d, 0.8), _ce_value(s, r, s2, d, 4, 0.8)))(np.array([0, 1, 2, 3, 0, 1, 2, 0, 3, 2]), np.array([1., 0., 2., -1., 0., 1., 0.5, 1., 0., 2.]), np.array([1, 2, 3, 0, 2, 0, 0, 1, 3, 1]), np.array([0, 0, 0, 1, 0, 0, 1, 0, 0, 0.]))",
+             "check": "np.allclose(out[0], out[1], atol=1e-9)", "hidden": True},
+            {"call": "(lambda X, Xn, r, d: (lambda w: X.T @ (r + 0.95 * (1 - d) * (Xn @ w) - X @ w))(lstd(X, r, Xn, d, 0.95)))(np.random.randn(40, 3), np.random.randn(40, 3), np.random.randn(40), (np.random.rand(40) < 0.2).astype(float))",
+             "check": "np.allclose(out, 0, atol=1e-8)", "hidden": True},
+        ],
+        "answer": r"""Semi-gradient TD with linear features converges (on-policy) to the **TD fixed point** where the expected update is zero: $\mathbb E[\delta_t x_t] = 0$, i.e. $b - Aw = 0$. LSTD solves that linear system directly from the batch instead of iterating: no step size, data-efficient, $O(d^2)$ per sample (or $O(d^2)$ with Sherman-Morrison for an online inverse) versus $O(d)$ for TD.
+
+Facts worth stating: (1) the fixed point minimizes the **projected** Bellman error $\|\Pi T^\pi\hat v - \hat v\|$, not the value error; its value error is at most $\frac{1}{1-\gamma}$ times the best achievable in the feature span (on-policy distribution). (2) With one-hot features it equals the value of the maximum-likelihood (certainty-equivalence) model of the data, which is what batch TD(0) converges to. (3) $A$ is not symmetric: TD is not the gradient of any objective, which is why off-policy linear TD can diverge (Baird) and why gradient-TD methods (GTD2, TDC) exist. (4) Ridge `reg` handles rank-deficient features. The neural analogue is fitted Q-iteration / DQN with a frozen target network: each phase solves a regression toward a fixed bootstrapped target.""",
+        "source": "http://incompleteideas.net/book/RLbook2020.pdf",
+    },
+    {
+        "id": "rl-sac-squashed-gaussian",
+        "type": "code",
+        "track": "rl",
+        "concept": "Continuous control",
+        "title": "Tanh-squashed Gaussian policy: sample and log-probability (SAC)",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""SAC's actor outputs a diagonal Gaussian over a pre-squash variable $u$ and acts with $a = \tanh(u)$ so actions lie in $(-1, 1)$. Implement `squashed_gaussian_logp(mu, log_std, u)` returning `(a, logp)`.
+
+- `mu`, `log_std`, `u`: float arrays of shape `(B, d)`. `a = tanh(u)` has shape `(B, d)`; `logp` has shape `(B,)`.
+- By change of variables,
+$$\log\pi(a\mid s) = \sum_{j=1}^{d}\Big[\log\mathcal N(u_j;\mu_j,\sigma_j) - \log\big(1-\tanh^2 u_j\big)\Big],\qquad \sigma_j = e^{\texttt{log\_std}_j}.$$
+- It must be finite for large $|u|$ (e.g. $u = 20$, where `1 - tanh(u)**2` underflows to 0 in float64). Use $\log(1-\tanh^2u) = 2\big(\log 2 - u - \mathrm{softplus}(-2u)\big)$ with a stable softplus.
+
+**Example**
+```
+squashed_gaussian_logp(np.zeros((1, 1)), np.zeros((1, 1)), np.zeros((1, 1)))   ->  (array([[0.]]), array([-0.91893853]))
+```""",
+        "starter": "def squashed_gaussian_logp(mu, log_std, u):\n    import numpy as np\n    pass\n",
+        "solution": """def squashed_gaussian_logp(mu, log_std, u):
+    import numpy as np
+    mu = np.asarray(mu, dtype=float); ls = np.asarray(log_std, dtype=float); u = np.asarray(u, dtype=float)
+    z = (u - mu) / np.exp(ls)
+    gauss = -0.5 * z ** 2 - ls - 0.5 * np.log(2.0 * np.pi)
+    softplus = np.logaddexp(0.0, -2.0 * u)            # log(1 + exp(-2u)), stable
+    log_jac = 2.0 * (np.log(2.0) - u - softplus)       # log(1 - tanh(u)^2)
+    return np.tanh(u), (gauss - log_jac).sum(axis=-1)
+""",
+        "tests": [
+            {"call": "squashed_gaussian_logp(np.zeros((1, 1)), np.zeros((1, 1)), np.zeros((1, 1)))", "expect": "(np.array([[0.]]), np.array([-0.918938533205]))", "tol": 1e-9},
+            {"call": "squashed_gaussian_logp(np.zeros((1, 2)), np.zeros((1, 2)), np.array([[0.5, -0.5]]))", "expect": "(np.array([[0.46211715726, -0.46211715726]]), np.array([-1.607419038576]))", "tol": 1e-9},
+            {"call": "squashed_gaussian_logp(np.array([[0.3, -1.0, 0.5], [0.0, 0.2, -0.4]]), np.array([[-0.5, 0.1, 0.0], [0.3, -1.0, 0.2]]), np.array([[1.2, -0.7, 0.1], [-2.0, 0.5, 1.5]]))[1]",
+             "expect": "np.array([-1.92266084448, -0.295759228688])", "tol": 1e-9, "hidden": True},
+            {"call": "squashed_gaussian_logp(np.array([[20.0]]), np.zeros((1, 1)), np.array([[20.0]]))[1]", "expect": "np.array([37.69476710567544])", "tol": 1e-8, "hidden": True},
+            {"call": "squashed_gaussian_logp(np.array([[-24.0]]), np.array([[0.5]]), np.array([[-25.0]]))[1]", "expect": "np.array([47.01082738508972])", "tol": 1e-8, "hidden": True},
+            {"call": "squashed_gaussian_logp(np.random.randn(6, 4), 0.3 * np.random.randn(6, 4), np.random.randn(6, 4))", "check": "out[0].shape == (6, 4) and out[1].shape == (6,) and np.all(np.abs(out[0]) < 1)", "hidden": True},
+        ],
+        "answer": r"""If $u\sim\mathcal N(\mu,\sigma^2)$ and $a=\tanh u$, then $p_A(a) = p_U(u)\,|da/du|^{-1}$ with $da/du = 1-\tanh^2u$, so the log-density subtracts $\sum_j\log(1-\tanh^2u_j)$. Forgetting the correction makes the entropy bonus wrong: the policy is rewarded for pushing $u$ to large values where the squashed density is actually concentrated near $\pm1$.
+
+Stability: $1-\tanh^2u = \mathrm{sech}^2u = 4e^{-2u}/(1+e^{-2u})^2$, so $\log(1-\tanh^2u) = 2(\log2 - u - \mathrm{softplus}(-2u))$, which is exact and finite for any $u$. The common hack $\log(1-a^2+10^{-6})$ caps the correction at about 13.8 nats and biases the entropy estimate for saturated actions. Compute from $u$, never from $a$ via `arctanh`, which blows up at $|a|\to1$.
+
+Context: SAC maximizes $\mathbb E[\sum_t r_t + \alpha\mathcal H(\pi(\cdot|s_t))]$. The critic target is $r+\gamma(1-d)\big(\min_j Q_{\bar\phi_j}(s',\tilde a') - \alpha\log\pi(\tilde a'|s')\big)$ with $\tilde a'$ sampled fresh from the current policy; the actor uses the reparameterized $u = \mu+\sigma\odot\xi$ and minimizes $\alpha\log\pi(\tilde a|s) - \min_jQ_{\phi_j}(s,\tilde a)$. Auto-tuning adjusts $\alpha$ so the policy entropy tracks a target, commonly $-\dim(\mathcal A)$.""",
+        "source": "https://spinningup.openai.com/en/latest/algorithms/sac.html",
+        "links": [
+            {"label": "Spinning Up: SAC", "url": "https://spinningup.openai.com/en/latest/algorithms/sac.html"},
+            {"label": "SAC (arXiv 1801.01290)", "url": "https://arxiv.org/abs/1801.01290"},
+        ],
+    },
+    {
+        "id": "rl-c51-projection",
+        "type": "code",
+        "track": "rl",
+        "concept": "Value function approximation",
+        "title": "Distributional RL: the C51 categorical projection",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""C51 represents a return distribution on fixed atoms $z_i = $ `np.linspace(v_min, v_max, N)` (spacing $\Delta z$). The Bellman target $r + \gamma(1-d)z_j$ moves atoms off the grid, so it must be projected back. Implement `c51_project(next_probs, rewards, dones, gamma, v_min, v_max)` returning the projected target distribution, shape `(B, N)`.
+
+- `next_probs`: `(B, N)`, probabilities $p_j$ of the next state's (greedy) action distribution. `rewards`, `dones`: `(B,)`.
+- For each atom $j$: $\hat T z_j = \mathrm{clip}(r + \gamma(1-d)z_j,\ v_{\min}, v_{\max})$, position $b_j = (\hat Tz_j - v_{\min})/\Delta z$. Split $p_j$ between the two neighbouring atoms $\lfloor b_j\rfloor$ and $\lceil b_j\rceil$ in proportion to closeness: $\lceil b_j\rceil - b_j$ to the lower one and $b_j - \lfloor b_j\rfloor$ to the upper one. If $b_j$ is an integer, all of $p_j$ goes to that atom.
+
+**Example** (atoms $[-2,-1,0,1,2]$, all mass on $z=1$, $r=0.5$, $\gamma=1$)
+```
+c51_project(np.array([[0, 0, 0, 1., 0]]), np.array([0.5]), np.array([0]), 1.0, -2., 2.)  ->  [[0, 0, 0, 0.5, 0.5]]
+```""",
+        "starter": "def c51_project(next_probs, rewards, dones, gamma, v_min, v_max):\n    import numpy as np\n    pass\n",
+        "solution": """def c51_project(next_probs, rewards, dones, gamma, v_min, v_max):
+    import numpy as np
+    P = np.asarray(next_probs, dtype=float)
+    r = np.asarray(rewards, dtype=float); d = np.asarray(dones, dtype=float)
+    B, N = P.shape
+    z = np.linspace(v_min, v_max, N)
+    dz = (v_max - v_min) / (N - 1)
+    Tz = np.clip(r[:, None] + gamma * (1.0 - d)[:, None] * z[None, :], v_min, v_max)
+    bpos = (Tz - v_min) / dz
+    lo = np.floor(bpos).astype(int)
+    hi = np.ceil(bpos).astype(int)
+    w_hi = bpos - lo
+    w_lo = 1.0 - w_hi                      # equals hi - bpos, and 1 when lo == hi
+    out = np.zeros((B, N))
+    rows = np.repeat(np.arange(B), N)
+    np.add.at(out, (rows, lo.ravel()), (P * w_lo).ravel())
+    np.add.at(out, (rows, hi.ravel()), (P * w_hi).ravel())
+    return out
+""",
+        "tests": [
+            {"call": "c51_project(np.array([[0, 0, 0, 1., 0]]), np.array([0.5]), np.array([0]), 1.0, -2., 2.)", "expect": "np.array([[0., 0., 0., 0.5, 0.5]])"},
+            {"call": "c51_project(np.array([[0.1, 0.2, 0.3, 0.2, 0.2]]), np.array([-0.25]), np.array([1]), 0.9, -2., 2.)", "expect": "np.array([[0., 0.25, 0.75, 0., 0.]])"},
+            {"call": "c51_project(np.full((1, 5), 0.2), np.array([1.0]), np.array([0]), 1.0, -2., 2.)", "expect": "np.array([[0., 0.2, 0.2, 0.2, 0.4]])", "hidden": True},
+            {"call": "c51_project(np.array([[0.05, 0.1, 0.15, 0.2, 0.25, 0.15, 0.1], [0.3, 0.0, 0.1, 0.2, 0.1, 0.0, 0.3]]), np.array([0.7, -1.3]), np.array([0, 0]), 0.8, -3., 3.)",
+             "expect": "np.array([[0., 0.035, 0.12, 0.205, 0.265, 0.23, 0.145], [0.31, 0.15, 0.19, 0.05, 0.27, 0.03, 0.]])", "tol": 1e-9, "hidden": True},
+            {"call": "c51_project(np.array([[0., 0., 0., 0., 1.0], [0.5, 0., 0., 0., 0.5]]), np.array([3.0, -0.6]), np.array([0, 0]), 0.9, -2., 2.)",
+             "expect": "np.array([[0., 0., 0., 0., 1.], [0.5, 0., 0., 0.4, 0.1]])", "tol": 1e-9, "hidden": True},
+            {"call": "(lambda P: (c51_project(P, np.array([0.3, -0.2, 0.0, 0.1]), np.array([0, 0, 1, 0]), 0.5, -10., 10.), P))(np.random.dirichlet(np.ones(51), size=4))",
+             "check": "np.allclose(out[0].sum(axis=1), 1) and np.allclose(out[0] @ np.linspace(-10, 10, 51), np.array([0.3, -0.2, 0.0, 0.1]) + 0.5 * np.array([1, 1, 0, 1]) * (out[1] @ np.linspace(-10, 10, 51)))", "hidden": True},
+        ],
+        "answer": r"""The split is linear interpolation onto the grid, equivalently a triangular "hat" kernel: atom $i$ receives $\sum_jp_j\max(0, 1-|\hat Tz_j - z_i|/\Delta z)$. It conserves mass, and when nothing is clipped it preserves the mean exactly, so the expected value of the projected target is the usual scalar Bellman target. That is the sense in which C51 generalizes DQN. The loss is the cross-entropy between this projected target and the predicted distribution. The heuristic projection turns out to be the orthogonal projection onto the fixed support under the Cramér distance (Rowland et al. 2018).
+
+The classic bug: computing weights as `hi - b` and `b - lo` and dropping mass when $b_j$ lands exactly on an atom (both are 0). Others: no clipping (indices out of range, tails lost), applying $\gamma$ to terminal transitions, and taking $p$ from the wrong place: it should be the target network's distribution for the greedy next action $a^* = \arg\max_a\sum_i z_ip_i(s',a)$.
+
+Why it helps: the mean-only Bellman backup throws away information; learning the full return distribution gives richer gradient signal and auxiliary-task-like representation learning (it was one of the most important components in Rainbow's ablations). QR-DQN instead fixes probabilities and learns atom locations (quantiles) with a quantile-Huber loss, which avoids choosing $[v_{\min}, v_{\max}]$; IQN samples quantile levels. Distributional critics also enable risk-sensitive policies (CVaR).""",
+        "source": "https://spinningup.openai.com/en/latest/spinningup/keypapers.html",
+        "links": [{"label": "C51 (arXiv 1707.06887)", "url": "https://arxiv.org/abs/1707.06887"}],
     },
     # ------------------------------------------------------------------ recall / math / intuition
     {
@@ -811,7 +1049,7 @@ Multi-step off-policy returns need importance weights $\prod_k\pi(a_k|s_k)/\mu(a
         "id": "rl-double-q",
         "type": "recall",
         "track": "rl",
-        "concept": "Value-based deep RL",
+        "concept": "Value function approximation",
         "title": "Maximization bias and Double Q-learning",
         "difficulty": "medium",
         "priority": 3,
@@ -834,7 +1072,7 @@ TD3 (continuous control) uses clipped double Q, $\min(Q_1,Q_2)$, a deliberate un
         "id": "rl-dqn-stabilizers",
         "type": "recall",
         "track": "rl",
-        "concept": "Value-based deep RL",
+        "concept": "Value function approximation",
         "title": "DQN: experience replay, target networks, deadly triad",
         "difficulty": "medium",
         "priority": 2,
@@ -1036,7 +1274,7 @@ LLM RL explores through sampling temperature, many rollouts per prompt, entropy 
         "id": "rl-alphazero-muzero",
         "type": "recall",
         "track": "rl",
-        "concept": "MCTS & planning",
+        "concept": "Planning & model-based RL",
         "title": "AlphaZero and MuZero: search with learned priors and values",
         "difficulty": "medium",
         "priority": 2,
@@ -1061,7 +1299,7 @@ where $z$ is the final self-play game outcome. The loop is self-play, then fit $
         "id": "rl-offline-cql",
         "type": "intuition",
         "track": "rl",
-        "concept": "Offline RL & reward design",
+        "concept": "Offline RL & imitation",
         "title": "Offline RL: why Q-learning breaks, and conservative Q",
         "difficulty": "hard",
         "priority": 2,
@@ -1086,7 +1324,7 @@ LLM analogue: offline preference optimization on a fixed dataset, and reward mod
         "id": "rl-potential-shaping",
         "type": "math",
         "track": "rl",
-        "concept": "Offline RL & reward design",
+        "concept": "Reward design",
         "title": "Potential-based reward shaping preserves optimal policies",
         "difficulty": "medium",
         "priority": 2,
@@ -1110,7 +1348,7 @@ LLM RLVR link: format, length, and partial-credit bonuses are not potential-base
         "id": "rl-sparse-reward-curriculum",
         "type": "intuition",
         "track": "rl",
-        "concept": "Offline RL & reward design",
+        "concept": "Reward design",
         "title": "Learning from near-zero success rates",
         "difficulty": "medium",
         "priority": 2,
@@ -1132,6 +1370,126 @@ The verifier is the asset: make it cheap, exact, and hard to game, and spend com
             "warm start via SFT/demonstrations or distillation to make p > 0",
             "more samples per prompt + keep informative groups / expert iteration; HER and exploration bonuses",
         ],
+    },
+    {
+        "id": "rl-model-based-rl",
+        "type": "recall",
+        "track": "rl",
+        "concept": "Planning & model-based RL",
+        "title": "Model-based RL: Dyna, MBPO, PETS, Dreamer and compounding error",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Model-based vs model-free RL: what does learning a dynamics model buy you? How do Dyna, MBPO, PETS-style MPC and latent world models (Dreamer, MuZero) use the model, and which failure modes (compounding error, model exploitation) shaped these designs?""",
+        "answer": r"""Model-free methods fit $\pi$ or $Q$ directly from real transitions. Model-based methods also fit $\hat p(s'\mid s,a)$ and $\hat r$, then plan with them or generate extra data. The payoff is sample efficiency: a model is trained by supervised learning on every transition and can be queried as often as you like. The cost is model bias.
+
+- **Dyna** (Sutton): after each real step, do $n$ extra Q-learning updates on transitions sampled from the learned model. Planning and learning use the same update; only the data source differs.
+- **Compounding error**: a $k$-step rollout feeds its own predictions back in, so errors grow with $k$ and push the rollout into states the model never saw. **MBPO** therefore uses short rollouts (a few steps) branched from real replay states and trains SAC on the mix, with a bound that trades model error against rollout length.
+- **Model exploitation**: a planner or policy optimized against the model finds the actions where the model is optimistically wrong, like an adversarial example. **PETS** uses an ensemble of probabilistic networks (aleatoric noise from the Gaussian outputs, epistemic uncertainty from ensemble disagreement), samples trajectories through random members, and replans every step with CEM-based MPC, so errors are corrected by feedback. Offline variants (MOPO) subtract an uncertainty penalty from the reward.
+- **Latent world models**: Dreamer learns a recurrent latent model from pixels and trains an actor-critic entirely in imagination, backpropagating value gradients through the learned dynamics. MuZero learns a value-equivalent model trained only to predict rewards, values and policies, with no reconstruction, and plans with MCTS.
+
+Model-based tends to win when real data is expensive (robots) or planning matters; model-free tends to win on asymptotic performance when dynamics are hard to model and simulation is cheap.""",
+        "key_points": [
+            "model-based learns dynamics/reward and plans or generates synthetic data; main benefit is sample efficiency, main cost is model bias",
+            "Dyna: interleave real updates with extra planning updates on model-sampled transitions",
+            "compounding error grows with rollout length; MBPO uses short rollouts branched from real states",
+            "model exploitation: optimizing against the model finds its optimistic errors; ensembles/uncertainty (PETS) and MPC replanning mitigate it",
+            "latent world models: Dreamer trains actor-critic in imagination; MuZero's value-equivalent model has no reconstruction loss",
+        ],
+        "source": "https://spinningup.openai.com/en/latest/spinningup/keypapers.html",
+        "links": [
+            {"label": "MBPO (arXiv 1906.08253)", "url": "https://arxiv.org/abs/1906.08253"},
+            {"label": "PETS (arXiv 1805.12114)", "url": "https://arxiv.org/abs/1805.12114"},
+        ],
+    },
+    {
+        "id": "rl-continuous-control",
+        "type": "recall",
+        "track": "rl",
+        "concept": "Continuous control",
+        "title": "Continuous actions: deterministic policy gradient, DDPG, TD3, SAC",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Why can't you run DQN directly with continuous actions? State the deterministic policy gradient and explain DDPG, then say what TD3 and SAC each change and why.""",
+        "answer": r"""DQN needs $\max_a Q(s,a)$ both for its target and for acting. With continuous $a$ that is an inner optimization at every step. Options: discretize (exponential in action dimension), sample-and-maximize with CEM (QT-Opt), or learn an actor $\mu_\theta(s)\approx\arg\max_aQ(s,a)$.
+
+**Deterministic policy gradient** (Silver et al. 2014): $\nabla_\theta J = \mathbb E_{s}\big[\nabla_\theta\mu_\theta(s)\,\nabla_aQ(s,a)\big|_{a=\mu_\theta(s)}\big]$. The actor climbs the critic's action-gradient by the chain rule. There is no integral over actions, so it needs no likelihood-ratio term and no importance weights, which makes it naturally off-policy.
+
+**DDPG** = DPG plus DQN machinery: replay buffer, Polyak-averaged target actor and critic, exploration noise added to actions. It is brittle because the actor actively searches for the critic's overestimated actions.
+
+**TD3** targets that failure: (1) clipped double Q, using the min of two target critics; (2) delayed actor and target updates (e.g. every 2 critic steps) so the critic settles first; (3) target policy smoothing, adding clipped noise to the target action so $Q$ is fitted as a smooth function of $a$ and sharp spurious peaks are not exploited.
+
+**SAC** switches to a stochastic tanh-Gaussian actor under a maximum-entropy objective: soft Bellman targets with $-\alpha\log\pi$, the min of two critics, next actions drawn from the current policy (no target actor), reparameterized actor gradients, and automatic tuning of $\alpha$ toward a target entropy. Entropy provides exploration and makes it robust across seeds.
+
+All three reuse data from replay, so they are far more sample-efficient than on-policy PPO; PPO remains common when massively parallel simulation makes samples cheap.""",
+        "key_points": [
+            "continuous actions make max_a Q an inner optimization; learn an actor approximating argmax_a Q",
+            "DPG: grad J = E_s[grad_theta mu(s) * grad_a Q(s,a) at a = mu(s)], off-policy with no importance ratios",
+            "DDPG = DPG + replay + target networks + action noise; the actor exploits critic overestimation",
+            "TD3: clipped double Q, delayed actor/target updates, target policy smoothing noise",
+            "SAC: max-entropy stochastic tanh-Gaussian actor, reparameterization, min of two critics, auto-tuned alpha",
+        ],
+        "source": "https://spinningup.openai.com/en/latest/algorithms/sac.html",
+        "links": [
+            {"label": "DDPG (arXiv 1509.02971)", "url": "https://arxiv.org/abs/1509.02971"},
+            {"label": "TD3 (arXiv 1802.09477)", "url": "https://arxiv.org/abs/1802.09477"},
+        ],
+    },
+    {
+        "id": "rl-reward-transformations",
+        "type": "recall",
+        "track": "rl",
+        "concept": "Reward design",
+        "title": "Which reward and discount changes preserve the optimal policy?",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Which of these leave the optimal policy unchanged: scaling every reward by $k>0$, adding a constant $c$ to every reward (in a continuing task and in an episodic task), changing $\gamma$? For each change that can flip the optimum, give a concrete example, and connect the constant-shift case to potential-based shaping.""",
+        "answer": r"""**Scaling by $k>0$**: every return scales by $k$, so the ranking of policies and the optimal policy are unchanged. Learning dynamics do change: gradient and value-loss scale, and in entropy-regularized RL the reward scale is relative to $\alpha$, so the optimal *soft* policy changes.
+
+**Constant shift, continuing task, $\gamma<1$**: every return gains $\sum_t\gamma^tc = c/(1-\gamma)$, so $V^\pi$ and $Q^\pi$ shift uniformly and the optimal policy is unchanged. This is potential-based shaping with the constant potential $\Phi = -c/(1-\gamma)$: $\gamma\Phi-\Phi = c$.
+
+**Constant shift, episodic task**: the return gains $c$ times the episode length (discounted: $c(1-\gamma^T)/(1-\gamma)$), which depends on the policy. Positive $c$ rewards prolonging episodes (a maze agent paid per step never exits; locomotion "alive bonuses" deliberately exploit this). Negative $c$ rewards ending fast, even by crashing if crashing terminates. In shaping terms, the constant potential violates the requirement $\Phi(\text{terminal}) = 0$.
+
+**Changing $\gamma$**: the discount is part of the task, not only an algorithm knob. Example: from state X, action L pays $1,0,1,0,\dots$ and R pays $0,2,0,2,\dots$; $V_L = 1/(1-\gamma^2)$ and $V_R = 2\gamma/(1-\gamma^2)$, so R is optimal iff $\gamma>0.5$. The effective horizon is about $1/(1-\gamma)$. A finite horizon $H$ makes the optimal policy non-stationary (it depends on steps left), which no stationary discounted policy can always match. Training with a smaller $\gamma$ than the true objective (as GAE does for variance) is a deliberate bias.
+
+Only potential-based shaping, $F=\gamma\Phi(s')-\Phi(s)$ with $\Phi(\text{terminal})=0$, is guaranteed to preserve optimal policies for all dynamics (Ng, Harada and Russell 1999).""",
+        "key_points": [
+            "scaling rewards by k > 0 preserves the optimal policy (but changes learning dynamics and entropy-regularized trade-offs)",
+            "constant shift in a continuing discounted task adds c/(1-gamma) to every value: policy unchanged; it equals shaping with a constant potential",
+            "constant shift in an episodic task adds an amount that depends on episode length: positive c prolongs episodes, negative c rushes termination",
+            "gamma is part of the task: e.g. 1,0,1,0 vs 0,2,0,2 flips at gamma = 0.5; finite-horizon optima are non-stationary",
+            "only potential-based shaping with Phi(terminal) = 0 is guaranteed to preserve optimal policies",
+        ],
+        "source": "http://incompleteideas.net/book/RLbook2020.pdf",
+    },
+    {
+        "id": "rl-imitation-dagger",
+        "type": "math",
+        "track": "rl",
+        "concept": "Offline RL & imitation",
+        "title": "Behavior cloning's T^2 compounding error and DAgger",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""Behavior cloning (BC) trains $\pi$ by supervised learning on expert states and reaches mistake probability at most $\epsilon$ per step **on the expert's state distribution**. Over a horizon $T$, show that the expected number of mistakes under $\pi$ can grow like $\epsilon T^2$, explain the cause, and explain how DAgger changes the training data to get growth linear in $T$. What is the analogue for LLMs trained with teacher forcing?""",
+        "answer": r"""Cost $c_t = \mathbb 1[\pi(s_t)\ne\pi^*(s_t)]$, and $\mathbb E_{s\sim p^*_t}[c_t]\le\epsilon$ for the expert's state distribution $p^*_t$ at each step.
+
+**Bound.** With probability at least $(1-\epsilon)^t$ the learner has made no mistake before step $t$ and is therefore on the expert's distribution. So $p^\pi_t = (1-\epsilon)^t p^*_t + \big(1-(1-\epsilon)^t\big)q_t$ for some other distribution $q_t$, and
+$$\|p^\pi_t - p^*_t\|_1 \le 2\big(1-(1-\epsilon)^t\big)\le 2\epsilon t.$$
+Since $c_t\in[0,1]$: $\mathbb E_{p^\pi_t}[c_t]\le\mathbb E_{p^*_t}[c_t] + \|p^\pi_t - p^*_t\|_1\le\epsilon+2\epsilon t$. Summing over $t\le T$ gives $O(\epsilon T^2)$. This is tight (Ross and Bagnell 2010): on a "tightrope", one slip leads to states never seen in training, where the learner can keep failing.
+
+**Cause**: covariate shift. Training inputs come from $p^*$, test inputs from $p^\pi$, and the learner's own mistakes generate its future inputs, so the i.i.d. assumption behind the $\epsilon$ guarantee fails.
+
+**DAgger** (Ross, Gordon, Bagnell 2011): roll out the current learner (optionally mixed with the expert), ask the expert to label the states the learner visited, aggregate all labeled data, retrain, and repeat. The training distribution becomes the learner's own. By a reduction to no-regret online learning, some policy in the sequence has cost at most $J(\pi^*) + uT\epsilon_N + O(1)$, where $u$ bounds how much one deviation can increase the expert's cost-to-go: linear in $T$. The price is an expert that can be queried interactively.
+
+**LLMs**: teacher forcing is BC on expert prefixes, and exposure bias is this covariate shift. On-policy distillation (student samples, teacher scores its tokens) and RL fine-tuning are the DAgger-like fixes.""",
+        "key_points": [
+            "BC trains on the expert's state distribution but runs on its own: covariate shift",
+            "P(no mistake before t) >= (1-eps)^t, so ||p_pi(s_t) - p*(s_t)||_1 <= 2 eps t",
+            "per-step error <= eps + 2 eps t, summed over T steps gives O(eps T^2); tight (tightrope example)",
+            "DAgger: roll out the learner, have the expert label visited states, aggregate and retrain: O(eps T) via no-regret reduction, needs an interactive expert",
+            "LLM analogue: teacher forcing = BC with exposure bias; on-policy distillation / RL fine-tuning is the DAgger-like fix",
+        ],
+        "source": "https://rail.eecs.berkeley.edu/deeprlcourse/",
+        "links": [{"label": "DAgger (arXiv 1011.0686)", "url": "https://arxiv.org/abs/1011.0686"}],
     },
     # ------------------------------------------------------------------ puzzles
     {
@@ -1166,7 +1524,7 @@ The verifier is the asset: make it cheap, exact, and hard to game, and spend com
         "id": "rl-puzzle-max-bias",
         "type": "puzzle",
         "track": "rl",
-        "concept": "Value-based deep RL",
+        "concept": "Value function approximation",
         "title": "Size of the maximization bias",
         "difficulty": "medium",
         "priority": 2,
@@ -1175,5 +1533,57 @@ The verifier is the asset: make it cheap, exact, and hard to game, and spend com
         "accept": ["1/sqrt(pi)", "0.564", "0.56419", "1/√π"],
         "answer_tol": 1e-3,
         "answer": r"""$\max(X,Y)=\frac{X+Y}{2}+\frac{|X-Y|}{2}$. $X-Y\sim\mathcal N(0,2)$ and $\mathbb E|Z|=\sigma\sqrt{2/\pi}$, so $\mathbb E|X-Y|=\sqrt2\sqrt{2/\pi}=2/\sqrt\pi$. Hence $\mathbb E[\max]=1/\sqrt\pi\approx0.5642$, although the true max is 0. That is the upward bias Q-learning bakes into every bootstrapped target. It grows with the number of actions (about $\sqrt{2\ln n}$ for $n$ actions) and is what Double Q-learning removes.""",
+    },
+    {
+        "id": "rl-batch-td-vs-mc",
+        "type": "puzzle",
+        "track": "rl",
+        "concept": "TD learning",
+        "title": "Batch TD(0) vs batch Monte Carlo on the same data",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""An unknown Markov reward process has non-terminal states A and B, $\gamma = 1$. You observe 10 episodes:
+- 2 episodes: A $\xrightarrow{r=1}$ B $\xrightarrow{r=0}$ end
+- 6 episodes: B $\xrightarrow{r=1}$ end
+- 2 episodes: B $\xrightarrow{r=0}$ end
+
+You sweep this fixed batch repeatedly with a small step size until the estimates converge (batch updating). What value does **batch TD(0)** assign to A?""",
+        "final_answer": "1.6",
+        "accept": ["8/5", "1.60"],
+        "answer_tol": 1e-6,
+        "answer": r"""B is visited 10 times (twice inside the A episodes, with return 0 from B, and 8 times as a start). Total return from B is 6, so both methods give $V(B) = 0.6$.
+
+**Batch TD(0)** converges to the value of the maximum-likelihood Markov model of the data (certainty equivalence): A always goes to B with reward 1, so $V(A) = 1 + V(B) = 1.6$.
+
+**Batch Monte Carlo** averages the returns actually observed from A, both equal to $1 + 0$, so $V(A) = 1.0$. MC minimizes squared error on the training returns; TD uses the Markov assumption to pool the 8 other episodes through B, so A's estimate benefits from all the evidence about B. If the process really is Markov, TD's answer generalizes better; if B's observation hides state (partial observability), MC's answer is the safer one. This is the same fixed point LSTD computes with one-hot features.""",
+        "source": "http://incompleteideas.net/book/RLbook2020.pdf",
+    },
+    {
+        "id": "rl-short-corridor-stochastic",
+        "type": "puzzle",
+        "track": "rl",
+        "concept": "Policy gradients",
+        "title": "When the optimal policy must be stochastic (aliased corridor)",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""A corridor has non-terminal states S1, S2, S3 and a goal G. Reward is $-1$ per step, $\gamma=1$, and episodes start in S1. Actions are left and right.
+- S1: left stays in S1, right moves to S2.
+- S2: the actions are swapped: right moves to S1, left moves to S3.
+- S3: right reaches G, left moves to S2.
+
+The agent sees the same observation in every state, so its policy is a single probability $p$ of choosing right. Which $p$ maximizes the expected return from S1? Give 4 decimals.""",
+        "final_answer": "0.5858",
+        "accept": ["2-sqrt(2)", "2 - sqrt(2)", "0.586", "0.58579"],
+        "answer_tol": 1e-3,
+        "answer": r"""Bellman equations with $q = 1-p$:
+$V_1 = -1 + pV_2 + qV_1$, $\;V_2 = -1 + pV_1 + qV_3$, $\;V_3 = -1 + qV_2$.
+The first gives $V_1 = V_2 - 1/p$; substituting the others gives $V_2 = -(2+q)/(pq)$, so
+$$J(p) = V_1 = -\frac{2(2-p)}{p(1-p)}.$$
+Setting $dJ/dp = 0$ gives $p^2 - 4p + 2 = 0$, so $p^* = 2-\sqrt2\approx0.5858$, with $J = -(6+4\sqrt2)\approx-11.66$.
+
+Both deterministic policies are infinitely bad: always-right bounces between S1 and S2 forever, always-left never leaves S1. An $\epsilon$-greedy policy derived from action values can only be "mostly right" or "mostly left", both far worse than the optimum.
+
+The lesson: with state aliasing (partial observability, or features that cannot tell states apart) the best policy within the class can be stochastic. Policy-gradient methods optimize $p$ directly and can find it; greedy action-value methods cannot represent it. The same holds in games, where mixed strategies are optimal.""",
+        "source": "http://incompleteideas.net/book/RLbook2020.pdf",
     },
 ]

@@ -1,6 +1,7 @@
 # Classical ML track for Forward Pass. See CONTENT_SPEC.md.
-# Concepts: Linear models, Regularization, Generalization, Kernels & SVMs, Trees & ensembles,
-# Clustering & EM, PCA, Nearest neighbors & Bayes, Metrics & calibration, Validation & data.
+# Concepts: Linear models, Regularization, Generalization, Kernels & SVMs, Decision trees,
+# Ensembles & boosting, Clustering & latent variables, Dimensionality reduction, Nearest neighbors & Bayes,
+# Metrics & calibration, Validation & data, Features & imperfect data.
 
 ITEMS = [
     # ------------------------------------------------------------------ Linear models (code)
@@ -472,12 +473,12 @@ _NXtr[_Nytr == 2] -= 1.0
 - With equal variances the prior shifts the boundary: for classes with means 1 and 11 (variance 1) the log-likelihood gap is $60-10x$, so a 2:1 prior for the right class moves the boundary from 6 to $6-\ln 2/10\approx5.93$.
 - Per-class variances give quadratic boundaries; with a shared variance the log-odds are linear (a diagonal LDA). NB's probabilities are badly calibrated when features are correlated (evidence is double counted), even when its argmax is fine.""",
     },
-    # ------------------------------------------------------------------ Clustering & EM (code)
+    # ------------------------------------------------------------------ Clustering & latent variables (code)
     {
         "id": "ml-kmeans-lloyd",
         "type": "code",
         "track": "ml",
-        "concept": "Clustering & EM",
+        "concept": "Clustering & latent variables",
         "title": "k-means (Lloyd) from given centroids",
         "difficulty": "medium",
         "priority": 3,
@@ -530,7 +531,7 @@ kmeans(np.array([[0.],[1.],[10.],[11.]]), np.array([[0.],[1.]]), 1)
         "id": "ml-gmm-em-step",
         "type": "code",
         "track": "ml",
-        "concept": "Clustering & EM",
+        "concept": "Clustering & latent variables",
         "title": "One EM step for a 1-D Gaussian mixture",
         "difficulty": "medium",
         "priority": 3,
@@ -581,12 +582,109 @@ _Gx = np.concatenate([_rs.randn(40) * 0.7 - 2.0, _rs.randn(60) * 1.2 + 1.5])
 - Degeneracy: if a component collapses onto one point, $\sigma_k^2\to0$ and the likelihood $\to\infty$. Real implementations add a variance floor or a prior (MAP-EM) and use several restarts (often k-means init).
 - Cost $O(nK)$ per step; in $d$ dims, $O(nKd^2)$ plus covariance factorizations.""",
     },
-    # ------------------------------------------------------------------ PCA (code)
+    {
+        "id": "ml-hmm-viterbi",
+        "type": "code",
+        "track": "ml",
+        "concept": "Clustering & latent variables",
+        "title": "HMM: Viterbi path and forward log-likelihood",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A discrete hidden Markov model has $K$ states and $M$ symbols: initial distribution $\pi$, transitions $A_{ij}=P(z_{t+1}=j\mid z_t=i)$ and emissions $B_{ik}=P(o_t=k\mid z_t=i)$, all strictly positive.
+
+Implement `hmm_decode(log_pi, log_A, log_B, obs)` returning `(path, path_logp, loglik)`:
+
+- `log_pi` `(K,)`, `log_A` `(K, K)`, `log_B` `(K, M)` are natural logs; `obs` is a list of $T\ge1$ ints in `0..M-1`.
+- `path`: the most likely state sequence $\arg\max_z p(z, o)$ as a list of $T$ ints (Viterbi). You may assume it is unique.
+- `path_logp`: $\log p(\text{path}, o)$ as a float.
+- `loglik`: $\log p(o) = \log\sum_z p(z, o)$ as a float (forward algorithm).
+- Work in log space: sequences can be thousands of steps long. Cost $O(TK^2)$.
+
+**Example** (greedy per-step decoding would start in state 0, but the best path is 1,1)
+```
+hmm_decode(np.log([.5,.5]), np.log([[.9,.1],[.2,.8]]), np.log([[.8,.2],[.3,.7]]), [0, 1])
+  ->  ([1, 1], log 0.084, log 0.19)
+```""",
+        "starter": "def hmm_decode(log_pi, log_A, log_B, obs):\n    import numpy as np\n    pass\n",
+        "solution": """def hmm_decode(log_pi, log_A, log_B, obs):
+    import numpy as np
+    log_pi = np.asarray(log_pi, dtype=float)
+    log_A = np.asarray(log_A, dtype=float)
+    log_B = np.asarray(log_B, dtype=float)
+    obs = [int(o) for o in obs]
+    T, K = len(obs), len(log_pi)
+    delta = log_pi + log_B[:, obs[0]]
+    alpha = delta.copy()
+    back = np.zeros((T, K), dtype=int)
+    for t in range(1, T):
+        s = delta[:, None] + log_A
+        back[t] = np.argmax(s, axis=0)
+        delta = s[back[t], np.arange(K)] + log_B[:, obs[t]]
+        a = alpha[:, None] + log_A
+        m = a.max(axis=0)
+        alpha = m + np.log(np.exp(a - m).sum(axis=0)) + log_B[:, obs[t]]
+    last = int(np.argmax(delta))
+    path = [last]
+    for t in range(T - 1, 0, -1):
+        path.append(int(back[t, path[-1]]))
+    path.reverse()
+    m = alpha.max()
+    return path, float(delta[last]), float(m + np.log(np.exp(alpha - m).sum()))
+""",
+        "setup": """def _hmm_brute(pi, A, B, obs):
+    K = len(pi)
+    best, bp, tot = -1.0, None, 0.0
+    for z in itertools.product(range(K), repeat=len(obs)):
+        p = pi[z[0]] * B[z[0], obs[0]]
+        for t in range(1, len(obs)):
+            p *= A[z[t - 1], z[t]] * B[z[t], obs[t]]
+        tot += p
+        if p > best:
+            best, bp = p, list(z)
+    return bp, math.log(best), math.log(tot)
+
+def _path_logp(lpi, lA, lB, obs, z):
+    s = lpi[z[0]] + lB[z[0], obs[0]]
+    for t in range(1, len(obs)):
+        s += lA[z[t - 1], z[t]] + lB[z[t], obs[t]]
+    return float(s)
+
+_rs = np.random.RandomState(41)
+_Hpi = _rs.dirichlet(np.ones(3))
+_HA = _rs.dirichlet(np.ones(3), size=3)
+_HB = _rs.dirichlet(np.ones(4), size=3)
+_Hobs = [int(o) for o in _rs.randint(0, 4, 7)]
+_Hpi2 = np.array([0.7, 0.2, 0.1])
+_HA2 = np.array([[0.6, 0.3, 0.1], [0.05, 0.15, 0.8], [0.5, 0.05, 0.45]])
+_HB2 = np.array([[0.7, 0.3], [0.4, 0.6], [0.1, 0.9]])
+_Hobs2 = [0, 1, 1, 0, 1, 1]
+_Lobs = [int(o) for o in _rs.randint(0, 4, 600)]
+""",
+        "tests": [
+            {"call": "hmm_decode(np.log([.5,.5]), np.log([[.9,.1],[.2,.8]]), np.log([[.8,.2],[.3,.7]]), [0, 1])", "expect": "([1, 1], math.log(0.084), math.log(0.19))"},
+            {"call": "hmm_decode(np.log([.6,.4]), np.log([[.5,.5],[.5,.5]]), np.log([[.1,.9],[.8,.2]]), [0])", "expect": "([1], math.log(0.32), math.log(0.38))"},
+            {"call": "hmm_decode(np.log(_Hpi), np.log(_HA), np.log(_HB), _Hobs)", "check": "(lambda b: list(out[0]) == b[0] and abs(out[1] - b[1]) < 1e-9 and abs(out[2] - b[2]) < 1e-9)(_hmm_brute(_Hpi, _HA, _HB, _Hobs))", "hidden": True},
+            {"call": "hmm_decode(np.log(_Hpi2), np.log(_HA2), np.log(_HB2), _Hobs2)", "check": "(lambda b: list(out[0]) == b[0] and abs(out[1] - b[1]) < 1e-9 and abs(out[2] - b[2]) < 1e-9)(_hmm_brute(_Hpi2, _HA2, _HB2, _Hobs2))", "hidden": True},
+            {"call": "hmm_decode(np.log(_Hpi), np.log(_HA), np.log(_HB), _Lobs)", "check": "len(out[0]) == 600 and math.isfinite(out[1]) and math.isfinite(out[2]) and out[1] < out[2] < 0 and abs(out[1] - _path_logp(np.log(_Hpi), np.log(_HA), np.log(_HB), _Lobs, out[0])) < 1e-6", "hidden": True},
+        ],
+        "answer": r"""Both algorithms are the same dynamic program over the trellis; Viterbi uses max where the forward algorithm uses sum.
+
+- Forward: $\alpha_1(j)=\pi_jB_{j,o_1}$, $\alpha_{t+1}(j) = B_{j,o_{t+1}}\sum_i\alpha_t(i)A_{ij}$, $p(o)=\sum_j\alpha_T(j)$. In logs the sum is a log-sum-exp.
+- Viterbi: $\delta_{t+1}(j)=\log B_{j,o_{t+1}}+\max_i[\delta_t(i)+\log A_{ij}]$, store the argmax $i$ as a backpointer, then trace back from $\arg\max_j\delta_T(j)$.
+- Cost $O(TK^2)$ time instead of $K^T$ paths; $O(TK)$ memory for backpointers. Probabilities underflow after a few hundred steps, so stay in log space (or rescale $\alpha$ each step, which also yields $\log p(o)$ as the sum of log scale factors).
+- Viterbi (best joint path) differs from posterior (max-marginal) decoding, which takes $\arg\max_j p(z_t=j\mid o)$ from forward-backward. In the example the marginals pick states $(0, 1)$, a path with probability only $0.028$, while Viterbi picks $(1,1)$ with $0.084$. Max-marginal paths can even be impossible when some $A_{ij}=0$.
+- Training: Baum–Welch is EM. The E-step runs forward-backward to get state and transition posteriors, the M-step renormalizes expected counts. The same trellis DP appears in CTC, CRFs and speech decoding.
+- Pitfalls: indexing $A$ as to-from instead of from-to, or using max in the forward pass.""",
+        "hints": ["delta_t(j) = best log-prob of any path ending in state j at time t.", "Replace max by log-sum-exp to get the forward algorithm."],
+        "source": "https://web.stanford.edu/~jurafsky/slp3/A.pdf",
+        "links": [{"label": "Jurafsky & Martin, SLP3 Appendix A: HMMs", "url": "https://web.stanford.edu/~jurafsky/slp3/A.pdf"}],
+    },
+    # ------------------------------------------------------------------ Dimensionality reduction (code)
     {
         "id": "ml-pca-svd",
         "type": "code",
         "track": "ml",
-        "concept": "PCA",
+        "concept": "Dimensionality reduction",
         "title": "PCA via SVD with a sign convention",
         "difficulty": "medium",
         "priority": 3,
@@ -636,12 +734,12 @@ _PX = _rs.randn(50, 5) @ _rs.randn(5, 5) + np.array([1., -2., 3., 0., 5.])
 - Cost $O(nd\min(n,d))$; for top-$k$ on big data use randomized SVD or Lanczos.
 - $n-1$ vs $n$ only rescales variances; directions are unchanged.""",
     },
-    # ------------------------------------------------------------------ Trees & ensembles (code)
+    # ------------------------------------------------------------------ Decision trees and ensembles (code)
     {
         "id": "ml-decision-stump-split",
         "type": "code",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Decision trees",
         "title": "Best split threshold with Gini or entropy",
         "difficulty": "medium",
         "priority": 3,
@@ -703,10 +801,120 @@ best_split(np.array([1.,2.,3.,4.]), np.array([0,1,1,0]))  ->  (1.5, 0.3333)   # 
 - Floating ties: two splits with equal counts can differ in the last bit, so compare with a tolerance.""",
     },
     {
+        "id": "ml-xgboost-split-gain",
+        "type": "code",
+        "track": "ml",
+        "concept": "Decision trees",
+        "title": "XGBoost split gain and leaf weights",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Gradient-boosted trees with a second-order loss approximation score a leaf holding examples $I$ by $G=\sum_{i\in I}g_i$, $H=\sum_{i\in I}h_i$ (first and second derivatives of the loss at the current predictions). The optimal leaf weight is $w^*=-G/(H+\lambda)$ and splitting a node into $L, R$ has gain
+$$\text{gain} = \tfrac12\Big[\frac{G_L^2}{H_L+\lambda}+\frac{G_R^2}{H_R+\lambda}-\frac{(G_L+G_R)^2}{H_L+H_R+\lambda}\Big]-\gamma.$$
+
+Implement `xgb_best_split(x, g, h, lam, gamma)` for one numeric feature, returning `(threshold, gain, w_left, w_right)` (floats, threshold may be `None`).
+
+- `x`, `g`, `h`: `(n,)` floats, $h_i > 0$; `x` is unsorted and may repeat.
+- Candidate thresholds: midpoints between consecutive **distinct** sorted `x` values; left is `x <= t`.
+- Return the candidate with the largest gain, ties (within `1e-12`) to the **smallest** threshold, with its two leaf weights.
+- A split is accepted only if its gain is $> 10^{-12}$. Otherwise (or if `x` has one distinct value) return `(None, 0.0, w, w)` with $w = -G/(H+\lambda)$ of the whole node.
+
+**Example** (squared loss at $F=0$: $g = -y$, $h=1$; $y=[1,1,3,3]$)
+```
+xgb_best_split(np.array([1.,2.,3.,4.]), np.array([-1.,-1.,-3.,-3.]), np.ones(4), 1.0, 0.0)
+  ->  (2.5, 0.26667, 0.66667, 2.0)          # gain = 4/15; leaves shrink 1 and 3 toward 0
+xgb_best_split(np.array([1.,2.,3.,4.]), np.array([-1.,-1.,-3.,-3.]), np.ones(4), 1.0, 0.5)
+  ->  (None, 0.0, 1.6, 1.6)
+```""",
+        "starter": "def xgb_best_split(x, g, h, lam, gamma):\n    import numpy as np\n    pass\n",
+        "solution": """def xgb_best_split(x, g, h, lam, gamma):
+    import numpy as np
+    x = np.asarray(x, dtype=float)
+    g = np.asarray(g, dtype=float)
+    h = np.asarray(h, dtype=float)
+    G, H = g.sum(), h.sum()
+    w_root = -G / (H + lam)
+    xs = np.unique(x)
+    best_t, best_gain, best_w = None, 0.0, (w_root, w_root)
+    for a, b in zip(xs[:-1], xs[1:]):
+        t = (a + b) / 2
+        m = x <= t
+        GL, HL = g[m].sum(), h[m].sum()
+        GR, HR = G - GL, H - HL
+        gain = 0.5 * (GL ** 2 / (HL + lam) + GR ** 2 / (HR + lam) - G ** 2 / (H + lam)) - gamma
+        if gain > best_gain + 1e-12:
+            best_t, best_gain, best_w = float(t), gain, (-GL / (HL + lam), -GR / (HR + lam))
+    return best_t, float(best_gain), float(best_w[0]), float(best_w[1])
+""",
+        "setup": """def _leaf_opt(g, h, lam):
+    # minimize sum(g) w + 0.5 (sum(h) + lam) w^2 by ternary search (independent of the closed form)
+    f = lambda w: g.sum() * w + 0.5 * (h.sum() + lam) * w * w
+    lo, hi = -1e3, 1e3
+    for _ in range(300):
+        m1, m2 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        if f(m1) < f(m2):
+            hi = m2
+        else:
+            lo = m1
+    w = (lo + hi) / 2
+    return w, f(w)
+
+def _xgb_brute(x, g, h, lam, gamma):
+    root = _leaf_opt(g, h, lam)[1]
+    xs = sorted(set(x.tolist()))
+    best = (None, 0.0, None, None)
+    for a, b in zip(xs[:-1], xs[1:]):
+        t = (a + b) / 2
+        m = x <= t
+        (wl, ol), (wr, orr) = _leaf_opt(g[m], h[m], lam), _leaf_opt(g[~m], h[~m], lam)
+        gain = root - ol - orr - gamma
+        if gain > best[1] + 1e-9:
+            best = (t, gain, wl, wr)
+    return best
+
+def _sse_split(x, r):
+    xs = sorted(set(x.tolist()))
+    best = (None, np.inf)
+    for a, b in zip(xs[:-1], xs[1:]):
+        t = (a + b) / 2
+        m = x <= t
+        s = ((r[m] - r[m].mean()) ** 2).sum() + ((r[~m] - r[~m].mean()) ** 2).sum()
+        if s < best[1] - 1e-12:
+            best = (t, s)
+    return best
+
+_rs = np.random.RandomState(51)
+_Xx = np.round(_rs.randn(40), 1)
+_Xy = (_Xx + 0.7 * _rs.randn(40) > 0.2).astype(float)
+_Xp = np.full(40, 0.5)
+_Xg = _Xp - _Xy
+_Xh = _Xp * (1 - _Xp)
+_Rx = np.round(_rs.rand(30) * 10, 0)
+_Rr = np.sin(_Rx) + 0.3 * _rs.randn(30)
+""",
+        "tests": [
+            {"call": "xgb_best_split(np.array([1.,2.,3.,4.]), np.array([-1.,-1.,-3.,-3.]), np.ones(4), 1.0, 0.0)", "expect": "(2.5, 4/15, 2/3, 2.0)"},
+            {"call": "xgb_best_split(np.array([1.,2.,3.,4.]), np.array([-1.,-1.,-3.,-3.]), np.ones(4), 1.0, 0.5)", "expect": "(None, 0.0, 1.6, 1.6)"},
+            {"call": "xgb_best_split(_Xx, _Xg, _Xh, 1.0, 0.1)", "check": "(lambda b: out[0] == b[0] and abs(out[1] - b[1]) < 1e-6 and abs(out[2] - b[2]) < 1e-6 and abs(out[3] - b[3]) < 1e-6)(_xgb_brute(_Xx, _Xg, _Xh, 1.0, 0.1))", "hidden": True},
+            {"call": "xgb_best_split(_Rx, -_Rr, np.ones(30), 0.0, 0.0)", "check": "(lambda b: out[0] == b[0] and abs(out[1] - 0.5 * (((_Rr - _Rr.mean()) ** 2).sum() - b[1])) < 1e-9)(_sse_split(_Rx, _Rr))", "hidden": True},
+            {"call": "xgb_best_split(np.array([3.,1.,2.,3.,1.]), np.array([0.5,-1.,0.2,0.4,-0.8]), np.array([1.,2.,1.,1.,2.]), 2.0, 0.0)", "check": "(lambda b: out[0] == b[0] and abs(out[1] - b[1]) < 1e-6)(_xgb_brute(np.array([3.,1.,2.,3.,1.]), np.array([0.5,-1.,0.2,0.4,-0.8]), np.array([1.,2.,1.,1.,2.]), 2.0, 0.0))", "hidden": True},
+            {"call": "xgb_best_split(np.array([2.,2.,2.]), np.array([1.,-2.,4.]), np.array([1.,1.,1.]), 1.0, 0.0)", "expect": "(None, 0.0, -0.75, -0.75)", "hidden": True},
+        ],
+        "answer": r"""Expand the loss to second order around the current predictions: $\sum_i [g_if(x_i) + \frac12 h_if(x_i)^2] + \gamma T + \frac\lambda2\sum_j w_j^2$. A tree is constant on each leaf, so the objective separates into per-leaf quadratics $G_jw_j + \frac12(H_j+\lambda)w_j^2$, minimized at $w_j^*=-G_j/(H_j+\lambda)$ with value $-\frac12 G_j^2/(H_j+\lambda)$. The gain is the objective of the parent minus that of the two children, minus $\gamma$ for the extra leaf.
+
+- $\lambda$ shrinks leaf values toward 0 (above: mean residuals 1 and 3 become $2/3$ and $2$). It matters most for leaves with little curvature mass $H$, such as small or confidently-predicted leaves under log loss.
+- $\gamma$ is a minimum gain per split: pre-pruning by the same complexity penalty as cost-complexity pruning's $\alpha|T|$.
+- With $h_i=1$, $\lambda=0$ (squared loss) the gain is half the reduction in residual sum of squares, so it picks the ordinary regression-tree split (hidden test). For log loss, $g=p-y$ and $h=p(1-p)$; `min_child_weight` is a floor on $H$.
+- Split finding: sort once and sweep prefix sums of $g,h$, $O(n)$ per feature after sorting. Histogram methods (LightGBM, XGBoost `hist`) bucket each feature into about 256 bins, so a sweep costs $O(\#\text{bins})$.
+- Pitfalls: dropping $\lambda$ from the parent term, forgetting the $\frac12$, or the sign of $w^*$.""",
+        "hints": ["Each leaf contributes a 1-D quadratic G w + (H + lam) w^2 / 2.", "Sweep thresholds left to right, accumulating G_L and H_L."],
+        "source": "https://xgboost.readthedocs.io/en/stable/tutorials/model.html",
+        "links": [{"label": "XGBoost: Introduction to boosted trees", "url": "https://xgboost.readthedocs.io/en/stable/tutorials/model.html"}, {"label": "Chen & Guestrin 2016 (arXiv)", "url": "https://arxiv.org/abs/1603.02754"}],
+    },
+    {
         "id": "ml-adaboost-round",
         "type": "code",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "One round of AdaBoost",
         "difficulty": "medium",
         "priority": 2,
@@ -759,7 +967,7 @@ _Aw = _rs.dirichlet(np.ones(20))
         "id": "ml-gradient-boosting-stumps",
         "type": "code",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "Gradient boosting with regression stumps",
         "difficulty": "hard",
         "priority": 3,
@@ -908,6 +1116,82 @@ _KX = _rs.randn(25, 4)
 - $\gamma = 1/(2\ell^2)$; median heuristic: set $\ell$ to the median pairwise distance.
 - The RBF kernel is PSD (Bochner: Fourier transform of a Gaussian), universal, and corresponds to an infinite-dimensional feature map. Large $\gamma$ $\to K\approx I$ (memorization); small $\gamma$ $\to$ nearly constant/low-rank $K$.
 - Random Fourier features approximate it with $z(x)=\sqrt{2/D}\cos(\Omega x + b)$, $\Omega\sim\mathcal N(0, 2\gamma I)$.""",
+    },
+    {
+        "id": "ml-kernel-perceptron",
+        "type": "code",
+        "track": "ml",
+        "concept": "Kernels & SVMs",
+        "title": "Kernel perceptron in dual form",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Implement `kernel_perceptron(K, y, n_epochs)` for the dual (kernelized) perceptron without a bias term.
+
+- `K`: `(n, n)` Gram matrix $K_{ij} = k(x_i, x_j)$; `y`: `(n,)` labels in $\{-1, +1\}$ (floats); `n_epochs` $\ge 0$.
+- Keep integer mistake counts $\alpha_j$, starting at 0. The score of example $i$ is $f(x_i) = \sum_j \alpha_j\, y_j\, K_{ji}$.
+- One epoch visits $i = 0, 1, \dots, n-1$ in order. If $y_i f(x_i) \le 0$ (a score of exactly 0 counts as a mistake), set $\alpha_i \leftarrow \alpha_i + 1$ immediately, so later examples in the same epoch see the update.
+- Run exactly `n_epochs` epochs and return $\alpha$ as an int array `(n,)`.
+
+**Example** (linear kernel on $x = 1, 2, -1$: only the first example is ever a mistake)
+```
+kernel_perceptron(np.array([[1.,2.,-1.],[2.,4.,-2.],[-1.,-2.,1.]]), np.array([1.,1.,-1.]), 1)  ->  array([1, 0, 0])
+```""",
+        "starter": "def kernel_perceptron(K, y, n_epochs):\n    import numpy as np\n    pass\n",
+        "solution": """def kernel_perceptron(K, y, n_epochs):
+    import numpy as np
+    K = np.asarray(K, dtype=float)
+    y = np.asarray(y, dtype=float)
+    n = len(y)
+    alpha = np.zeros(n, dtype=int)
+    for _ in range(n_epochs):
+        for i in range(n):
+            f = np.sum(alpha * y * K[:, i])
+            if y[i] * f <= 0:
+                alpha[i] += 1
+    return alpha
+""",
+        "setup": """def _primal_perceptron(X, y, n_epochs):
+    w = np.zeros(X.shape[1])
+    cnt = np.zeros(len(y), dtype=int)
+    for _ in range(n_epochs):
+        for i in range(len(y)):
+            if y[i] * (w @ X[i]) <= 0:
+                w = w + y[i] * X[i]
+                cnt[i] += 1
+    return cnt
+
+_rs = np.random.RandomState(31)
+_PX = _rs.randn(60, 3)
+_Pu = np.array([2., -1., 0.5]) / np.linalg.norm([2., -1., 0.5])
+_PX = _PX[np.abs(_PX @ _Pu) > 0.3]
+_Py = np.sign(_PX @ _Pu)
+_PR = float(np.max(np.linalg.norm(_PX, axis=1)))
+_Pg = float(np.min(_Py * (_PX @ _Pu)))
+_ang = _rs.rand(80) * 2 * np.pi
+_rad = np.where(np.arange(80) < 40, 1.0, 3.0) + 0.1 * _rs.randn(80)
+_RX = np.c_[_rad * np.cos(_ang), _rad * np.sin(_ang)]
+_Ry = np.where(np.arange(80) < 40, 1.0, -1.0)
+_RK = np.exp(-0.5 * ((_RX[:, None, :] - _RX[None, :, :]) ** 2).sum(-1))
+""",
+        "tests": [
+            {"call": "kernel_perceptron(np.array([[1.,2.,-1.],[2.,4.,-2.],[-1.,-2.,1.]]), np.array([1.,1.,-1.]), 1)", "expect": "np.array([1, 0, 0])"},
+            {"call": "kernel_perceptron(8 * np.eye(4) + 1, np.array([1.,-1.,-1.,1.]), 2)", "expect": "np.array([1, 1, 1, 1])"},
+            {"call": "kernel_perceptron(_PX @ _PX.T, _Py, 50)", "check": "np.array_equal(np.asarray(out), _primal_perceptron(_PX, _Py, 50))", "hidden": True},
+            {"call": "kernel_perceptron(_PX @ _PX.T, _Py, 50)", "check": "0 < np.sum(out) <= (_PR / _Pg) ** 2", "hidden": True},
+            {"call": "kernel_perceptron(_RK, _Ry, 30)", "check": "np.all(_Ry * ((np.asarray(out) * _Ry) @ _RK) > 0) and np.all(np.asarray(out) >= 0)", "hidden": True},
+            {"call": "kernel_perceptron(np.eye(3), np.array([1.,-1.,1.]), 0)", "expect": "np.array([0, 0, 0])", "hidden": True},
+            {"call": "kernel_perceptron(np.array([[13.,-9.,-9.],[-9.,10.,3.],[-9.,3.,9.]]), np.array([1.,-1.,1.]), 5)", "expect": "np.array([3, 0, 4])", "hidden": True},
+        ],
+        "answer": r"""From $w_0=0$ every perceptron update adds $y_i\phi(x_i)$, so $w = \sum_j \alpha_j y_j\phi(x_j)$ with $\alpha_j$ the number of mistakes on example $j$. Scores need only inner products, $w^\top\phi(x_i) = \sum_j\alpha_jy_jk(x_j,x_i)$, so the algorithm runs in the feature space of any PSD kernel without ever forming $\phi$.
+
+- Cost: $O(n)$ per score with a precomputed Gram matrix, so $O(n^2)$ per epoch and $O(n^2)$ memory. Prediction on a new point sums over the examples with $\alpha_j>0$ (the "support set").
+- With a linear kernel it reproduces the primal perceptron exactly (hidden test). The second example is XOR: $(1+x^\top z)^2$ contains the $x_1x_2$ feature, so it separates after one pass.
+- Convergence: if the data are separable with margin $\gamma$ in feature space and $k(x,x)\le R^2$, the total number of mistakes $\sum_j\alpha_j\le(R/\gamma)^2$, independent of $n$ and of the (possibly infinite) feature dimension.
+- A bias can be added by using $k(x,z)+c$ (a constant feature). Averaged/voted perceptrons generalize better and handle non-separable data, where the plain algorithm never stops making mistakes.
+- Pitfalls: treating $f=0$ as correct (the algorithm then never starts from $\alpha=0$), or dropping the $y_j$ factor in the score.""",
+        "hints": ["Write w as a weighted sum of the training feature vectors.", "Only inner products phi(x_j)^T phi(x_i) = K[j, i] are ever needed."],
+        "source": "https://cs229.stanford.edu/summer2019/ps2.pdf",
+        "links": [{"label": "CS229 PS2: kernelizing the perceptron", "url": "https://cs229.stanford.edu/summer2019/ps2.pdf"}],
     },
     # ------------------------------------------------------------------ Metrics & calibration (code)
     {
@@ -1182,6 +1466,75 @@ _SXte = _rs.randn(10, 3) * 5 + 7
 - Matters for any scale-sensitive method: k-NN, k-means, SVM/RBF, PCA, penalized regression, GD conditioning. Trees are invariant.
 - `ddof=0` vs `ddof=1` is a convention; be consistent between fit and transform.""",
     },
+    {
+        "id": "ml-loocv-ridge-shortcut",
+        "type": "code",
+        "track": "ml",
+        "concept": "Validation & data",
+        "title": "Leave-one-out CV for ridge in one fit",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Implement `ridge_loocv(X, y, lam)` that returns the leave-one-out cross-validation error of ridge regression (no intercept)
+$$\hat w = (X^\top X + \lambda I)^{-1}X^\top y$$
+**without refitting $n$ times.**
+
+- `X`: `(n, d)` floats, `y`: `(n,)`, `lam` $\ge 0$. Assume $X^\top X+\lambda I$ is invertible and every leverage $H_{ii} < 1$, where $H = X(X^\top X+\lambda I)^{-1}X^\top$.
+- The leave-one-out residual of point $i$ is $r_i = y_i - x_i^\top \hat w_{(-i)}$, where $\hat w_{(-i)}$ is the ridge fit (same $\lambda$) on all points except $i$.
+- Return `(cv, r)`: `r` the `(n,)` array of leave-one-out residuals and `cv` $=\frac1n\sum_i r_i^2$ as a float.
+- Target cost: one $d\times d$ factorization, $O(nd^2 + d^3)$.
+
+**Example** ($H_{ii} = x_i^2/15$, $\hat w = 11/15$, training residuals $4/15, 8/15, -3/15$)
+```
+ridge_loocv(np.array([[1.],[2.],[3.]]), np.array([1.,2.,2.]), 1.0)
+  ->  (0.28685, array([0.2857, 0.7273, -0.5]))      # r = [2/7, 8/11, -1/2]
+```""",
+        "starter": "def ridge_loocv(X, y, lam):\n    import numpy as np\n    pass\n",
+        "solution": """def ridge_loocv(X, y, lam):
+    import numpy as np
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float)
+    d = X.shape[1]
+    A = X.T @ X + lam * np.eye(d)
+    w = np.linalg.solve(A, X.T @ y)
+    h = np.einsum("ij,ji->i", X, np.linalg.solve(A, X.T))
+    r = (y - X @ w) / (1.0 - h)
+    return float(np.mean(r ** 2)), r
+""",
+        "setup": """def _loo_brute(X, y, lam):
+    n, d = X.shape
+    r = np.empty(n)
+    for i in range(n):
+        m = np.arange(n) != i
+        w = np.linalg.solve(X[m].T @ X[m] + lam * np.eye(d), X[m].T @ y[m])
+        r[i] = y[i] - X[i] @ w
+    return float(np.mean(r ** 2)), r
+
+_rs = np.random.RandomState(21)
+_CX = _rs.randn(40, 5)
+_Cy = _CX @ np.array([1., -2., 0., 0.5, 3.]) + _rs.randn(40)
+_CX2 = _rs.randn(12, 30)
+_Cy2 = _rs.randn(12)
+""",
+        "tests": [
+            {"call": "ridge_loocv(np.array([[1.],[2.],[3.]]), np.array([1.,2.,2.]), 1.0)", "expect": "(((2/7)**2 + (8/11)**2 + 0.25) / 3, np.array([2/7, 8/11, -0.5]))"},
+            {"call": "ridge_loocv(_CX, _Cy, 0.0)", "check": "abs(out[0] - _loo_brute(_CX, _Cy, 0.0)[0]) < 1e-9 and np.allclose(out[1], _loo_brute(_CX, _Cy, 0.0)[1], atol=1e-9)"},
+            {"call": "ridge_loocv(_CX, _Cy, 5.0)", "check": "abs(out[0] - _loo_brute(_CX, _Cy, 5.0)[0]) < 1e-9 and np.allclose(out[1], _loo_brute(_CX, _Cy, 5.0)[1], atol=1e-9)", "hidden": True},
+            {"call": "ridge_loocv(_CX2, _Cy2, 2.0)", "check": "abs(out[0] - _loo_brute(_CX2, _Cy2, 2.0)[0]) < 1e-8 and np.allclose(out[1], _loo_brute(_CX2, _Cy2, 2.0)[1], atol=1e-8)", "hidden": True},
+            {"call": "ridge_loocv(_CX, _Cy, 1.0)", "check": "isinstance(out[0], float) and np.shape(out[1]) == (40,)", "hidden": True},
+        ],
+        "answer": r"""Removing point $i$ is a rank-one downdate of $A = X^\top X+\lambda I$. By Sherman–Morrison, $\hat w_{(-i)} = \hat w - A^{-1}x_i\,e_i/(1-H_{ii})$ with $e_i = y_i - x_i^\top\hat w$, so
+$$r_i = y_i - x_i^\top\hat w_{(-i)} = \frac{e_i}{1-H_{ii}},\qquad H_{ii} = x_i^\top A^{-1}x_i.$$
+One fit gives every leave-one-out residual. High-leverage points ($H_{ii}\to1$) have tiny training residuals but large LOO residuals.
+
+- Compute only $\mathrm{diag}(H)$: `einsum("ij,ji->i", X, solve(A, X.T))`, never the $n\times n$ matrix. Cost $O(nd^2+d^3)$ instead of $n$ refits.
+- The same identity holds for any linear smoother that refits "self-consistently" (OLS, ridge, kernel ridge with $H=K(K+\lambda I)^{-1}$, smoothing splines). It does not hold exactly for the lasso or trees. With an unpenalized intercept, use the augmented design with the intercept left out of the penalty.
+- **GCV** replaces each $H_{ii}$ by the average $\mathrm{tr}(H)/n$ (the effective degrees of freedom over $n$): rotation-invariant and cheaper (ESL §7.10).
+- Choosing $k$ in $k$-fold CV: large $k$ (LOO) has low pessimistic bias, since each fit uses $n-1$ points, but costs more for non-linear models and can have higher variance, because the $n$ fits are nearly identical and their errors highly correlated. $k=5$ or $10$ is the usual compromise. For accuracy, each LOO fold scores 0 or 1, but the average over $n$ folds is still a valid estimate.
+- Pitfall: dividing by $1+H_{ii}$, or returning the training residuals $e_i$.""",
+        "hints": ["Removing one row is a rank-one change of X^T X + lam I: use Sherman-Morrison.", "You only need the diagonal of the hat matrix."],
+        "source": "https://hastie.su.domains/ElemStatLearn/",
+        "links": [{"label": "ESL (Hastie, Tibshirani, Friedman), §7.10", "url": "https://hastie.su.domains/ElemStatLearn/"}, {"label": "Raschka: the k in k-fold CV", "url": "https://sebastianraschka.com/books/ml-q-and-ai-chapters/ch28/"}],
+    },
     # ================================================================== Recall / math / intuition
     {
         "id": "ml-least-squares-gaussian-mle",
@@ -1230,6 +1583,66 @@ Squared error $(\sigma(z)-y)^2$ is non-convex in $w$, and its gradient carries a
         ],
     },
     {
+        "id": "ml-glm-exponential-family",
+        "type": "math",
+        "track": "ml",
+        "concept": "Linear models",
+        "title": "GLMs: Poisson regression and why every GLM has the same gradient",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A generalized linear model assumes $p(y;\eta) = b(y)\exp\big(\eta\,T(y) - a(\eta)\big)$ with natural parameter $\eta = \theta^\top x$ and prediction $\mu = \mathbb E[T(y)\mid x]$.
+
+(a) Write the Poisson distribution in this form: give $b(y)$, $\eta$, $T(y)$, $a(\eta)$ and the canonical response function $\mu = g(\eta)$.
+(b) For $T(y) = y$, show that the gradient of the negative log-likelihood is $\sum_i(\mu_i - y_i)x_i$ and that the NLL is convex in $\theta$.
+(c) Which models do the Gaussian and Bernoulli cases give, and what single update rule do they all share?""",
+        "answer": r"""(a) $p(y;\lambda)=\frac{e^{-\lambda}\lambda^y}{y!}=\frac{1}{y!}\exp(y\log\lambda-\lambda)$. So $b(y)=1/y!$, $T(y)=y$, $\eta=\log\lambda$, $a(\eta)=e^\eta$. The canonical response is $\mu=a'(\eta)=e^{\eta}$: Poisson regression predicts $\lambda=\exp(\theta^\top x)$ (log link), so effects are multiplicative and predictions stay positive.
+
+(b) Two identities follow from differentiating $\int p(y;\eta)\,dy = 1$ under the integral: $a'(\eta)=\mathbb E[T(y)]$ and $a''(\eta)=\mathrm{Var}[T(y)]$. The NLL is $\ell(\theta)=\sum_i[a(\theta^\top x_i)-y_i\theta^\top x_i-\log b(y_i)]$, so
+$$\nabla\ell=\sum_i\big(a'(\eta_i)-y_i\big)x_i=\sum_i(\mu_i-y_i)x_i,\qquad \nabla^2\ell=\sum_i a''(\eta_i)\,x_ix_i^\top\succeq0,$$
+because $a''$ is a variance. The NLL is therefore convex (strictly so if the $x_i$ span $\mathbb R^d$), and Newton's method is IRLS with weights $a''(\eta_i)$.
+
+(c) Gaussian with unit variance: $\eta=\mu$, $a=\eta^2/2$, giving linear regression. Bernoulli: $\eta=\log\frac{\phi}{1-\phi}$, $a=\log(1+e^\eta)$, $\mu=\sigma(\eta)$, giving logistic regression. All share the SGD step $\theta\leftarrow\theta+\alpha(y_i-\mu_i)x_i$: target minus prediction, times input.
+
+Practice: count data with variance above the mean (overdispersion) need negative binomial or quasi-Poisson. Exposure (time at risk) enters as an offset, $\eta=\theta^\top x+\log t$. Ordered categories need ordinal regression, not Poisson.""",
+        "key_points": [
+            "Poisson: p(y) = (1/y!) exp(y log lambda - lambda), so eta = log lambda, T(y) = y, a(eta) = e^eta, b(y) = 1/y!",
+            "canonical response mu = a'(eta) = exp(theta^T x) (log link)",
+            "a'(eta) = E[T(y)], which gives the NLL gradient sum_i (mu_i - y_i) x_i",
+            "Hessian sum_i a''(eta_i) x_i x_i^T with a''(eta) = Var[T(y)] >= 0, so the NLL is convex; Newton = IRLS",
+            "Gaussian gives linear regression and Bernoulli gives logistic regression, all with the update theta += alpha (y - mu) x",
+        ],
+        "source": "https://cs229.stanford.edu/summer2019/ps1.pdf",
+        "links": [{"label": "CS229 PS1: Poisson regression, GLM convexity", "url": "https://cs229.stanford.edu/summer2019/ps1.pdf"}],
+    },
+    {
+        "id": "ml-perceptron-mistake-bound",
+        "type": "math",
+        "track": "ml",
+        "concept": "Linear models",
+        "title": "Perceptron convergence: the (R/γ)² mistake bound",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""The perceptron (no bias) starts at $w_0=0$ and, whenever $y_i w^\top x_i\le 0$, updates $w\leftarrow w+y_ix_i$. Suppose $\|x_i\|\le R$ for all $i$, and some unit vector $u$ satisfies $y_i u^\top x_i\ge\gamma>0$ for all $i$. Prove that the perceptron makes at most $(R/\gamma)^2$ mistakes, in any order and over any number of passes. What does the bound not depend on, and what happens when the data are not separable?""",
+        "answer": r"""Let $w_k$ be the weights after $k$ mistakes.
+
+1. **Alignment grows linearly.** A mistake on $(x_i,y_i)$ gives $u^\top w_{k+1}=u^\top w_k+y_iu^\top x_i\ge u^\top w_k+\gamma$, so $u^\top w_k\ge k\gamma$.
+2. **Norm grows at most like $\sqrt k$.** $\|w_{k+1}\|^2=\|w_k\|^2+2y_iw_k^\top x_i+\|x_i\|^2\le\|w_k\|^2+R^2$, because $y_iw_k^\top x_i\le0$ on a mistake. So $\|w_k\|^2\le kR^2$.
+3. **Combine with Cauchy–Schwarz:** $k\gamma\le u^\top w_k\le\|w_k\|\le\sqrt k\,R$, so $k\le R^2/\gamma^2$.
+
+The bound does not depend on the number of examples, the dimension (so it holds for the kernel perceptron in an infinite-dimensional feature space, with $R^2\ge k(x,x)$), the order of presentation, or a learning rate (from $w_0=0$ any step size only rescales $w$). It is invariant to rescaling the data, since $R$ and $\gamma$ scale together. Only the normalized margin $\gamma/R$ matters, the same quantity behind margin-based generalization bounds.
+
+Non-separable data: the perceptron never converges and cycles. Freund & Schapire (1999) bound the mistakes by $((R+D)/\gamma)^2$, where $D$ is the total hinge shortfall $\sqrt{\sum_i\max(0,\gamma-y_iu^\top x_i)^2}$. In practice use the averaged or voted perceptron, which also generalizes better. The perceptron is SGD with step 1 on the loss $\max(0,-y\,w^\top x)$. A bias is handled by appending a constant feature, which increases $R$.""",
+        "key_points": [
+            "each mistake increases u^T w by at least gamma, so u^T w_k >= k gamma",
+            "each mistake increases ||w||^2 by at most R^2 because y w^T x <= 0 on a mistake, so ||w_k||^2 <= k R^2",
+            "Cauchy-Schwarz: k gamma <= ||w_k|| <= sqrt(k) R, hence k <= (R/gamma)^2",
+            "the bound is independent of n, the dimension (so it kernelizes) and data order, and invariant to rescaling x",
+            "non-separable data: no convergence; averaged/voted perceptron and the Freund-Schapire bound with hinge shortfall",
+        ],
+        "source": "https://www.cs.cmu.edu/~mgormley/courses/10601-s25/handout/exam1_practice_solutions.pdf",
+        "links": [{"label": "CMU 10-601 practice problems (perceptron)", "url": "https://www.cs.cmu.edu/~mgormley/courses/10601-s25/handout/exam1_practice_solutions.pdf"}],
+    },
+    {
         "id": "ml-lda-vs-logistic",
         "type": "recall",
         "track": "ml",
@@ -1250,6 +1663,34 @@ Trade-offs: if the Gaussian assumption holds, LDA is more statistically efficien
             "LDA is more efficient when its assumption holds or n is small; LR is more robust to misspecification and better asymptotically",
             "LDA stays stable on separable data where the LR MLE diverges; unequal covariances give QDA",
         ],
+    },
+    {
+        "id": "ml-naive-bayes-assumptions",
+        "type": "recall",
+        "track": "ml",
+        "concept": "Nearest neighbors & Bayes",
+        "title": "Naive Bayes: the assumption, smoothing, and when it breaks",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""What exactly is "naive" about naive Bayes? Why does it often classify well even though the assumption is false, and when does that break? Explain Laplace (add-$\alpha$) smoothing, Bernoulli vs multinomial event models for text, and how naive Bayes relates to logistic regression.""",
+        "answer": r"""**Assumption.** Features are conditionally independent given the class: $p(x\mid y)=\prod_jp(x_j\mid y)$. This needs $O(Kd)$ parameters instead of exponentially many, and fitting is one pass of counting (closed-form MLE).
+
+**Why it still classifies well.** A classifier needs only the argmax (the sign of the log-odds) to be right. Dependence mostly distorts the *magnitude* of the posterior: correlated evidence is counted several times, so probabilities are pushed toward 0 or 1 and badly calibrated, while the ranking often survives (Domingos & Pazzani, 1997). It breaks when many correlated features push in the same direction and outvote a few independent ones. A feature duplicated $k$ times gets $k$ votes, which can flip decisions.
+
+**Laplace smoothing.** The MLE $\hat p(w\mid y)=\mathrm{count}(w,y)/\mathrm{total}(y)$ is zero for a word never seen with class $y$. One such word then sets $\log p=-\infty$ and vetoes the class whatever the other evidence. Add-$\alpha$ smoothing gives $(\mathrm{count}(w,y)+\alpha)/(\mathrm{total}(y)+\alpha|V|)$; $\alpha=1$ is Laplace. It is the posterior mean under a symmetric Dirichlet($\alpha$) prior. Always compute in log space.
+
+**Event models.** Bernoulli NB models presence or absence of every vocabulary word, so absent words contribute $\log(1-p)$. Multinomial NB models word counts, and only words that occur contribute. Multinomial usually wins on longer documents (McCallum & Nigam, 1998).
+
+**vs logistic regression.** For Bernoulli and multinomial features (and Gaussians with shared variances) the NB log-odds are linear in $x$: the same hypothesis class as LR. NB fits it by joint likelihood, LR by conditional likelihood. Ng & Jordan (2002): NB approaches its (higher) asymptotic error with $O(\log d)$ examples, LR needs $O(d)$. So NB is a strong small-data baseline (text), and LR wins with enough data.""",
+        "key_points": [
+            "assumes features are conditionally independent given the class: p(x|y) = prod_j p(x_j|y), fit by counting",
+            "classification needs only the argmax: dependence mostly distorts probabilities (overconfident, poorly calibrated); duplicated or correlated evidence is counted repeatedly and can flip decisions",
+            "add-alpha smoothing (count + alpha)/(total + alpha|V|) stops an unseen word from zeroing a class; it is a Dirichlet-prior estimate",
+            "Bernoulli NB models presence/absence of every vocabulary word; multinomial NB models counts and only present words contribute",
+            "NB and LR share a linear log-odds form; NB fits joint likelihood, LR conditional; NB converges faster (small n), LR has lower asymptotic error (Ng & Jordan)",
+        ],
+        "source": "https://huyenchip.com/ml-interviews-book/contents/8.1.2-questions.html",
+        "links": [{"label": "Chip Huyen, ML interviews 8.1.2", "url": "https://huyenchip.com/ml-interviews-book/contents/8.1.2-questions.html"}],
     },
     {
         "id": "ml-ridge-svd-shrinkage",
@@ -1377,53 +1818,37 @@ Why ML still works: real data has low **intrinsic** dimension (manifolds) and st
     },
     {
         "id": "ml-double-descent",
-        "type": "recall",
+        "type": "math",
         "track": "ml",
         "concept": "Generalization",
-        "title": "Double descent",
-        "difficulty": "medium",
+        "title": "Double descent in min-norm least squares",
+        "difficulty": "hard",
         "priority": 3,
-        "prompt": r"""What is double descent? Explain the mechanism behind the peak at the interpolation threshold and the second descent beyond it (e.g. in min-norm least squares or random-features regression), and what controls the height of the peak.""",
-        "answer": r"""Plot test error against model size $p$ (parameters/features) with $n$ fixed: the classical U-curve holds below the **interpolation threshold**, error spikes near $p\approx n$, then **decreases again** in the overparameterized regime, sometimes below the classical optimum (Belkin et al., 2019).
+        "prompt": r"""Isotropic linear regression: $x\sim\mathcal N(0,I_p)$, $y=x^\top\beta+\varepsilon$ with $\varepsilon\sim\mathcal N(0,\sigma^2)$, and $n$ training points. Fit ordinary least squares when $p<n$ and the minimum-norm interpolant $\hat w=X^+y$ when $p>n$. Derive the expected excess test risk $\mathbb E\|\hat w-\beta\|^2$ as bias plus variance on each side of $p=n$. Explain why it blows up at $p\approx n$ and why it descends again, and say what label noise, ridge and misspecification do to the curve. (The deep-net, epoch-wise picture is in the dl track.)""",
+        "answer": r"""For isotropic $x$ the excess risk of any $\hat w$ is $\mathbb E[(x^\top(\hat w-\beta))^2]=\mathbb E\|\hat w-\beta\|^2$.
 
-**Peak.** Near $p=n$ there is essentially one interpolating solution, and the design matrix is maximally ill-conditioned: its smallest nonzero singular value $\to0$. The interpolant must fit the label noise exactly, and its norm and variance scale like $\sigma^2/s_{\min}^2$, which blows up.
+**Under-parameterized** ($p<n-1$). $\hat w=\beta+(X^\top X)^{-1}X^\top\varepsilon$ is unbiased. Its variance is $\sigma^2\,\mathbb E\,\mathrm{tr}(X^\top X)^{-1}=\sigma^2\frac{p}{n-p-1}$, using the inverse-Wishart mean $\mathbb E(X^\top X)^{-1}=I/(n-p-1)$.
 
-**Second descent.** For $p\gg n$ there are infinitely many interpolants. GD from zero init (or the pseudoinverse) picks the **minimum-$\ell_2$-norm** one, an implicit regularizer. As $p$ grows the spectrum becomes better conditioned and the min-norm solution spreads noise across many directions, so variance falls.
+**Over-parameterized** ($p>n+1$). $\hat w=X^\top(XX^\top)^{-1}(X\beta+\varepsilon)=P\beta+X^\top(XX^\top)^{-1}\varepsilon$, where $P$ projects onto the row space of $X$, a uniformly random $n$-dimensional subspace.
+- Bias: $\mathbb E\|(I-P)\beta\|^2=\|\beta\|^2(1-n/p)$, the part of $\beta$ the data never see.
+- Variance: $\sigma^2\,\mathbb E\,\mathrm{tr}(XX^\top)^{-1}=\sigma^2\frac{n}{p-n-1}$.
 
-**Controls.** The peak grows with label noise and disappears with optimally tuned ridge or early stopping (Nakkiran et al. 2020). It also appears epoch-wise and sample-wise (Nakkiran et al., "Deep Double Descent", 2019): near the threshold, *more data can hurt*.
+As $n\to\infty$ with $\gamma=p/n$ fixed, the risk is $\sigma^2\frac{\gamma}{1-\gamma}$ for $\gamma<1$ and $\|\beta\|^2(1-\frac1\gamma)+\frac{\sigma^2}{\gamma-1}$ for $\gamma>1$ (Hastie, Montanari, Rosset & Tibshirani, 2019).
 
-Lesson: parameter count is a poor complexity measure. Norm-based or implicit-bias notions of capacity explain generalization of interpolating models better.""",
+**Peak.** Both variance terms diverge as $p\to n$. The smallest singular value of $X$ goes to 0, and the unique interpolant must fit the noise through those near-singular directions, so its norm explodes.
+
+**Second descent.** Past the threshold, the min-norm solution (what GD from zero converges to) spreads the noise over $p$ dimensions. The variance falls like $1/(\gamma-1)$ while the bias rises toward $\|\beta\|^2$.
+
+**What moves the curve.** The peak scales with $\sigma^2$: more label noise makes it worse, and at $\sigma=0$ there is no peak. Optimally tuned ridge removes the peak and makes the risk monotone in $p$ and $n$ (Nakkiran et al., 2020). In this well-specified model the second descent never beats the best under-parameterized risk. When the model sees only some of the relevant features (misspecification, as in the weak-features model of Belkin, Hsu & Xu, 2019), each added feature also removes bias from omitted ones, and the global minimum can lie past the threshold. Lesson: parameter count is a poor complexity measure; the norm of the fitted solution matters.""",
         "key_points": [
-            "test error vs model size: classical U-curve, peak near the interpolation threshold (p ~ n), then a second descent",
-            "at p ~ n the interpolating solution is unique and ill-conditioned (smallest singular value -> 0), so it amplifies label noise",
-            "beyond the threshold, GD/pseudoinverse picks the minimum-norm interpolant (implicit regularization), and variance falls as p grows",
-            "the peak grows with label noise and is suppressed by well-tuned ridge or early stopping",
-            "also occurs epoch-wise and sample-wise (more data can hurt near the threshold); parameter count is a poor capacity measure",
+            "p < n: OLS is unbiased with variance sigma^2 p/(n - p - 1) (inverse-Wishart mean)",
+            "p > n: the min-norm interpolant X^+ y has bias ||beta||^2 (1 - n/p) (the part of beta outside the row space) and variance sigma^2 n/(p - n - 1)",
+            "both variances diverge at p ~ n because the smallest singular value of X goes to 0 and the interpolant fits noise through near-singular directions",
+            "past the threshold the min-norm solution (GD from zero) spreads the noise over p dimensions, so variance falls like 1/(gamma - 1) while bias rises",
+            "the peak grows with label noise and vanishes with optimally tuned ridge; whether the over-parameterized regime wins depends on misspecification (weak-features model)",
         ],
-    },
-    {
-        "id": "ml-vc-dimension-generalization",
-        "type": "recall",
-        "track": "ml",
-        "concept": "Generalization",
-        "title": "VC dimension and why it fails for deep nets",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Define the VC dimension. What is it for linear classifiers with a bias in $\mathbb R^d$, and why? State the shape of the VC generalization bound. Why is it vacuous for modern deep networks, and what kinds of bounds or explanations replaced it?""",
-        "answer": r"""A class $\mathcal H$ **shatters** $m$ points if it realizes all $2^m$ labelings of them; $\mathrm{VC}(\mathcal H)$ is the largest such $m$. Halfspaces in $\mathbb R^d$ have VC $= d+1$: $d+1$ affinely independent points can be shattered, while by Radon's theorem any $d+2$ points split into two sets with intersecting convex hulls, a labeling no hyperplane can produce. VC dimension is not parameter count: $\mathrm{sign}(\sin(\omega x))$ has one parameter and infinite VC dimension.
-
-Sauer–Shelah: the growth function is at most $\sum_{i\le \mathrm{VC}}\binom mi = O(m^{\mathrm{VC}})$, polynomial instead of $2^m$. This gives, with probability $1-\delta$, uniformly over $h\in\mathcal H$:
-$$R(h)\le\hat R(h)+O\Big(\sqrt{\tfrac{\mathrm{VC}\log(m/\mathrm{VC})+\log(1/\delta)}{m}}\Big).$$
-Sample complexity is $\sim\mathrm{VC}/\epsilon^2$ in the agnostic case.
-
-Deep nets: VC dimension scales with (params × depth, up to logs) for ReLU nets, which is far more than $n$, and they can fit random labels (Zhang et al., 2017). Any bound that is uniform over the class and distribution-free must therefore be vacuous. The replacements are data- and algorithm-dependent: margin/norm-based Rademacher bounds, PAC-Bayes (flat minima, compression), algorithmic stability, and the implicit bias of SGD toward low-norm solutions.""",
-        "key_points": [
-            "VC dimension = size of the largest point set the class can shatter (realize all 2^m labelings)",
-            "halfspaces in R^d with bias have VC = d+1; Radon's theorem rules out d+2 points",
-            "Sauer-Shelah makes the growth function polynomial O(m^VC), giving a gap of order sqrt(VC log m / m)",
-            "VC bounds are worst-case and distribution-free; deep nets have VC >> n and fit random labels, so the bound is vacuous",
-            "replaced by norm/margin-based Rademacher bounds, PAC-Bayes/compression, stability, and implicit bias; VC is not parameter count (sin(wx))",
-        ],
+        "source": "https://arxiv.org/abs/1903.08560",
+        "links": [{"label": "Hastie et al. 2019: ridgeless least squares", "url": "https://arxiv.org/abs/1903.08560"}, {"label": "Belkin, Hsu & Xu 2019: weak features", "url": "https://arxiv.org/abs/1903.07571"}],
     },
     {
         "id": "ml-svm-margin-dual",
@@ -1453,6 +1878,37 @@ Soft margin: add slacks $\xi_i\ge0$ and the penalty $C\sum\xi_i$. The dual is id
         ],
     },
     {
+        "id": "ml-soft-margin-svm",
+        "type": "recall",
+        "track": "ml",
+        "concept": "Kernels & SVMs",
+        "title": "Soft-margin SVM: hinge loss, C, support vectors, SVM vs logistic regression",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Write the soft-margin SVM primal with slack variables and show it is the same as L2-regularized hinge loss. What does $C$ control, and what happens as $C\to0$ and $C\to\infty$? Classify training points by their dual variables, explain why the leave-one-out error is at most $\#\text{SV}/n$, and compare the SVM with logistic regression.""",
+        "answer": r"""**Primal.** $\min_{w,b,\xi}\ \frac12\|w\|^2+C\sum_i\xi_i$ s.t. $y_i(w^\top x_i+b)\ge1-\xi_i$, $\xi_i\ge0$. For fixed $(w,b)$ the best slack is $\xi_i=\max(0,1-y_if(x_i))$, so the problem is $\min\sum_i\max(0,1-y_if(x_i))+\frac{1}{2C}\|w\|^2$: hinge loss with L2 penalty, $\lambda=1/(nC)$ in the averaged form that Pegasos uses.
+
+**$C$.** Large $C$ makes margin violations expensive: on separable data it approaches the hard margin, with lower bias, higher variance and sensitivity to outliers and label noise. Small $C$ widens the margin, puts more points inside it (more support vectors) and regularizes more; as $C\to0$, $w\to0$. Tune $C$ (and the kernel width) on a log grid by cross-validation.
+
+**Dual variables** ($0\le\alpha_i\le C$, from the KKT conditions):
+- $\alpha_i=0$: $y_if(x_i)\ge1$, outside the margin; deleting the point changes nothing.
+- $0<\alpha_i<C$: $y_if(x_i)=1$, exactly on the margin; these determine $b$.
+- $\alpha_i=C$: $y_if(x_i)\le1$, inside the margin or misclassified ($\xi_i>0$).
+
+**LOO bound.** If a left-out point is not a support vector, retraining without it gives the same solution (its constraint was inactive), and it was classified correctly with margin at least 1. So leave-one-out errors can only occur at support vectors: $\text{LOO error}\le\#\text{SV}/n$. A sparse solution is evidence of good generalization.
+
+**vs logistic regression.** Both are L2-regularized linear (or kernel) models with convex surrogates of the 0-1 loss. Hinge is exactly zero beyond margin 1, which gives a sparse dual and cheap kernel prediction. Its population minimizer is $\mathrm{sign}(2p-1)$, so SVM scores are not probabilities and need Platt scaling. Log loss is never zero, so every point contributes; its minimizer is the log-odds, giving probability estimates and a natural softmax multiclass extension. In practice their accuracy is usually similar. Variant: the squared hinge (L2-SVM) makes the $\xi\ge0$ constraint redundant, and its dual replaces $K$ by $K+I/C$ with no upper bound on $\alpha$.""",
+        "key_points": [
+            "at the optimum xi_i = max(0, 1 - y_i f(x_i)), so soft-margin SVM = hinge loss + (1/2C)||w||^2 (lambda ~ 1/C)",
+            "large C: fewer violations, approaches hard margin, higher variance and outlier sensitivity; small C: wider margin, more support vectors, more regularization",
+            "alpha_i = 0 outside the margin; 0 < alpha_i < C exactly on the margin (determines b); alpha_i = C inside the margin or misclassified",
+            "removing a non-support vector leaves the solution unchanged, so LOO error <= #SV / n",
+            "vs logistic regression: hinge is zero beyond margin 1 (sparse dual, minimizer sign(2p-1), no probabilities without Platt); log loss uses every point and estimates the log-odds",
+        ],
+        "source": "https://www.cs.cmu.edu/~aarti/Class/10701/exams/midterm2010f_sol.pdf",
+        "links": [{"label": "CMU 10-701 F10 midterm (SVM questions)", "url": "https://www.cs.cmu.edu/~aarti/Class/10701/exams/midterm2010f_sol.pdf"}],
+    },
+    {
         "id": "ml-invent-kernel-trick",
         "type": "intuition",
         "track": "ml",
@@ -1475,6 +1931,39 @@ Cost moves from feature dimension to sample size: $O(n^2)$ memory for the Gram m
             "cost moves to n: O(n^2) Gram matrix, up to O(n^3) training, predictions sum over training/support points",
             "scalable approximations: Nystrom, random Fourier features",
         ],
+    },
+    {
+        "id": "ml-kernel-closure",
+        "type": "math",
+        "track": "ml",
+        "concept": "Kernels & SVMs",
+        "title": "Which functions are valid kernels? Closure rules and the RBF proof",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Let $k_1,k_2$ be valid (positive semidefinite) kernels on $\mathbb R^d$, $a>0$, $f:\mathbb R^d\to\mathbb R$ any function, $\varphi:\mathbb R^d\to\mathbb R^p$ any map and $k_3$ a kernel on $\mathbb R^p$. Which of these are necessarily valid kernels: $k_1+k_2$; $k_1-k_2$; $a k_1$; $-a k_1$; $k_1k_2$; $f(x)f(z)$; $k_3(\varphi(x),\varphi(z))$; $p(k_1)$ for a polynomial $p$ with nonnegative coefficients; $\exp(k_1)$? Justify each, then use the rules to prove that $\exp(-\gamma\|x-z\|^2)$ is a valid kernel.""",
+        "answer": r"""Criterion (Mercer, finite form): $k$ is valid iff every Gram matrix $K_{ij}=k(x_i,x_j)$ is symmetric PSD.
+
+- **$k_1+k_2$: valid.** $v^\top(K_1+K_2)v\ge0$.
+- **$k_1-k_2$: not necessarily.** Take $k_2=2k_1$: on a single point with $k_1(x,x)>0$ the $1\times1$ Gram matrix is negative.
+- **$ak_1$: valid. $-ak_1$: not valid** (negative diagonal).
+- **$k_1k_2$: valid** by the Schur product theorem. Write $K_1=\sum_a\lambda_au_au_a^\top$, $K_2=\sum_b\mu_bv_bv_b^\top$. Then $K_1\circ K_2=\sum_{a,b}\lambda_a\mu_b(u_a\circ v_b)(u_a\circ v_b)^\top\succeq0$. Equivalently, the feature map is the tensor product $\phi_1\otimes\phi_2$.
+- **$f(x)f(z)$: valid**, the Gram matrix is $ff^\top$ (rank one). Feature map: $x\mapsto f(x)$.
+- **$k_3(\varphi(x),\varphi(z))$: valid**: its Gram matrix is $k_3$'s Gram matrix on the points $\varphi(x_i)$.
+- **$p(k_1)$: valid**: powers by repeated products, nonnegative combinations, and a constant $c\ge0$ is a kernel ($c\mathbf 1\mathbf 1^\top$).
+- **$\exp(k_1)$: valid**: the limit of its Taylor polynomials, which have positive coefficients, and the PSD cone is closed.
+
+**RBF:** $\exp(-\gamma\|x-z\|^2)=e^{-\gamma\|x\|^2}e^{-\gamma\|z\|^2}\exp(2\gamma\,x^\top z)$. The first two factors are $f(x)f(z)$ and the last is $\exp$ of a scaled linear kernel, so the product is valid. Its feature space is infinite-dimensional.
+
+Counterexample worth knowing: the "sigmoid kernel" $\tanh(a\,x^\top z+c)$ is not PSD for all parameters, so the SVM dual can become non-convex. Symmetric similarity scores that are not PSD can be repaired by clipping negative eigenvalues of the Gram matrix.""",
+        "key_points": [
+            "a kernel is valid iff every Gram matrix is symmetric PSD; sums, positive scalings and limits preserve this",
+            "differences and negative scalings fail: a single point gives a negative 1x1 Gram matrix",
+            "products are valid by the Schur product theorem (equivalently, tensor-product features)",
+            "f(x)f(z) is valid (rank-one Gram), composition k3(phi(x), phi(z)) is valid, so are polynomials with nonnegative coefficients and exp(k)",
+            "RBF = exp(-gamma||x||^2) exp(-gamma||z||^2) exp(2 gamma x^T z), a product of valid kernels",
+        ],
+        "source": "https://cs229.stanford.edu/summer2019/ps2.pdf",
+        "links": [{"label": "CS229 PS2: constructing kernels", "url": "https://cs229.stanford.edu/summer2019/ps2.pdf"}],
     },
     {
         "id": "ml-kernel-ridge-vs-gp",
@@ -1503,10 +1992,40 @@ Both cost $O(n^3)$ time and $O(n^2)$ memory (Cholesky); sparse/inducing-point GP
         ],
     },
     {
+        "id": "ml-tree-pruning",
+        "type": "recall",
+        "track": "ml",
+        "concept": "Decision trees",
+        "title": "Decision-tree pruning: stopping rules vs cost-complexity pruning",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""A decision tree grown greedily until every leaf is pure overfits. Compare pre-pruning (stopping rules) with post-pruning. Define cost-complexity (weakest-link) pruning precisely, including the effective $\alpha$ of a node, and say how the final $\alpha$ is chosen. Why can stopping early miss a tree that post-pruning would find?""",
+        "answer": r"""**Growing.** CART/ID3 greedily pick the split with the largest impurity decrease and recurse. Grown to purity, the tree has zero training error and leaves holding single points: low bias, very high variance.
+
+**Pre-pruning** stops growth with rules: max depth, min samples per leaf or split, a minimum impurity decrease, or a significance test. It is cheap but myopic. A split with no immediate gain can enable very good splits below it. With XOR labels neither feature alone reduces impurity, so a gain threshold stops at the root, while the depth-2 tree is perfect.
+
+**Post-pruning** grows a large tree $T_0$ and cuts it back.
+- *Reduced-error pruning:* replace a subtree by a leaf whenever that does not increase error on a held-out validation set.
+- *Cost-complexity pruning* (CART; ESL §9.2): minimize $R_\alpha(T)=R(T)+\alpha|\tilde T|$, where $R$ is training error (or total weighted impurity, as in scikit-learn) and $|\tilde T|$ is the number of leaves. For an internal node $t$ with subtree $T_t$,
+$$\alpha_{\text{eff}}(t)=\frac{R(t)-R(T_t)}{|\tilde T_t|-1},$$
+the value of $\alpha$ at which collapsing $t$ into a leaf costs the same as keeping its subtree. Repeatedly collapse the node with the smallest $\alpha_{\text{eff}}$ (the weakest link) and recompute. This gives a nested sequence $T_0\supset T_1\supset\dots\supset\{\text{root}\}$ with increasing breakpoints, and for every $\alpha$ the optimal subtree is in the sequence. Choose $\alpha$ by $K$-fold CV, often with the one-standard-error rule. In scikit-learn this is `ccp_alpha` and `cost_complexity_pruning_path`.
+
+**In ensembles.** Random forests usually keep deep, unpruned trees because averaging removes their variance. Boosting uses shallow trees plus a per-leaf penalty ($\gamma$ in XGBoost), which is the same $\alpha|\tilde T|$ complexity term.""",
+        "key_points": [
+            "fully grown trees have zero training error and high variance; pre-pruning uses stopping rules (depth, min leaf size, min gain)",
+            "pre-pruning is myopic: a split with no immediate gain (XOR) can enable good later splits",
+            "cost-complexity criterion R(T) + alpha * (number of leaves); effective alpha of node t = (R(t) - R(T_t)) / (leaves(T_t) - 1)",
+            "weakest-link pruning repeatedly collapses the node with the smallest effective alpha, giving a nested sequence of subtrees",
+            "choose alpha by cross-validation (often the 1-SE rule); boosting's per-leaf penalty gamma plays the same role",
+        ],
+        "source": "https://scikit-learn.org/stable/modules/tree.html#minimal-cost-complexity-pruning",
+        "links": [{"label": "scikit-learn: minimal cost-complexity pruning", "url": "https://scikit-learn.org/stable/modules/tree.html#minimal-cost-complexity-pruning"}],
+    },
+    {
         "id": "ml-bagging-vs-boosting",
         "type": "recall",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "Bagging vs boosting",
         "difficulty": "easy",
         "priority": 3,
@@ -1528,7 +2047,7 @@ Rule of thumb: tuned gradient boosting usually wins on tabular data; random fore
         "id": "ml-invent-random-forest",
         "type": "intuition",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "Invent random-forest feature subsampling",
         "difficulty": "medium",
         "priority": 2,
@@ -1552,7 +2071,7 @@ Trade-off: smaller $m$ lowers $\rho$ but makes each tree individually worse (hig
         "id": "ml-invent-gradient-boosting",
         "type": "intuition",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "Invent gradient boosting",
         "difficulty": "medium",
         "priority": 3,
@@ -1580,7 +2099,7 @@ $\nu\in(0,1]$ is **shrinkage**. Smaller steps need more rounds but generalize be
         "id": "ml-adaboost-exponential-loss",
         "type": "math",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "AdaBoost's alpha from exponential loss",
         "difficulty": "medium",
         "priority": 2,
@@ -1606,7 +2125,7 @@ Training error: since $\mathbb 1[yF\le0]\le e^{-yF}$, the error is $\le\prod_mZ_
         "id": "ml-em-elbo-coordinate-ascent",
         "type": "math",
         "track": "ml",
-        "concept": "Clustering & EM",
+        "concept": "Clustering & latent variables",
         "title": "EM as coordinate ascent on the ELBO",
         "difficulty": "hard",
         "priority": 3,
@@ -1633,7 +2152,7 @@ Failures: EM converges only to a stationary point (local max or saddle), so it i
         "id": "ml-kmeans-objective-plusplus",
         "type": "recall",
         "track": "ml",
-        "concept": "Clustering & EM",
+        "concept": "Clustering & latent variables",
         "title": "k-means objective, convergence, and k-means++",
         "difficulty": "easy",
         "priority": 3,
@@ -1655,7 +2174,7 @@ Assumptions: k-means is the hard-assignment, $\sigma\to0$ limit of EM for a GMM 
         "id": "ml-pca-variance-reconstruction",
         "type": "math",
         "track": "ml",
-        "concept": "PCA",
+        "concept": "Dimensionality reduction",
         "title": "PCA: max variance = min reconstruction error",
         "difficulty": "medium",
         "priority": 3,
@@ -1674,6 +2193,34 @@ Practice: center first (otherwise PC1 chases the mean), standardize if units dif
             "with X = U S V^T: directions are columns of V, eigenvalues s_j^2/n, scores U_k S_k",
             "Eckart-Young: truncated SVD is the best rank-k approximation; center first and prefer SVD over forming X^T X",
         ],
+    },
+    {
+        "id": "ml-tsne-umap",
+        "type": "recall",
+        "track": "ml",
+        "concept": "Dimensionality reduction",
+        "title": "PCA vs t-SNE vs UMAP: what a 2-D embedding plot can tell you",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Compare PCA, t-SNE and UMAP: the objective each optimizes and what structure each preserves. What can and can't you conclude from a 2-D t-SNE or UMAP plot of learned embeddings? What do perplexity and initialization do?""",
+        "answer": r"""**PCA** is a linear projection that maximizes retained variance (equivalently, the best rank-$k$ reconstruction). It preserves large-scale, global geometry and has an out-of-sample map and interpretable directions. It can crush nonlinear manifolds, so local neighborhoods are mixed.
+
+**t-SNE** (van der Maaten & Hinton, 2008) builds high-dimensional affinities $p_{j\mid i}\propto\exp(-\|x_i-x_j\|^2/2\sigma_i^2)$. Each $\sigma_i$ is set by binary search so the conditional distribution has a target **perplexity**, an effective number of neighbors (typically 5–50); the affinities are then symmetrized. Low-dimensional affinities use a Student-t kernel, $q_{ij}\propto(1+\|y_i-y_j\|^2)^{-1}$, and the layout minimizes $\mathrm{KL}(P\|Q)$. That KL heavily penalizes placing true neighbors far apart, but barely penalizes placing distant points close, so the method preserves local neighborhoods, not global distances. The heavy tail solves the **crowding problem**: there is not enough room in 2-D for all moderately distant points, and the tail lets dissimilar points sit far apart. Exact cost is $O(n^2)$; Barnes–Hut and FFT approximations are near $O(n\log n)$.
+
+**UMAP** (McInnes et al., 2018) builds a weighted kNN graph and optimizes a fuzzy cross-entropy with attractive and repulsive terms, using SGD with negative sampling. It is faster, scales to millions of points and can embed new points.
+
+**Reading the plot.** Local neighborhoods (which points cluster together) are meaningful. Cluster sizes are not, because the adaptive bandwidths equalize density. Distances between clusters and the global arrangement are not reliable. Low perplexity can show clusters in pure noise, and continuous structure can be torn into islands. Run several perplexities and seeds, verify any claim in the original space, and never compute downstream statistics on the 2-D coordinates.
+
+**Initialization.** UMAP's apparently better global structure comes mostly from its spectral (Laplacian eigenmap) initialization; t-SNE initialized with PCA preserves global structure comparably (Kobak & Linderman, 2021).""",
+        "key_points": [
+            "PCA is a linear projection maximizing variance: preserves global structure, not nonlinear local neighborhoods",
+            "t-SNE matches Gaussian neighbor affinities (per-point bandwidth set by perplexity) to Student-t affinities by minimizing KL(P||Q), which preserves local neighborhoods",
+            "the heavy-tailed Student-t kernel addresses the crowding problem",
+            "cluster sizes, between-cluster distances and global layout are not meaningful; low perplexity can make noise look clustered",
+            "UMAP optimizes a fuzzy kNN-graph cross-entropy with negative sampling (faster, can embed new points); its global-structure advantage mostly comes from initialization",
+        ],
+        "source": "https://distill.pub/2016/misread-tsne/",
+        "links": [{"label": "Distill: How to use t-SNE effectively", "url": "https://distill.pub/2016/misread-tsne/"}, {"label": "UMAP (arXiv)", "url": "https://arxiv.org/abs/1802.03426"}],
     },
     {
         "id": "ml-auc-meaning",
@@ -1811,31 +2358,145 @@ Report the outer-fold mean ± spread, and remember that fold scores are correlat
             "the reported score after tuning must come from nested CV or an untouched test set",
         ],
     },
-    # ================================================================== Puzzles
     {
-        "id": "ml-puzzle-auc-by-hand",
-        "type": "puzzle",
+        "id": "ml-learning-curves",
+        "type": "recall",
         "track": "ml",
-        "concept": "Metrics & calibration",
-        "title": "Compute an AUC with ties by hand",
+        "concept": "Validation & data",
+        "title": "Diagnose bias vs variance with learning curves",
         "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Positives have scores $0.9, 0.6, 0.4$; negatives have scores $0.7, 0.4, 0.2$. Compute the ROC-AUC, counting tied pairs as $\tfrac12$. Give an exact fraction.""",
-        "final_answer": "13/18",
-        "accept": ["13/18", "0.7222", "0.722"],
-        "answer_tol": 1e-3,
-        "answer": r"""Count correctly ordered (pos, neg) pairs out of $3\times3=9$:
-- $0.9$ beats all three negatives: 3.
-- $0.6$ beats $0.4$ and $0.2$, loses to $0.7$: 2.
-- $0.4$ loses to $0.7$, ties $0.4$ (½), beats $0.2$: 1.5.
+        "priority": 3,
+        "prompt": r"""Your classifier has 1% training error and 12% validation error; humans get about 2%. Diagnose it. Which curves would you plot, what do high-bias and high-variance learning curves look like, and which fixes target each? What changes if the validation data come from a different distribution than the training data?""",
+        "answer": r"""**Diagnosis.** Use human error (2%) as a proxy for the Bayes error. Training error (1%) is already at or below it, so avoidable bias is not the problem. The 11-point gap between training and validation error is **variance**: the model is overfitting.
 
-Total $6.5/9 = 13/18\approx0.722$. Rank check: sorted ascending ranks are $0.2{:}1$, $0.4,0.4{:}2.5$ each, $0.6{:}4$, $0.7{:}5$, $0.9{:}6$. Then $R^+=6+4+2.5=12.5$ and $(12.5-6)/9=13/18$.""",
+**Learning curve** (training and validation error against training-set size $n$):
+- *High variance:* training error low, validation error much higher, and the gap still shrinking as $n$ grows. More data will help.
+- *High bias:* both curves plateau close together at an error well above the target. More data will not help.
+Also plot error against capacity or regularization strength (a validation curve), and training/validation loss against epochs: a validation loss that turns upward marks the early-stopping point.
+
+**Fixes.**
+- Variance: more data or augmentation, stronger regularization (L2, dropout, early stopping), fewer or better features, a simpler model, bagging or ensembling.
+- Bias: a bigger model, richer features, less regularization, longer training or a better optimizer, boosting.
+- Caveat: for over-parameterized deep nets, making the model bigger can also lower variance (double descent), so "shrink the model" is not automatic.
+
+**Distribution mismatch.** Hold out a *train-dev* set from the training distribution. Then:
+- train $\to$ train-dev gap = variance;
+- train-dev $\to$ dev gap = data mismatch (fix with more representative data or domain adaptation);
+- dev $\to$ test gap = overfitting to the dev set through repeated model selection (get a fresh dev set).""",
+        "key_points": [
+            "compare training error to a Bayes-error proxy (human level): train near human with a large train/validation gap means high variance",
+            "learning curve vs n: high variance = large gap with validation error still falling (more data helps); high bias = both errors plateau high and close (more data won't help)",
+            "variance fixes: more data/augmentation, regularization, early stopping, simpler model, bagging; bias fixes: more capacity/features, less regularization, longer training",
+            "a train-dev split separates variance (train vs train-dev) from data mismatch (train-dev vs dev)",
+            "a dev-vs-test gap means overfitting to the dev set through repeated selection",
+        ],
+        "source": "https://huyenchip.com/ml-interviews-book/contents/7.3-objective-functions,-metrics,-and-evaluation.html",
+        "links": [{"label": "Chip Huyen, ML interviews 7.3", "url": "https://huyenchip.com/ml-interviews-book/contents/7.3-objective-functions,-metrics,-and-evaluation.html"}],
     },
+    {
+        "id": "ml-feature-selection",
+        "type": "recall",
+        "track": "ml",
+        "concept": "Features & imperfect data",
+        "title": "Feature selection: filter, wrapper, embedded, and the traps",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Why select features at all? Compare filter, wrapper and embedded methods, with examples, costs and failure modes. How do correlated features and the evaluation protocol trip people up?""",
+        "answer": r"""**Why.** With many features relative to $n$, irrelevant ones add variance: test error can rise while training error falls. Fewer features also mean cheaper training and serving, cheaper data collection, interpretability, and fewer fragile or leaky inputs. Unlike PCA, selection keeps original features rather than building new ones.
+
+**Filter methods** score each feature on its own: correlation or F-test, $\chi^2$, mutual information, variance thresholds. They cost $O(nd)$ and are model-agnostic. But they are univariate: they miss interactions (with XOR labels each feature alone has zero mutual information with the label), and they keep redundant copies; mRMR adds a redundancy penalty. For $p\gg n$, univariate screening (SIS) before a penalized model is standard.
+
+**Wrapper methods** search subsets using model performance: forward or backward stepwise, recursive feature elimination (refit, drop the least important), best subset (combinatorial; feasible for moderate $p$ with mixed-integer solvers). They capture interactions and what the model actually uses, but they are expensive and high-variance: the search itself overfits whatever data scores it.
+
+**Embedded methods** select during training: lasso or elastic net (exact zeros), tree and boosting importances, sparsity-inducing priors. They are cheap, but the lasso picks one feature of a correlated group arbitrarily (unstable across resamples), and impurity-based (MDI) importances are biased toward high-cardinality and continuous features because they are computed on training data.
+
+**Correlated features.** Permutation importance of one feature in a correlated group understates the group, because the model leans on the others, and permuting creates unrealistic rows. Use grouped permutation, drop-column importance, or **stability selection** (Meinshausen & Bühlmann, 2010): rerun the lasso on subsamples and keep features selected often.
+
+**Protocol.** Selection is part of training. Selecting on all the data and then cross-validating gives optimistic, sometimes absurd, estimates (ESL §7.10.2: high CV accuracy on random labels). Put it inside each training fold, or use nested CV.""",
+        "key_points": [
+            "filter methods score features individually (correlation, chi2, mutual information): fast but miss interactions (XOR) and keep redundant features",
+            "wrapper methods (forward/backward stepwise, RFE, best subset) search subsets by model performance: capture interactions but are expensive and overfit the selection",
+            "embedded methods select during training (lasso/elastic net zeros, tree importances)",
+            "correlated features: lasso picks one arbitrarily; permutation importance understates a correlated group; MDI is biased toward high-cardinality features",
+            "selection must happen inside each training fold (or nested CV), otherwise the CV estimate is optimistically biased",
+            "stability selection or grouped/drop-column importance give more robust selections",
+        ],
+        "source": "https://huyenchip.com/ml-interviews-book/contents/8.1.2-questions.html",
+        "links": [{"label": "Chip Huyen, ML interviews 8.1.2", "url": "https://huyenchip.com/ml-interviews-book/contents/8.1.2-questions.html"}],
+    },
+    {
+        "id": "ml-missing-data",
+        "type": "recall",
+        "track": "ml",
+        "concept": "Features & imperfect data",
+        "title": "Missing data: MCAR, MAR, MNAR and what to do about each",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Two of your 20 features are missing in more than 30% of rows. Explain MCAR, MAR and MNAR, what each implies for dropping rows and for imputation, and how you would handle the missing values in practice, including for tree models, without biasing the evaluation.""",
+        "answer": r"""**Mechanisms** (Rubin, 1976), with $M$ the missingness indicator:
+- **MCAR**: $M$ is independent of all data (a sensor drops readings at random).
+- **MAR**: $M$ depends only on observed variables (older patients skip a questionnaire, and age is recorded).
+- **MNAR**: $M$ depends on the missing value itself (high earners withhold income). This cannot be tested or fixed from the observed data alone; it needs assumptions or a sensitivity analysis.
+
+**Dropping rows** (complete-case analysis) is unbiased under MCAR and wastes data; with 30% missing in two features it can discard half the rows. Under MAR it generally biases estimates. One useful exception: a regression of $y$ on $x$ stays consistent if missingness depends only on the covariates, not on $y$.
+
+**Imputation.**
+- Mean or median: keeps $n$, but shrinks the feature's variance (by the observed fraction, under MCAR), attenuates its correlations and distorts its distribution.
+- Model-based: regression, kNN, or MICE (chained equations), which uses all features.
+- Any single imputation treats guesses as data and understates uncertainty. For inference, use multiple imputation and combine with Rubin's rules.
+
+**Missingness indicators.** Add a binary "was missing" column. Missingness is often predictive in itself, especially under MNAR (a lab test that was never ordered). For prediction, imputation plus indicator is a strong default.
+
+**Trees.** XGBoost and LightGBM learn a default direction for missing values at each split. CART uses surrogate splits, and scikit-learn trees send NaNs to whichever child scores better.
+
+**Evaluation and serving.** Fit imputers inside each training fold (pipeline). Check that missingness rates and causes are the same in production: a feature that is missing more often at serving time, or missing for a different reason, silently shifts the input distribution. Before dropping a 30%-missing feature, check whether its missingness correlates with the label.""",
+        "key_points": [
+            "MCAR: missingness independent of all data; MAR: depends only on observed variables; MNAR: depends on the unobserved value itself (not testable from the data)",
+            "complete-case analysis is unbiased in general only under MCAR and wastes data",
+            "mean imputation shrinks variance and attenuates correlations; single imputation understates uncertainty (multiple imputation / MICE for inference)",
+            "add a missingness indicator: missingness itself can be predictive, especially under MNAR",
+            "gradient-boosted trees learn a default direction for missing values (CART uses surrogate splits)",
+            "fit imputers inside training folds and keep missingness patterns consistent between training and serving",
+        ],
+        "source": "https://huyenchip.com/ml-interviews-book/contents/7.2-sampling-and-creating-training-data.html",
+        "links": [{"label": "Chip Huyen, ML interviews 7.2", "url": "https://huyenchip.com/ml-interviews-book/contents/7.2-sampling-and-creating-training-data.html"}],
+    },
+    {
+        "id": "ml-invent-pu-learning",
+        "type": "intuition",
+        "track": "ml",
+        "concept": "Features & imperfect data",
+        "title": "Invent positive-unlabeled learning",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""You maintain a database of proteins known to take part in membrane signalling. Every recorded protein is a true positive, but many true positives are not yet recorded, and you have no confirmed negatives, only a large pool of unrecorded proteins. Assume each true positive was recorded with the same unknown probability $c$, independent of its features $x$. Using only $x$ and the recorded/unrecorded flag, propose a way to estimate calibrated $P(\text{true positive}\mid x)$, and say how you would estimate $c$. When does your method break?""",
+        "answer": r"""Let $t$ be the true label and $s=1$ if the protein is recorded. The assumption ("selected completely at random", Elkan & Noto, 2008) is $P(s=1\mid t=1,x)=c$ and $P(s=1\mid t=0,x)=0$.
+
+**Key identity.** $P(s=1\mid x)=P(s=1\mid t=1,x)\,P(t=1\mid x)=c\,P(t=1\mid x)$. So:
+1. Train an ordinary probabilistic classifier $g(x)\approx P(s=1\mid x)$ on recorded vs unrecorded, treating unrecorded as negative.
+2. Output $P(t=1\mid x)=g(x)/c$, clipped to $[0,1]$.
+
+The ranking is already correct without $c$, because dividing by a constant is monotone, so top-$k$ retrieval of candidate proteins needs no correction. Only probabilities and thresholds need $c$.
+
+**Estimating $c$.** On a held-out set of recorded positives, $c\approx$ the average of $g(x)$. For a recorded protein $t=1$, so $g(x)=c\,P(t=1\mid x)=c$ wherever positives are unambiguous. If positive and negative regions overlap, $P(t=1\mid x)<1$ there and this estimate is biased low. Equivalently, $c=P(s=1)/\pi$ when the class prior $\pi=P(t=1)$ is known.
+
+**Where it breaks.** If selection depends on $x$ (well-studied protein families get recorded more often), the constant-$c$ assumption fails and $g/c$ is distorted: the selected-at-random-given-$x$ (SAR) setting needs a model of the selection propensity. $g$ must be calibrated: a regularized logistic regression is fine, an overconfident model is not. With a known prior $\pi$, the risk-based alternative trains directly: $\pi\,\mathbb E_P[\ell(f,+)]+\mathbb E_U[\ell(f,-)]-\pi\,\mathbb E_P[\ell(f,-)]$, where nnPU (Kiryo et al., 2017) clips the negative-class part at zero to stop flexible models from overfitting.""",
+        "key_points": [
+            "assume labeled positives are selected completely at random: P(s=1 | t=1, x) = c constant, and negatives are never labeled",
+            "then P(s=1 | x) = c * P(t=1 | x): train a labeled-vs-unlabeled classifier and divide its probability by c",
+            "ranking by the labeled-vs-unlabeled classifier is already correct; c matters only for probabilities and thresholds",
+            "estimate c as the average predicted P(s=1|x) over held-out labeled positives (or c = P(s=1)/pi with a known prior)",
+            "breaks if selection depends on x or the classifier is miscalibrated; with a known prior, unbiased / non-negative PU risk (nnPU) is an alternative",
+        ],
+        "source": "https://cs229.stanford.edu/summer2019/ps1.pdf",
+        "links": [{"label": "CS229 PS1: incomplete, positive-only labels", "url": "https://cs229.stanford.edu/summer2019/ps1.pdf"}, {"label": "nnPU (Kiryo et al. 2017)", "url": "https://arxiv.org/abs/1703.00593"}],
+    },
+    # ================================================================== Puzzles
     {
         "id": "ml-puzzle-oob-fraction",
         "type": "puzzle",
         "track": "ml",
-        "concept": "Trees & ensembles",
+        "concept": "Ensembles & boosting",
         "title": "Out-of-bag fraction of a bootstrap sample",
         "difficulty": "easy",
         "priority": 2,
@@ -1846,22 +2507,6 @@ Total $6.5/9 = 13/18\approx0.722$. Rank check: sorted ascending ranks are $0.2{:
         "answer": r"""A specific point is missed by one draw with probability $1-\frac1n$, and by all $n$ independent draws with probability $(1-\frac1n)^n\to e^{-1}\approx0.368$. So about 36.8% of points are out-of-bag for each tree and about 63.2% appear at least once. Already at $n=10$ the probability is $0.9^{10}\approx0.349$.
 
 This is why bagging gives a free validation estimate: each point is OOB for about a third of the trees, and its OOB prediction averages only those. It also underlies the .632 bootstrap estimator of prediction error.""",
-    },
-    {
-        "id": "ml-puzzle-hypercube-neighborhood",
-        "type": "puzzle",
-        "track": "ml",
-        "concept": "Generalization",
-        "title": "How big is a 1% neighborhood in 10-D?",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Data are uniform in the unit hypercube $[0,1]^{10}$. You want an axis-aligned sub-cube neighborhood that contains 1% of the data on average (ignore boundary effects). What edge length does it need? Give three decimals.""",
-        "final_answer": "0.631",
-        "accept": ["0.63", "0.01^(1/10)", "10^-0.2"],
-        "answer_tol": 2e-3,
-        "answer": r"""The volume fraction must be $0.01$, so the edge $e$ satisfies $e^{10}=0.01$, giving $e=0.01^{1/10}=10^{-0.2}\approx0.631$. Each side of the "local" neighborhood spans 63% of that feature's range. For 10% of the data the edge is $0.1^{0.1}\approx0.794$.
-
-In $d$ dimensions the edge is $r^{1/d}\to1$, so local methods (k-NN, kernel smoothers) stop being local and average over most of the space. That bias is the curse of dimensionality (ESL §2.5).""",
     },
     {
         "id": "ml-puzzle-vc-rectangles",
@@ -1878,6 +2523,96 @@ In $d$ dimensions the edge is $r^{1/d}\to1$, so local methods (k-NN, kernel smoo
 
 **No 5 points can be shattered.** Among any 5 points, choose one point attaining each of min $x$, max $x$, min $y$, max $y$; that is at most 4 points. Label these $+$ and some remaining point $-$. Any axis-aligned rectangle containing the $+$ points contains their bounding box, which contains every point, including the $-$ one. So this labeling is impossible.
 
-Hence VC $=4$. In general, axis-aligned boxes in $\mathbb R^d$ have VC dimension $2d$.""",
+Hence VC $=4$. In general, axis-aligned boxes in $\mathbb R^d$ have VC dimension $2d$.
+
+Related facts (VC theory itself lives in the theory track): halfspaces in $\mathbb R^d$ have VC dimension $d+1$. Any $d+1$ affinely independent points can be shattered, while Radon's theorem splits any $d+2$ points into two groups with intersecting convex hulls, a labeling no hyperplane realizes. VC dimension is not parameter count: $\mathrm{sign}(\sin(\omega x))$ has one parameter and infinite VC dimension.""",
+    },
+    {
+        "id": "ml-puzzle-f1-random-baseline",
+        "type": "puzzle",
+        "track": "ml",
+        "concept": "Metrics & calibration",
+        "title": "F1 of a coin-flip classifier at 1% prevalence",
+        "difficulty": "easy",
+        "priority": 2,
+        "prompt": r"""1% of examples are positive. A classifier ignores its input and predicts "positive" with probability $1/2$, independently for each example. On a very large test set, what F1 score does it get for the positive class? Give four decimals.""",
+        "final_answer": "0.0196",
+        "accept": ["1/51", "0.0196", "0.01961", "0.019608"],
+        "answer_tol": 1e-4,
+        "answer": r"""Predictions are independent of labels, so precision equals the prevalence, $P=0.01$, and recall equals the positive-prediction rate, $R=0.5$:
+$$F_1=\frac{2PR}{P+R}=\frac{2\cdot0.01\cdot0.5}{0.51}=\frac{1}{51}\approx0.0196.$$
+
+In general, a random classifier that flags a fraction $q$ of examples has $F_1=2\pi q/(\pi+q)$ for prevalence $\pi$, which increases with $q$. The best trivial F1 comes from predicting everything positive: $2\pi/(1+\pi)\approx0.0198$. So the chance-level F1 under imbalance is about $2\pi$, not 0.5, the same lesson as PR-AUC's baseline of $\pi$. For the majority class, the same coin flip gets $F_1=2(0.99)(0.5)/1.49\approx0.664$, which is why "macro" vs "positive-class" F1 must be stated.""",
+        "source": "https://huyenchip.com/ml-interviews-book/contents/7.3-objective-functions,-metrics,-and-evaluation.html",
+    },
+    {
+        "id": "ml-puzzle-nb-duplicate-feature",
+        "type": "puzzle",
+        "track": "ml",
+        "concept": "Nearest neighbors & Bayes",
+        "title": "Naive Bayes with a duplicated feature",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Binary label $Y$ with $P(Y=1)=0.25$ and one binary feature $X$ with $P(X=1\mid Y=1)=0.8$, $P(X=1\mid Y=0)=0.4$. A data bug copies $X$ into a second column $X_2=X$. Naive Bayes is trained on $(X, X_2)$ with infinite data, so it learns the true marginals $P(Y)$, $P(X\mid Y)$, $P(X_2\mid Y)$ exactly. What is its test error rate?""",
+        "final_answer": "0.35",
+        "accept": ["0.35", "7/20", "35%"],
+        "answer_tol": 1e-3,
+        "answer": r"""**One feature (the Bayes classifier).** For $X=1$: $P(X{=}1,Y{=}1)=0.25\cdot0.8=0.20$ vs $P(X{=}1,Y{=}0)=0.75\cdot0.4=0.30$, so predict 0. For $X=0$: $0.05$ vs $0.45$, predict 0. It always predicts 0, with error $P(Y=1)=0.25$, which is the Bayes error.
+
+**With the copy**, NB multiplies the evidence twice. For $X=X_2=1$: $0.25\cdot0.8^2=0.16$ vs $0.75\cdot0.4^2=0.12$, so it now predicts 1. For $X=X_2=0$: $0.25\cdot0.2^2=0.01$ vs $0.75\cdot0.6^2=0.27$, predict 0. The error becomes
+$$P(X{=}1,Y{=}0)+P(X{=}0,Y{=}1)=0.30+0.05=0.35.$$
+
+Double counting the likelihood ratio ($2^2=4$ instead of $2$) overrides the 3:1 prior. Logistic regression would not suffer this: it would split one weight across the two identical columns and keep the same decision rule, error 0.25. Correlated features hurt NB's decisions, not just its calibration.""",
+        "source": "https://www.cs.cmu.edu/~tom/10701_sp11/midterm_sol.pdf",
+    },
+    {
+        "id": "ml-puzzle-ccp-alpha",
+        "type": "puzzle",
+        "track": "ml",
+        "concept": "Decision trees",
+        "title": "Weakest-link pruning: when does the tree collapse to its root?",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A classification tree has these training error rates $R(\cdot)$ (fraction of all training points misclassified if that node were a leaf):
+
+- root $t_1$: $R=0.40$, children $t_2$ and $t_3$;
+- $t_2$: $R=0.15$, children are leaves $t_4$ ($0.05$) and $t_5$ ($0.06$);
+- $t_3$: $R=0.20$, children are leaf $t_6$ ($0.02$) and node $t_7$;
+- $t_7$: $R=0.10$, children are leaves $t_8$ ($0.03$) and $t_9$ ($0.04$).
+
+Cost-complexity pruning minimizes $R(T)+\alpha\cdot(\text{number of leaves})$. What is the smallest $\alpha$ at which the optimal subtree is the root alone?""",
+        "final_answer": "0.065",
+        "accept": ["0.065", "13/200"],
+        "answer_tol": 1e-4,
+        "answer": r"""Effective $\alpha$ of a node: $(R(t)-R(T_t))/(|\text{leaves}(T_t)|-1)$. Prune the smallest, then recompute.
+
+- Full tree: $\alpha(t_2)=(0.15-0.11)/1=0.04$, $\alpha(t_7)=(0.10-0.07)/1=0.03$, $\alpha(t_3)=(0.20-0.09)/2=0.055$, $\alpha(t_1)=(0.40-0.20)/4=0.05$. Weakest link: **$t_7$ at 0.03**.
+- After collapsing $t_7$: $\alpha(t_3)=(0.20-0.12)/1=0.08$, $\alpha(t_1)=(0.40-0.23)/3\approx0.057$, $\alpha(t_2)=0.04$. Prune **$t_2$ at 0.04**.
+- Now leaves are $t_2,t_6,t_7$ with $R=0.27$: $\alpha(t_1)=(0.40-0.27)/2=0.065$ and $\alpha(t_3)=0.08$. The root is the weakest link: **collapse to the root at 0.065**.
+
+Check directly: the root ($0.40+\alpha$) beats the best competitor, the 3-leaf tree $\{t_2,t_6,t_7\}$ ($0.27+3\alpha$), exactly when $\alpha\ge0.065$. All other subtrees lose earlier. The tempting answer $0.05$ (the root's effective $\alpha$ in the full tree) is wrong: effective $\alpha$ values change as the tree is pruned, and $t_3$'s value even exceeds the root's at the end, so $t_3$ is never pruned on its own.""",
+        "source": "https://scikit-learn.org/stable/modules/tree.html#minimal-cost-complexity-pruning",
+    },
+    {
+        "id": "ml-puzzle-mean-imputation",
+        "type": "puzzle",
+        "track": "ml",
+        "concept": "Features & imperfect data",
+        "title": "Correlation after mean imputation",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A feature $x$ and the target $y$ have correlation $0.5$. In a very large dataset, 36% of the $x$ values are missing completely at random, and each missing value is replaced by the mean of the observed $x$ values. What correlation between the imputed feature and $y$ do you expect?""",
+        "final_answer": "0.4",
+        "accept": ["0.4", "2/5", "0.40"],
+        "answer_tol": 1e-3,
+        "answer": r"""Let $m=0.36$ be the missing fraction and $\tilde x$ the imputed feature. Imputed entries sit exactly at the mean, so they contribute nothing to deviations. Under MCAR the observed rows are a random subset:
+- $\mathrm{Var}(\tilde x)=(1-m)\,\mathrm{Var}(x)$;
+- $\mathrm{Cov}(\tilde x,y)=(1-m)\,\mathrm{Cov}(x,y)$.
+
+Hence
+$$\rho(\tilde x,y)=\frac{(1-m)\mathrm{Cov}(x,y)}{\sqrt{(1-m)\mathrm{Var}(x)}\,\sigma_y}=\sqrt{1-m}\;\rho=0.8\times0.5=0.4.$$
+
+Side notes: the slope of $y$ on $\tilde x$ alone, $\mathrm{Cov}/\mathrm{Var}$, is unchanged here, but the slope of $\tilde x$ on $y$ shrinks by $1-m$. With other correlated covariates in the model, coefficients become biased too. Mean imputation also understates uncertainty, which is why multiple imputation or a missingness indicator is preferred.""",
+        "source": "https://huyenchip.com/ml-interviews-book/contents/7.2-sampling-and-creating-training-data.html",
     },
 ]

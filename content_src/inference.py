@@ -1,5 +1,6 @@
 # Inference & Efficiency track for Forward Pass.
 # Code items are numpy-only and deterministic; recall/math items are interview-grade summaries.
+# Quality pass 2026-12-02: see reports/quality/inference.md.
 
 ITEMS = [
     # ------------------------------------------------------------------ KV cache
@@ -73,20 +74,6 @@ Pitfalls: using query heads instead of KV heads (overstates GQA models by $H/H_{
         ],
     },
     {
-        "id": "inf-puzzle-kv-per-token",
-        "type": "puzzle",
-        "track": "inference",
-        "concept": "KV cache",
-        "title": "KV KiB per token (Llama-3-70B shape)",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""A model has 80 layers, 8 KV heads, head dimension 128, and stores its KV cache in bf16. How many **KiB** of KV cache does each generated token add (all layers, K and V)?""",
-        "final_answer": "320",
-        "accept": ["320", "320 KiB", "320KiB"],
-        "answer_tol": 1e-9,
-        "answer": r"""$2 \times 80 \times 8 \times 128 \times 2 = 327{,}680$ bytes $= 327{,}680 / 1024 = 320$ KiB per token.""",
-    },
-    {
         "id": "inf-kv-compression",
         "type": "recall",
         "track": "inference",
@@ -132,7 +119,7 @@ It does **not** extend the context window. Evicted content is gone, so the model
             "does not extend effective context: evicted information cannot be recalled",
         ],
     },
-    # ------------------------------------------------------------------ Roofline & performance
+    # ------------------------------------------------------------------ Roofline & latency
     {
         "id": "inf-prefill-vs-decode",
         "type": "recall",
@@ -256,102 +243,203 @@ Choose $B$ as the largest batch whose measured TPOT (p50/p99) meets the SLO. The
             "larger batches also raise TTFT/queueing and prefill-decode interference",
         ],
     },
-    # ------------------------------------------------------------------ Attention kernels
+    {
+        "id": "inf-moe-decode-experts",
+        "type": "math",
+        "track": "inference",
+        "concept": "Roofline & latency",
+        "title": "MoE decode: experts touched per step and the batch needed",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""An MoE layer has $E$ routed experts and each token picks $k$ of them. Assume routing is uniform and independent across tokens.
+
+(a) In one decode step with $B$ tokens, what is the expected number of distinct experts whose weights must be read from HBM? Evaluate it for $E=8, k=2$ at $B = 1, 8, 32$, and for $E=256, k=8$ (DeepSeek-V3-like) at $B = 1, 32, 256$.
+(b) How many tokens does an active expert see on average? Roughly what batch makes the expert FFNs compute-bound on a GPU whose bf16 ridge is about 300 FLOP/byte?
+(c) What do (a) and (b) imply for serving MoE models?""",
+        "answer": r"""(a) An expert is missed by one token with probability $1 - k/E$, and by all $B$ tokens with probability $(1-k/E)^B$. By linearity of expectation:
+$$E[\#\text{experts}] = E\left(1 - (1 - k/E)^B\right).$$
+- $E=8, k=2$: 2.0 at $B=1$, 7.2 at $B=8$, 8.0 at $B=32$.
+- $E=256, k=8$: 8 at $B=1$, about 163 at $B=32$, about 256 at $B=256$.
+
+At batch 1 only the active parameters are read. By a few dozen tokens almost every expert is read, so weight traffic approaches the **total** parameter count, while FLOPs per token still match the active count.
+
+(b) Total expert slots per step are $Bk$, spread over $E$ experts, so each expert sees about $Bk/E$ tokens. An expert matmul's intensity is about the number of tokens sharing its weight read, so it is compute-bound only when $Bk/E \gtrsim 300$, i.e. $B \gtrsim 300\,E/k$. That is about 1,200 tokens for $E/k = 4$ and about 9,600 for $E/k = 32$: the dense critical batch multiplied by the sparsity factor.
+
+(c)
+- Small-batch MoE decode is latency-cheap (only $k$ experts read), but its throughput advantage disappears in the bandwidth-bound middle regime.
+- Efficient MoE serving needs very large aggregate batches. That is achieved with expert parallelism across many GPUs, so each GPU holds few experts and receives tokens from many replicas. DeepSeek-V3's decode unit uses 320 GPUs with EP320 (one expert per GPU) and redundant copies of hot experts.
+- The costs: two all-to-alls per layer (dispatch and combine), and stragglers from load imbalance.""",
+        "key_points": [
+            "expected distinct experts = E * (1 - (1 - k/E)^B) by linearity of expectation",
+            "numbers: 7.2 of 8 at B=8 (E=8,k=2); ~163 of 256 at B=32 (E=256,k=8): weight traffic approaches total, not active, parameters",
+            "each active expert sees ~B*k/E tokens, so expert matmuls are compute-bound only for B >~ ridge * E/k",
+            "MoE critical batch is the dense one times the sparsity factor E/k (~9,600 tokens for E/k = 32)",
+            "serving needs huge aggregate batches via expert parallelism across many GPUs (DeepSeek-V3: EP320), paying all-to-all and load-imbalance costs",
+        ],
+        "source": "https://jax-ml.github.io/scaling-book/inference/",
+        "links": [
+            {"label": "How to Scale Your Model: inference", "url": "https://jax-ml.github.io/scaling-book/inference/"},
+            {"label": "DeepSeek-V3 (arXiv)", "url": "https://arxiv.org/abs/2412.19437"},
+        ],
+    },
+    # ------------------------------------------------------------------ Decode attention kernels
     {
         "id": "inf-flashattention",
         "type": "recall",
         "track": "inference",
-        "concept": "Attention kernels",
-        "title": "What FlashAttention actually changes",
+        "concept": "Decode attention kernels",
+        "title": "Flash-Decoding: why decode attention needs split-KV",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""FlashAttention is "exact attention, faster". Where does the speedup come from if FLOPs do not drop? Cover tiling, online softmax, what is stored for backward, and memory complexity.""",
-        "answer": r"""Standard attention writes $S = QK^\top$ and $P = \mathrm{softmax}(S)$, both $N \times N$, to HBM and reads them back. For realistic head dims the kernel is **bandwidth-bound** on those $O(N^2)$ reads and writes, not on matmul FLOPs.
+        "prompt": r"""At decode time (one new query token per sequence), a FlashAttention-2 kernel can leave most of a GPU idle, even though attention over a long KV cache dominates the step time. Explain why. How does Flash-Decoding (split-KV) fix it while keeping the result exact? How should a decode kernel treat GQA query heads and a paged KV cache, and when does splitting stop paying off?
 
-FlashAttention is **IO-aware**. It tiles $Q$, $K$, $V$ into blocks that fit in on-chip SRAM and fuses matmul, mask, softmax and the multiply by $V$ in one kernel. $S$ and $P$ are never materialized in HBM. Softmax over a row is computed incrementally with **online softmax**. For each key block it updates the running max $m$ and the running normalizer $\ell$, rescales the partial output by $e^{m_{old}-m_{new}}$, and adds the new block's contribution. The result is exactly softmax attention, not an approximation.
+(FlashAttention's tiling and online softmax for training and prefill are covered in the transformers track. Focus here on decode.)""",
+        "answer": r"""**Why FA2 underuses the GPU at decode.** FA2 gives each thread block one (batch, head, query-block) tile. At decode the query length is 1, so there are only $B \cdot h$ blocks. With batch 1 and 16 heads that is 16 blocks on a GPU with 100+ SMs. Each block then streams the whole $T$-token cache alone, so most SMs idle exactly when the cache is long.
 
-For backward it saves only $O$ and the per-row log-sum-exp ($O(N)$ extra memory) and **recomputes** $S$ and $P$ blockwise from $Q$, $K$, $V$. That costs more FLOPs but much less IO, so it is still faster. HBM accesses fall from $\Theta(Nd + N^2)$ to $O(N^2 d^2 / M)$ for SRAM size $M$.
+**Split-KV (Flash-Decoding).** Partition the cached sequence into $S$ chunks and launch $B \cdot h \cdot S$ blocks. Each block computes attention of the query against its chunk only and writes a chunk-normalized partial output $o_c$ plus its log-sum-exp $\ell_c = m_c + \log\sum_{j\in c} e^{s_j - m_c}$. A second, small reduction kernel computes $\ell = \log\sum_c e^{\ell_c}$ and $o = \sum_c e^{\ell_c - \ell}\, o_c$. This is exact, the same algebra as online softmax applied across chunks. The CRFM post reports attention up to 50x faster than FlashAttention and up to 8x faster end-to-end decoding at very long context (CodeLlama-34B).
 
-FA-2 improves work partitioning (parallelism over sequence length, fewer non-matmul FLOPs). FA-3 uses Hopper asynchrony and FP8. For decode (one query), FlashDecoding splits along the KV length so the GPU still has enough parallel work.""",
+**GQA.** Load each K/V tile once and use it for all $h/g$ query heads in the group (pack them as rows of the query tile), so each byte of cache serves several heads.
+
+**Paged KV.** The kernel walks the block table and gathers pages. vLLM's PagedAttention V2 uses the same partition-then-reduce scheme for long sequences.
+
+**When not to split.** If $B \cdot h$ already fills the SMs (large batch), or the context is short, the extra reduction pass and the HBM writes of the partials cost more than they save. Engines pick $S$ by a heuristic on SM count, $B \cdot h$ and $T$.""",
         "key_points": [
-            "standard attention is bound by HBM reads/writes of N x N scores and probabilities, not FLOPs",
-            "tiles Q,K,V into SRAM and fuses the whole attention computation; never materializes S or P in HBM",
-            "online softmax: running max and normalizer with rescaling of partial outputs; result is exact",
-            "backward stores only output and log-sum-exp, recomputes attention blockwise (more FLOPs, less IO)",
-            "extra memory O(N) instead of O(N^2); fewer HBM accesses gives the wall-clock speedup",
+            "FA2 parallelizes over batch x heads x query blocks; at decode the query length is 1, so small batches give too few thread blocks to fill the SMs",
+            "split-KV: partition the cached sequence into chunks processed in parallel, each writing a chunk-normalized partial output and its log-sum-exp",
+            "a reduction rescales partials by exp(lse_c - lse_total) and sums them, so the result is exact",
+            "GQA kernels read each K/V tile once for all query heads in the group; paged caches are gathered through the block table",
+            "splitting pays at small batch and long context; at large batch the extra reduction and partial writes cost more than they gain",
         ],
-        "links": [{"label": "FlashAttention (arXiv)", "url": "https://arxiv.org/abs/2205.14135"}],
+        "source": "https://crfm.stanford.edu/2023/10/12/flashdecoding.html",
+        "links": [{"label": "Flash-Decoding (Stanford CRFM)", "url": "https://crfm.stanford.edu/2023/10/12/flashdecoding.html"}],
     },
     {
         "id": "inf-online-softmax-attention",
         "type": "code",
         "track": "inference",
-        "concept": "Attention kernels",
-        "title": "Blockwise attention with online softmax",
-        "difficulty": "hard",
+        "concept": "Decode attention kernels",
+        "title": "Split-KV decode attention with log-sum-exp merge",
+        "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""Implement FlashAttention's forward recurrence in NumPy:
+        "prompt": r"""Implement one decode step of attention the way Flash-Decoding does it: split the KV cache into chunks, compute each chunk independently, then merge.
 
 ```python
-attention_online(Q, K, V, block_size) -> np.ndarray   # shape (m, dv)
+split_kv_decode(q, K, V, n_splits) -> (out, lse)
 ```
 
-- `Q`: (m, d), `K`: (n, d), `V`: (n, dv). Output must equal $\mathrm{softmax}(QK^\top/\sqrt d)\,V$ (row-wise softmax).
-- Process keys/values in consecutive blocks of `block_size` rows (the last block may be shorter). Keep per-query running max $m$, running normalizer $\ell$ and an unnormalized accumulator; when a new block raises the max, rescale the old state by $e^{m_{old}-m_{new}}$.
-- Never build the full (m, n) score matrix. It must stay finite for logits in the thousands.
+- `q`: `(h, d)`, the queries of `h` heads for **one** new token (for example the query heads of one GQA group), all attending to the same cache. `K`: `(T, d)`, `V`: `(T, dv)`, with `T >= 1`. Scores are $s = qK^\top/\sqrt d$.
+- Split the positions `0..T-1` with `np.array_split(np.arange(T), n_splits)`. Chunks may be empty when `n_splits > T`.
+- **Per chunk** $c$ (independently): partial output $o_c = \mathrm{softmax}(s_c)\,V_c$ (normalized *within* the chunk) and $\ell_c = \log\sum_{j\in c} e^{s_j}$, computed stably. An empty chunk contributes nothing.
+- **Merge:** $\ell = \log\sum_c e^{\ell_c}$, $\;\text{out} = \sum_c e^{\ell_c - \ell}\, o_c$.
+- Return `out` with shape `(h, dv)` and `lse` = $\ell$ with shape `(h,)`. Both must stay finite for logits in the thousands.
 
-**Example**
+**Example** (`d = 1`, scores `[2, 0, 2, 0]`)
 ```
-Q = np.array([[1., 0.]]); K = np.array([[1., 0.], [0., 1.]]); V = np.array([[1.], [3.]])
-attention_online(Q, K, V, 1)  ->  array([[1.66...]])   # weights softmax([1,0]/sqrt(2))
+split_kv_decode([[2.]], [[1.],[0.],[1.],[0.]], [[1.],[0.],[3.],[0.]], 2)
+-> (array([[1.7616]]), array([2.8201]))
+# chunk 0: o = e^2/(e^2+1) = 0.8808,   l = log(e^2+1)
+# chunk 1: o = 3e^2/(e^2+1) = 2.6424,  l = log(e^2+1)   -> equal weights, out = 1.7616
 ```
 
-The helpers `_data(seed, m, n, d, dv, scale)` and `_ref_attn(Q, K, V)` exist only for the tests.""",
-        "setup": r"""def _data(seed, m=3, n=10, d=8, dv=5, scale=1.0):
+The helpers `_data(seed, h, T, d, dv, scale)` and `_ref(q, K, V)` exist only for the tests.""",
+        "setup": r"""def _data(seed, h=2, T=10, d=8, dv=5, scale=1.0):
     rng = np.random.default_rng(seed)
-    return rng.standard_normal((m, d)) * scale, rng.standard_normal((n, d)) * scale, rng.standard_normal((n, dv))
+    return rng.standard_normal((h, d)) * scale, rng.standard_normal((T, d)) * scale, rng.standard_normal((T, dv))
 
-def _ref_attn(Q, K, V):
-    S = Q @ K.T / np.sqrt(Q.shape[1])
-    S = S - S.max(axis=1, keepdims=True)
-    P = np.exp(S)
-    P = P / P.sum(axis=1, keepdims=True)
-    return P @ V
+def _ref(q, K, V):
+    q = np.atleast_2d(np.asarray(q, float))
+    S = q @ np.asarray(K, float).T / np.sqrt(q.shape[1])
+    m = S.max(axis=1)
+    P = np.exp(S - m[:, None])
+    l = P.sum(axis=1)
+    return (P @ np.asarray(V, float)) / l[:, None], m + np.log(l)
 """,
-        "starter": "def attention_online(Q, K, V, block_size):\n    import numpy as np\n    pass\n",
-        "solution": r"""def attention_online(Q, K, V, block_size):
+        "starter": "def split_kv_decode(q, K, V, n_splits):\n    import numpy as np\n    pass\n",
+        "solution": r"""def split_kv_decode(q, K, V, n_splits):
     import numpy as np
-    Q = np.asarray(Q, dtype=float); K = np.asarray(K, dtype=float); V = np.asarray(V, dtype=float)
-    m_rows, d = Q.shape
-    scale = 1.0 / np.sqrt(d)
-    m = np.full(m_rows, -np.inf)
-    l = np.zeros(m_rows)
-    acc = np.zeros((m_rows, V.shape[1]))
-    for s in range(0, K.shape[0], block_size):
-        Kb, Vb = K[s:s + block_size], V[s:s + block_size]
-        S = (Q @ Kb.T) * scale
-        m_new = np.maximum(m, S.max(axis=1))
-        alpha = np.exp(m - m_new)
-        P = np.exp(S - m_new[:, None])
-        l = l * alpha + P.sum(axis=1)
-        acc = acc * alpha[:, None] + P @ Vb
-        m = m_new
-    return acc / l[:, None]
+    q = np.atleast_2d(np.asarray(q, dtype=float))
+    K = np.asarray(K, dtype=float)
+    V = np.asarray(V, dtype=float)
+    scale = 1.0 / np.sqrt(q.shape[1])
+    lses, outs = [], []
+    for idx in np.array_split(np.arange(K.shape[0]), n_splits):
+        if len(idx) == 0:
+            continue                                  # empty chunk: lse = -inf, no contribution
+        s = (q @ K[idx].T) * scale                    # (h, chunk)
+        m = s.max(axis=1, keepdims=True)
+        p = np.exp(s - m)
+        l = p.sum(axis=1, keepdims=True)
+        outs.append((p @ V[idx]) / l)                 # chunk-normalized partial output
+        lses.append((m + np.log(l))[:, 0])            # chunk log-sum-exp
+    L = np.stack(lses)                                # (chunks, h)
+    M = L.max(axis=0)
+    w = np.exp(L - M)                                 # e^(l_c - M), safe
+    lse = M + np.log(w.sum(axis=0))
+    out = sum(w[c][:, None] * outs[c] for c in range(len(outs))) / w.sum(axis=0)[:, None]
+    return out, lse
 """,
         "tests": [
-            {"call": "attention_online(np.array([[1., 0.]]), np.array([[1., 0.], [0., 1.]]), np.array([[1.], [3.]]), 1)",
-             "expect": "_ref_attn(np.array([[1., 0.]]), np.array([[1., 0.], [0., 1.]]), np.array([[1.], [3.]]))"},
-            {"call": "attention_online(*_data(0), block_size=3)", "expect": "_ref_attn(*_data(0))"},
-            {"call": "attention_online(*_data(1, m=4, n=17, d=16, dv=3), block_size=5)", "expect": "_ref_attn(*_data(1, m=4, n=17, d=16, dv=3))", "hidden": True},
-            {"call": "attention_online(*_data(2, scale=30.0), block_size=4)", "expect": "_ref_attn(*_data(2, scale=30.0))", "hidden": True},
-            {"call": "attention_online(*_data(3, n=6), block_size=100)", "expect": "_ref_attn(*_data(3, n=6))", "hidden": True},
-            {"call": "attention_online(*_data(4, n=1), block_size=1)", "check": "np.allclose(out, _data(4, n=1)[2].repeat(3, axis=0))", "hidden": True},
+            {"call": "split_kv_decode([[2.]], [[1.],[0.],[1.],[0.]], [[1.],[0.],[3.],[0.]], 2)",
+             "expect": "(np.array([[2 * math.e ** 2 / (math.e ** 2 + 1)]]), np.array([math.log(2 * math.e ** 2 + 2)]))"},
+            {"call": "split_kv_decode(*_data(0), n_splits=3)", "expect": "_ref(*_data(0))"},
+            {"call": "split_kv_decode(*_data(1, h=4, T=37, d=16, dv=3), n_splits=5)", "expect": "_ref(*_data(1, h=4, T=37, d=16, dv=3))", "hidden": True},
+            {"call": "split_kv_decode(*_data(2, T=3), n_splits=8)", "expect": "_ref(*_data(2, T=3))", "hidden": True},
+            {"call": "split_kv_decode(*_data(3, scale=40.0), n_splits=4)", "expect": "_ref(*_data(3, scale=40.0))", "hidden": True},
+            {"call": "split_kv_decode(*_data(4, h=3, T=1), n_splits=1)", "expect": "_ref(*_data(4, h=3, T=1))", "hidden": True},
+            {"call": "(lambda q, K, V: split_kv_decode(q, K, V, 2)[0] - split_kv_decode(q, K, V, 7)[0])(*_data(5, T=50, scale=3.0))",
+             "check": "np.allclose(out, 0, atol=1e-9)", "hidden": True},
         ],
-        "answer": r"""State per query row: $m$ (max so far), $\ell$ (sum of $e^{s-m}$ so far), $a$ (sum of $e^{s-m} v$ so far). For each block: $m' = \max(m, \max_j s_j)$, $\alpha = e^{m - m'}$, $\ell \leftarrow \alpha\ell + \sum_j e^{s_j - m'}$, $a \leftarrow \alpha a + \sum_j e^{s_j-m'} v_j$. Return $a/\ell$. Starting from $m=-\infty$ gives $\alpha = 0$ on the first block with no special case.
+        "answer": r"""Per chunk keep three numbers per head: the chunk max $m_c$, the normalizer, and the normalized output $o_c$. Folding $m_c$ into $\ell_c = m_c + \log\sum e^{s-m_c}$ makes the merge one log-sum-exp across chunks. Subtracting $\max_c \ell_c$ before exponentiating keeps the merge finite for huge logits. The result is the exact softmax over all $T$ keys: $e^{\ell_c-\ell}$ is the share of total softmax mass that falls in chunk $c$.
 
-Cost: same $O(mnd)$ FLOPs, extra memory $O(m \cdot \text{block})$ instead of $O(mn)$. On a GPU the block lives in SRAM, which is the whole point. Saving $m + \log \ell$ (the log-sum-exp) per row is all backward needs to recompute $P$.
+**Cost.** Same FLOPs as plain attention, plus $O(S \cdot h \cdot d_v)$ extra writes and reads for the partials. On a GPU each chunk is a separate thread block, so a long cache keeps every SM busy even at batch 1. The reduction is a second, tiny kernel. Returning `lse` also lets you merge with other partial results: the attention over a shared prefix cache plus a per-request suffix (cascade attention), or over the pages of a paged cache.
 
-Pitfalls: forgetting to rescale the accumulator as well as $\ell$, normalizing per block, and computing $e^{s}$ before subtracting the max, which overflows on the scale-30 test.""",
+**Pitfalls**
+- Averaging the chunk outputs, or weighting them by chunk length, instead of by $e^{\ell_c}$.
+- Weighting by un-shifted sums $\sum e^{s-m_c}$ that use different maxes in different chunks.
+- Producing `nan` from an empty chunk ($-\infty - (-\infty)$).
+- Forgetting the $1/\sqrt d$ scale in $\ell_c$ while using it for $o_c$.""",
+        "source": "https://crfm.stanford.edu/2023/10/12/flashdecoding.html",
+    },
+    {
+        "id": "inf-decode-attn-intensity",
+        "type": "math",
+        "track": "inference",
+        "concept": "Decode attention kernels",
+        "title": "Arithmetic intensity of decode attention: MHA, GQA, MQA, MLA",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""One decode step for one sequence: a single new token attends to a cache of $T$ tokens. The layer has $h$ query heads, $g$ KV heads, head dimension $d$, and a bf16 cache.
+
+(a) Derive the FLOPs and the bytes read for the attention part (ignore projections), and hence its arithmetic intensity in FLOP/byte.
+(b) Evaluate it for MHA, for GQA with 64 query and 8 KV heads, and for MQA with 64 query heads.
+(c) DeepSeek-style MLA caches one 576-element vector per token (a 512-d latent plus a 64-d RoPE key), shared by all 128 heads. With the up-projections absorbed, each head scores against the 576-d vector and reads out a 512-d value. Estimate the intensity.
+(d) Why does a larger batch not help? Which levers do raise it?""",
+        "answer": r"""(a) Per query head: $QK^\top$ costs $2Td$ FLOPs and $PV$ another $2Td$, so the total is $4Tdh$. Bytes: K and V for $g$ heads, $2 \cdot T \cdot d \cdot g$ elements at 2 B, so $4Tdg$. Intensity $= 4Tdh / 4Tdg = h/g$ FLOP/byte: the number of query heads served by each KV head. It does not depend on $T$.
+
+(b)
+- MHA ($h=g$): about 1 FLOP/byte.
+- GQA 64/8: about 8.
+- MQA ($g=1$, $h=64$): about 64.
+
+All of these are far below an H100-class ridge of about 300, so decode attention time is simply KV bytes / bandwidth.
+
+(c) MLA: per cached token, $128 \times 2 \times (576 + 512) \approx 2.8\times10^5$ FLOPs against $576 \times 2 = 1152$ bytes, so about 240 FLOP/byte. That is close to the ridge. MLA decode attention is nearly compute-bound, which is a different kernel regime from GQA decode.
+
+(d) Every sequence reads its own cache. Bytes and FLOPs both grow with $B$, so the ratio stays put; only the weight matmuls amortize over the batch. The levers that do raise it:
+- more query heads per KV head (GQA, MQA, MLA);
+- fewer bytes per element (FP8 or int4 KV cache);
+- more query tokens per cache read: speculative verification of $\gamma+1$ tokens, or parallel samples and beams sharing a prefix that is read once, which multiply intensity by the number of queries.
+
+Split-KV adds parallelism, not intensity.""",
+        "key_points": [
+            "attention FLOPs ~ 4*T*d per query head; bytes ~ 2*T*d*2 per KV head in bf16",
+            "intensity ~ h/g FLOP/byte (query heads per KV head), independent of T: MHA ~1, GQA-8 ~8, MQA ~h",
+            "MLA: 128 heads share one 576-element latent, giving ~240 FLOP/byte, near the ridge (almost compute-bound)",
+            "batching does not raise it because each sequence reads its own cache",
+            "levers: share KV across more query heads, quantize the cache, put more query tokens per cache read (speculative verification, shared prefixes)",
+        ],
+        "source": "https://github.com/stanford-cs336/spring2025-lectures",
+        "links": [{"label": "Stanford CS336 lectures (inference)", "url": "https://github.com/stanford-cs336/spring2025-lectures"}],
     },
     # ------------------------------------------------------------------ Decoding & sampling
     {
@@ -540,6 +628,107 @@ Length bias: summed log-probs favour short sequences, so systems divide by $|y|^
 
 Why LLM chat rarely uses beam search: it maximizes likelihood, which for open-ended generation gives bland, repetitive text (likelihood is not quality). It also multiplies KV cache by $B$ (paged attention shares the prefix with copy-on-write). Beam search still shows up in constrained or structured decoding, MT/ASR, and in step-level search with a verifier (PRM-guided beams), where the score is no longer LM likelihood.""",
     },
+    {
+        "id": "inf-constrained-decoding",
+        "type": "code",
+        "track": "inference",
+        "concept": "Decoding & sampling",
+        "title": "Grammar-constrained decoding with a DFA token mask",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Structured-output engines (Outlines, XGrammar, JSON mode) compile the allowed language into an automaton and mask every token that would leave it. Implement the two core pieces.
+
+```python
+allowed_mask(vocab, delta, state, accepting, eos_id) -> np.ndarray   # bool, shape (V,)
+constrained_greedy(logits_fn, vocab, delta, start, accepting, eos_id, max_tokens) -> list[int]
+```
+
+- `vocab`: list of token strings. `vocab[eos_id]` is the end-of-sequence token (its text is ignored). All other tokens are non-empty and may span **several characters**.
+- `delta`: dict `{(state, char): next_state}` of a DFA. A missing key means that character is not allowed in that state.
+- A non-EOS token is allowed in `state` iff feeding **all** its characters through `delta` from `state` never hits a missing key. EOS is allowed iff `state in accepting`.
+- `constrained_greedy`: start from `start` with output `[]`. Each step call `logits_fn(tuple(out))` (a length-V array), pick the **allowed** token with the highest logit (ties: lowest id), append it, and advance the state through all of its characters. Stop after appending EOS, after `max_tokens` tokens, or when no token is allowed. Return the token ids.
+
+**Example** (language `yes|no`; `YN_VOCAB`, `YN_DELTA`, `toy_logits` are provided)
+```
+YN_VOCAB = ["<eos>", "y", "yes", "no", "n", "o", "es", "e", "s", "maybe"]
+YN_DELTA: 0-y->1-e->2-s->3,  0-n->4-o->5,  accepting {3, 5}
+allowed_mask(YN_VOCAB, YN_DELTA, 0, {3, 5}, 0)
+    -> [F, T, T, T, T, F, F, F, F, F]      # "y", "yes", "no", "n"
+constrained_greedy(toy_logits, YN_VOCAB, YN_DELTA, 0, {3, 5}, 0, 10)
+    -> [1, 7, 8, 0]                        # "y" + "e" + "s" + <eos>; the model wanted "maybe"
+```""",
+        "setup": r"""YN_VOCAB = ["<eos>", "y", "yes", "no", "n", "o", "es", "e", "s", "maybe"]
+YN_DELTA = {(0, "y"): 1, (1, "e"): 2, (2, "s"): 3, (0, "n"): 4, (4, "o"): 5}
+_TOY = [[0, 2, 1, 0.5, 0, 0, 0, 0, 0, 5], [3, 0, 0, 0, 0, 0, 1, 2, 4, 5],
+        [3, 0, 0, 0, 0, 0, 0, 1, 0.5, 5], [0, 1, 1, 1, 1, 1, 1, 1, 1, 9]]
+
+def toy_logits(prefix):
+    return np.array(_TOY[min(len(prefix), 3)], dtype=float)
+
+NUM_VOCAB = ["<eos>", "-", "12", "3", "-4", "a", "1a", "--", "0"]
+NUM_DELTA = {(0, "-"): 1}
+for _c in "0123456789":
+    NUM_DELTA[(0, _c)] = 2
+    NUM_DELTA[(1, _c)] = 2
+    NUM_DELTA[(2, _c)] = 2
+""",
+        "starter": "def allowed_mask(vocab, delta, state, accepting, eos_id):\n    import numpy as np\n    pass\n\n\ndef constrained_greedy(logits_fn, vocab, delta, start, accepting, eos_id, max_tokens):\n    import numpy as np\n    pass\n",
+        "solution": r"""def allowed_mask(vocab, delta, state, accepting, eos_id):
+    import numpy as np
+    mask = np.zeros(len(vocab), dtype=bool)
+    for t, text in enumerate(vocab):
+        if t == eos_id:
+            mask[t] = state in accepting
+            continue
+        s, ok = state, len(text) > 0
+        for ch in text:
+            s = delta.get((s, ch))
+            if s is None:
+                ok = False
+                break
+        mask[t] = ok
+    return mask
+
+
+def constrained_greedy(logits_fn, vocab, delta, start, accepting, eos_id, max_tokens):
+    import numpy as np
+    out, state = [], start
+    for _ in range(max_tokens):
+        idx = np.flatnonzero(allowed_mask(vocab, delta, state, accepting, eos_id))
+        if len(idx) == 0:
+            break
+        z = np.asarray(logits_fn(tuple(out)), dtype=float)
+        t = int(idx[np.argmax(z[idx])])          # argmax returns the first (lowest id) on ties
+        out.append(t)
+        if t == eos_id:
+            break
+        for ch in vocab[t]:
+            state = delta[(state, ch)]
+    return out
+""",
+        "tests": [
+            {"call": "allowed_mask(YN_VOCAB, YN_DELTA, 0, {3, 5}, 0)", "expect": "[False, True, True, True, True, False, False, False, False, False]"},
+            {"call": "constrained_greedy(toy_logits, YN_VOCAB, YN_DELTA, 0, {3, 5}, 0, 10)", "expect": "[1, 7, 8, 0]"},
+            {"call": "[allowed_mask(YN_VOCAB, YN_DELTA, s, {3, 5}, 0).tolist() for s in (1, 3)]",
+             "expect": "[[False, False, False, False, False, False, True, True, False, False], [True] + [False] * 9]", "hidden": True},
+            {"call": "[allowed_mask(NUM_VOCAB, NUM_DELTA, s, {2}, 0).tolist() for s in (0, 1, 2)]",
+             "expect": "[[False, True, True, True, True, False, False, False, True], [False, False, True, True, False, False, False, False, True], [True, False, True, True, False, False, False, False, True]]", "hidden": True},
+            {"call": "constrained_greedy(lambda p: np.array([0., 9, 1, 2, 8, 9, 9, 9, 0]), NUM_VOCAB, NUM_DELTA, 0, {2}, 0, 4)", "expect": "[1, 3, 3, 3]", "hidden": True},
+            {"call": "constrained_greedy(lambda p: np.array([5., 1, 1, 1, 1, 1, 1, 1, 1]), NUM_VOCAB, NUM_DELTA, 0, {2}, 0, 6)", "expect": "[1, 2, 0]", "hidden": True},
+            {"call": "constrained_greedy(lambda p: np.zeros(3), ['<eos>', 'x', 'yz'], {(0, 'a'): 1}, 0, {1}, 0, 5)", "expect": "[]", "hidden": True},
+            {"call": "constrained_greedy(lambda p: np.array([0., 1, 1, 0, 0, 0, 0, 0, 0, 0]), YN_VOCAB, YN_DELTA, 0, {3, 5}, 0, 10)", "expect": "[1, 6, 0]", "hidden": True},
+        ],
+        "answer": r"""**Masking is exact enforcement.** A token is legal only if *all* its characters keep the automaton alive. Checking only the first character lets `"1a"` through after a digit and breaks the grammar mid-token. After choosing a token, advance the state through every character it contains.
+
+**Make it fast.** Recomputing the mask by scanning the vocabulary is $O(V \cdot \text{len})$ per step, too slow for $V \approx 128$k. Outlines (Willard & Louf) precomputes, for every DFA state, the allowed token set and each token's end state. Each step is then one lookup plus a masked argmax or sample. Context-free grammars such as JSON with nesting need a pushdown automaton: XGrammar splits tokens into context-independent ones (precomputed) and a few context-dependent ones checked at runtime against the stack.
+
+**Subtleties**
+- **Constrained ≠ conditioned.** Masking and renormalizing step by step samples from $\prod_t p(y_t \mid y_{<t}, \text{legal})$, not from $p(y \mid y \in L)$. The model can be steered into a legal but unlikely string. Example: it wanted `"maybe"`, could not continue it, and the result came from low-probability prefixes. Prompting the model with the schema keeps the two close.
+- **Token boundaries.** The grammar forces tokenizations the model rarely saw (`"y"+"e"+"s"` instead of `"yes"`), which can hurt quality. Prefer canonical tokens, or use token healing.
+- Mask computation must overlap with the GPU forward pass, or it becomes the bottleneck at large batch.""",
+        "source": "https://arxiv.org/abs/2307.09702",
+        "links": [{"label": "Efficient Guided Generation (Outlines, arXiv)", "url": "https://arxiv.org/abs/2307.09702"}],
+    },
     # ------------------------------------------------------------------ Speculative decoding
     {
         "id": "inf-spec-verify",
@@ -686,20 +875,6 @@ def optimal_gamma(alpha, c, max_gamma=20):
 Caveats the formula hides: α is not i.i.d. (it drops on hard spans, so systems adapt γ online or use draft *trees*), verification of γ+1 positions is not free at large batch (decode stops being memory-bound), and c includes draft KV-cache maintenance.""",
     },
     {
-        "id": "inf-puzzle-spec-tokens",
-        "type": "puzzle",
-        "track": "inference",
-        "concept": "Speculative decoding",
-        "title": "Tokens per verification pass",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Speculative decoding with draft length $\gamma = 3$ and an i.i.d. per-token acceptance probability $\alpha = 0.5$. What is the expected number of tokens emitted per target forward pass (counting the resampled or bonus token)?""",
-        "final_answer": "1.875",
-        "accept": ["15/8", "1.875"],
-        "answer_tol": 1e-6,
-        "answer": r"""$E = \sum_{i=0}^{3} 0.5^i = 1 + 0.5 + 0.25 + 0.125 = \frac{1 - 0.5^4}{1 - 0.5} = 1.875$.""",
-    },
-    {
         "id": "inf-spec-variants",
         "type": "recall",
         "track": "inference",
@@ -727,12 +902,88 @@ Speculation helps when decode is **memory-bound** (small batch) and α is high. 
             "gains require memory-bound decode and high acceptance; shrink or reverse at large batch",
         ],
     },
-    # ------------------------------------------------------------------ Quantization
+    {
+        "id": "inf-tree-verify",
+        "type": "code",
+        "track": "inference",
+        "concept": "Speculative decoding",
+        "title": "Tree attention mask and greedy verification of a draft tree",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Medusa, EAGLE and SpecInfer propose a **tree** of draft continuations and verify all of it in one target forward pass. Implement the mask and the greedy acceptance rule.
+
+```python
+tree_verify(parents, tokens, root_pred, node_pred) -> (mask, emitted)
+```
+
+- The draft tree has `n` nodes. Node `i` holds draft token `tokens[i]`; `parents[i]` is its parent, or `-1` if it hangs directly off the root (the last committed token). Nodes are topologically ordered (`parents[i] < i`).
+- `mask`: boolean array `(n, n)` with `mask[i, j] = True` iff `j == i` or `j` is an **ancestor** of `i`. With this mask (plus the committed prefix, which every node sees) each node attends exactly to its own path.
+- After the single forward pass, `root_pred` is the target's greedy next token after the committed prefix, and `node_pred[i]` is the target's greedy next token after the path ending at node `i`.
+- **Greedy acceptance:** start at the root with `pred = root_pred`. Among the current node's children (lowest index first), take the first whose token equals `pred`; accept it, move to it and set `pred = node_pred[child]`. Stop when no child matches.
+- `emitted` = the accepted tokens in order, followed by the final `pred` (the target's own correction or bonus token). Return `(mask, emitted)` with `emitted` a list of ints.
+
+**Example**
+```
+parents = [-1, -1, 0, 0, 1];  tokens = [5, 7, 9, 3, 9]
+tree_verify(parents, tokens, 7, [3, 9, 1, 4, 2])
+-> (mask rows: {0}, {1}, {0,2}, {0,3}, {1,4},  emitted = [7, 9, 2])
+```
+The root's children are nodes 0 (token 5) and 1 (token 7). The target predicts 7, so node 1 is accepted. Its child node 4 holds 9, which the target predicts next, so node 4 is accepted. Node 4 has no children; the target's prediction 2 is the bonus. One pass yields 3 tokens.""",
+        "starter": "def tree_verify(parents, tokens, root_pred, node_pred):\n    import numpy as np\n    pass\n",
+        "solution": r"""def tree_verify(parents, tokens, root_pred, node_pred):
+    import numpy as np
+    n = len(parents)
+    mask = np.zeros((n, n), dtype=bool)
+    for i in range(n):
+        if parents[i] >= 0:
+            mask[i] = mask[parents[i]]          # inherit the parent's ancestor set
+        mask[i, i] = True
+    children = {}
+    for i, p in enumerate(parents):
+        children.setdefault(p, []).append(i)
+    emitted, cur, pred = [], -1, root_pred
+    while True:
+        nxt = next((c for c in children.get(cur, []) if tokens[c] == pred), None)
+        if nxt is None:
+            break
+        emitted.append(int(tokens[nxt]))
+        cur, pred = nxt, node_pred[nxt]
+    emitted.append(int(pred))
+    return mask, emitted
+""",
+        "tests": [
+            {"call": "tree_verify([-1, -1, 0, 0, 1], [5, 7, 9, 3, 9], 7, [3, 9, 1, 4, 2])",
+             "expect": "([[1,0,0,0,0],[0,1,0,0,0],[1,0,1,0,0],[1,0,0,1,0],[0,1,0,0,1]], [7, 9, 2])"},
+            {"call": "tree_verify([-1, -1, 0, 0, 1], [5, 7, 9, 3, 9], 4, [3, 9, 1, 4, 2])[1]", "expect": "[4]"},
+            {"call": "tree_verify([-1, 0, 1, 2], [10, 11, 12, 13], 10, [11, 12, 13, 14])", "expect": "([[1,0,0,0],[1,1,0,0],[1,1,1,0],[1,1,1,1]], [10, 11, 12, 13, 14])", "hidden": True},
+            {"call": "tree_verify([-1, -1, 0, 1, 3], [6, 6, 8, 8, 2], 6, [1, 8, 0, 2, 5])", "expect": "([[1,0,0,0,0],[0,1,0,0,0],[1,0,1,0,0],[0,1,0,1,0],[0,1,0,1,1]], [6, 1])", "hidden": True},
+            {"call": "tree_verify([-1, 0, 0, 2, 2, 4], [3, 1, 4, 1, 5, 9], 3, [4, 0, 5, 0, 9, 2])", "expect": "([[1,0,0,0,0,0],[1,1,0,0,0,0],[1,0,1,0,0,0],[1,0,1,1,0,0],[1,0,1,0,1,0],[1,0,1,0,1,1]], [3, 4, 5, 9, 2])", "hidden": True},
+            {"call": "tree_verify([-1, 0, 0, 2], [3, 1, 4, 1], 3, [1, 7, 6, 0])[1]", "expect": "[3, 1, 7]", "hidden": True},
+            {"call": "tree_verify([], [], 42, [])", "check": "np.shape(out[0]) == (0, 0) and out[1] == [42]", "hidden": True},
+        ],
+        "answer": r"""**Mask.** Row $i$ is its parent's row plus itself, so one pass in topological order builds the ancestor closure in $O(n^2)$. The tree is flattened into $n$ extra query positions after the prefix. The mask makes each node see only its own branch, and position ids are set to each node's depth, not its flat index. One forward pass then scores every branch at once.
+
+**Greedy acceptance** walks down the tree, following the child that matches the target's argmax. It accepts the longest matching branch and emits the target's prediction at the stop point, so even a total miss yields one token. Under greedy decoding this is lossless: the output equals the target's greedy decode. For sampling, SpecInfer and EAGLE apply rejection sampling over siblings (multi-draft speculative sampling) to keep the target distribution exact. Medusa's "typical acceptance" relaxes exactness for speed.
+
+**Why trees.** One draft chain dies at its first miss. A tree with top-$k$ alternatives at each depth raises the expected accepted length for the same single verification pass. The extra cost is $n$ query tokens in that pass, which is nearly free while decode is memory-bound. Tree shape is a budget problem: EAGLE-2 grows it dynamically using draft confidence.
+
+**Pitfalls**
+- Masking only the parent instead of all ancestors.
+- Matching any node at the right depth instead of a child of the accepted node.
+- Off-by-one between `node_pred` of a node and of its parent.
+- Dropping the bonus token.""",
+        "source": "https://arxiv.org/abs/2401.10774",
+        "links": [
+            {"label": "Medusa (arXiv)", "url": "https://arxiv.org/abs/2401.10774"},
+            {"label": "EAGLE (arXiv)", "url": "https://arxiv.org/abs/2401.15077"},
+        ],
+    },
+    # ------------------------------------------------------------------ Quantization & distillation
     {
         "id": "inf-int8-absmax",
         "type": "code",
         "track": "inference",
-        "concept": "Quantization",
+        "concept": "Quantization & distillation",
         "title": "Per-row absmax int8 quantization",
         "difficulty": "easy",
         "priority": 3,
@@ -776,7 +1027,7 @@ Per-row (per-output-channel) scales are free in a GEMM: $y_r = s_r \sum_j q_{rj}
         "id": "inf-uint8-zeropoint",
         "type": "code",
         "track": "inference",
-        "concept": "Quantization",
+        "concept": "Quantization & distillation",
         "title": "Asymmetric uint8 quantization with a zero-point",
         "difficulty": "medium",
         "priority": 2,
@@ -825,7 +1076,7 @@ The cost is in matmuls. $\sum_j s_x(q_j - z_x)\,s_w(w_j - z_w)$ expands into cro
         "id": "inf-int4-group",
         "type": "code",
         "track": "inference",
-        "concept": "Quantization",
+        "concept": "Quantization & distillation",
         "title": "Group-wise int4 fake-quantization",
         "difficulty": "medium",
         "priority": 3,
@@ -869,7 +1120,7 @@ This is the format behind most W4A16 kernels (GPTQ and AWQ checkpoints). Weights
         "id": "inf-quant-methods",
         "type": "recall",
         "track": "inference",
-        "concept": "Quantization",
+        "concept": "Quantization & distillation",
         "title": "GPTQ vs AWQ vs SmoothQuant vs FP8; weight-only vs W8A8",
         "difficulty": "hard",
         "priority": 3,
@@ -900,7 +1151,7 @@ This is the format behind most W4A16 kernels (GPTQ and AWQ checkpoints). Weights
         "id": "inf-invent-smoothquant",
         "type": "intuition",
         "track": "inference",
-        "concept": "Quantization",
+        "concept": "Quantization & distillation",
         "title": "Invent SmoothQuant",
         "difficulty": "hard",
         "priority": 2,
@@ -917,12 +1168,153 @@ $s$ is computed offline from calibration data, because outlier channels are cons
             "compute s offline from calibration (outlier channels are consistent) and fold into the previous LayerNorm/linear",
         ],
     },
-    # ------------------------------------------------------------------ Serving systems
+    {
+        "id": "inf-gptq-quantize",
+        "type": "code",
+        "track": "inference",
+        "concept": "Quantization & distillation",
+        "title": "GPTQ: column-wise quantization with inverse-Hessian error feedback",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""Implement the core of GPTQ for one linear layer $y = Wx$.
+
+```python
+gptq_quantize(W, X, bits=4, damp=0.01) -> Q     # dequantized weights, shape (r, c)
+```
+
+- `W`: `(r, c)` weights. `X`: `(c, n)` calibration inputs (columns are samples). Do **not** modify the caller's `W`.
+- Hessian of the layer-wise loss $\lVert WX - QX\rVert_F^2$: $H = 2XX^\top + \lambda I$ with $\lambda = $ `damp` $\cdot\,\mathrm{mean}(\mathrm{diag}(2XX^\top))$.
+- Grid, fixed up front from the original `W`: $q_{\max} = 2^{\text{bits}-1} - 1$, row scale $s_r = \max_j |W_{rj}| / q_{\max}$ (use 1 for an all-zero row), and $\mathrm{quant}(v) = s_r \cdot \mathrm{clip}(\mathrm{round}(v/s_r), -q_{\max}, q_{\max})$ with `np.round`.
+- Process columns $j = 0, 1, \dots, c-1$ in order. Let $F$ be the columns not yet quantized (including $j$) and $H_F^{-1}$ the inverse of $H$ restricted to $F$:
+  1. $q_j = \mathrm{quant}(w_j)$, using the **current** (already updated) column $w_j$.
+  2. Spread its error over the remaining columns (the Optimal Brain Surgeon update): $w_F \leftarrow w_F - \dfrac{w_j - q_j}{[H_F^{-1}]_{jj}}\,[H_F^{-1}]_{j,:}$.
+  3. Remove $j$ from $F$.
+
+**Example** (`bits=3`, `damp=0`, so the grid step is 0.5)
+```
+W = [[0.7, 0.7, 1.5]]
+X = [[1, 1, 1, 1], [1, 1, 1, -1], [1, -1, 0, 0]]     # inputs 0 and 1 are correlated
+gptq_quantize(W, X, bits=3, damp=0.0)  ->  [[0.5, 1.0, 1.5]]
+# round-to-nearest gives [[0.5, 0.5, 1.5]]; output error ||(W-Q)X||^2 is 0.28 vs 0.48
+```
+Column 0 rounds down by 0.2. Because $x_1$ tracks $x_0$, the update raises $w_1$ to 0.8, which rounds to 1.0.
+
+Hint: you never need to re-invert. Dropping one index from $H_F^{-1}$ is a Schur complement (one step of Gaussian elimination). Helpers `_wx`, `_rtn` and `_gptq_ref` exist only for the tests.""",
+        "setup": r"""def _wx(seed, r, c, n):
+    rng = np.random.default_rng(seed)
+    W = rng.standard_normal((r, c))
+    X = rng.standard_normal((c, c)) @ rng.standard_normal((c, n))   # correlated input features
+    return W, X
+
+def _rtn(W, bits):
+    W = np.asarray(W, float)
+    qmax = 2 ** (bits - 1) - 1
+    a = np.abs(W).max(axis=1, keepdims=True)
+    s = np.where(a > 0, a / qmax, 1.0)
+    return s * np.clip(np.round(W / s), -qmax, qmax)
+
+def _gptq_ref(W, X, bits, damp):
+    # brute force: re-invert H restricted to the remaining columns at every step
+    W = np.array(W, float); X = np.asarray(X, float); c = W.shape[1]
+    H = 2 * X @ X.T
+    H = H + damp * np.mean(np.diag(H)) * np.eye(c)
+    qmax = 2 ** (bits - 1) - 1
+    a = np.abs(W).max(axis=1)
+    s = np.where(a > 0, a / qmax, 1.0)
+    Q = np.zeros_like(W)
+    for j in range(c):
+        F = list(range(j, c))
+        Hi = np.linalg.inv(H[np.ix_(F, F)])
+        Q[:, j] = s * np.clip(np.round(W[:, j] / s), -qmax, qmax)
+        W[:, F] -= np.outer((W[:, j] - Q[:, j]) / Hi[0, 0], Hi[0, :])
+    return Q
+""",
+        "starter": "def gptq_quantize(W, X, bits=4, damp=0.01):\n    import numpy as np\n    pass\n",
+        "solution": r"""def gptq_quantize(W, X, bits=4, damp=0.01):
+    import numpy as np
+    W = np.array(W, dtype=float)                       # private copy; columns get updated
+    X = np.asarray(X, dtype=float)
+    c = W.shape[1]
+    H = 2.0 * X @ X.T
+    H = H + damp * np.mean(np.diag(H)) * np.eye(c)
+    qmax = 2 ** (bits - 1) - 1
+    amax = np.abs(W).max(axis=1)
+    s = np.where(amax > 0, amax / qmax, 1.0)
+    Hinv = np.linalg.inv(H)                            # always the inverse over remaining columns
+    Q = np.zeros_like(W)
+    for j in range(c):
+        q = s * np.clip(np.round(W[:, j] / s), -qmax, qmax)
+        Q[:, j] = q
+        err = (W[:, j] - q) / Hinv[0, 0]
+        W[:, j + 1:] -= np.outer(err, Hinv[0, 1:])
+        Hinv = Hinv[1:, 1:] - np.outer(Hinv[1:, 0], Hinv[0, 1:]) / Hinv[0, 0]
+    return Q
+""",
+        "tests": [
+            {"call": "gptq_quantize([[0.7, 0.7, 1.5]], [[1, 1, 1, 1], [1, 1, 1, -1], [1, -1, 0, 0]], bits=3, damp=0.0)", "expect": "[[0.5, 1.0, 1.5]]"},
+            {"call": "gptq_quantize(*_wx(0, 4, 6, 32), bits=3)", "expect": "_gptq_ref(*_wx(0, 4, 6, 32), 3, 0.01)"},
+            {"call": "gptq_quantize(*_wx(1, 8, 16, 64), bits=4)", "expect": "_gptq_ref(*_wx(1, 8, 16, 64), 4, 0.01)", "hidden": True},
+            {"call": "(lambda W: gptq_quantize(W, 3.0 * np.eye(10)) - _rtn(W, 4))(np.random.default_rng(2).standard_normal((5, 10)))", "check": "np.allclose(out, 0)", "hidden": True},
+            {"call": "(lambda W, X: (float(np.sum(((W - gptq_quantize(W, X, 3)) @ X) ** 2)), float(np.sum(((W - _rtn(W, 3)) @ X) ** 2))))(*_wx(3, 16, 24, 200))",
+             "check": "out[0] < 0.7 * out[1]", "hidden": True},
+            {"call": "(lambda W: (lambda Q: (Q[0].tolist(), bool(np.allclose(Q[1:] / (np.abs(W[1:]).max(1, keepdims=True) / 7), np.round(Q[1:] / (np.abs(W[1:]).max(1, keepdims=True) / 7))))))(gptq_quantize(W, _wx(4, 1, 6, 40)[1])))(np.vstack([np.zeros(6), _wx(4, 3, 6, 40)[0]]))",
+             "expect": "([0.0] * 6, True)", "hidden": True},
+            {"call": "(lambda W, X: (gptq_quantize(W, X), W)[1])(*_wx(5, 3, 5, 20))", "expect": "_wx(5, 3, 5, 20)[0]", "hidden": True},
+        ],
+        "answer": r"""**Why it works.** Quantizing column $j$ perturbs the layer output by $(w_j - q_j)x_j$. Because the inputs are correlated, the remaining weights can absorb part of that error. The OBS step is the closed-form least-squares adjustment of the not-yet-quantized columns, and $[H_F^{-1}]_{jj}$ sets how expensive an error in column $j$ is.
+
+**Making it fast (the GPTQ paper).**
+- **Fixed column order** for all rows. Then $H_F^{-1}$ is shared by every row, and the whole matrix updates with one outer product per column.
+- **The Schur update** of $H^{-1}$ after each column (here) is equivalent to reading rows of the upper Cholesky factor of $H^{-1}$. That is what GPTQ uses, because it is numerically stable.
+- **Lazy batch updates**: apply them in blocks of 128 columns, to make the work GEMM-shaped.
+- **Damping** of 1% of the mean diagonal, which keeps the inverse well conditioned.
+
+These bring a 175B model to 3-4 bits in a few GPU hours. Cost is $O(c^3)$ for the inverse plus $O(r c^2)$ for the updates.
+
+**Practice.**
+- Grids are usually asymmetric with zero-points and group-wise scales (group size 128).
+- "act-order" quantizes columns in decreasing $\mathrm{diag}(H)$, so salient columns are quantized while the most weights remain to compensate.
+- Calibration is a few hundred sequences. Quality depends on them matching the deployment distribution.
+
+**Pitfalls**
+- Using the full $H^{-1}$ row for every step without the Schur update (stale inverse).
+- Multiplying by $H$ instead of $H^{-1}$.
+- Recomputing scales from the updated weights.
+- Mutating the caller's weights.""",
+        "source": "https://arxiv.org/abs/2210.17323",
+        "links": [{"label": "GPTQ (arXiv)", "url": "https://arxiv.org/abs/2210.17323"}],
+    },
+    {
+        "id": "inf-distillation-serving",
+        "type": "recall",
+        "track": "inference",
+        "concept": "Quantization & distillation",
+        "title": "Distillation as a serving optimization",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""When is distilling into a smaller model the right inference optimization? Compare word-level, sequence-level and on-policy distillation, forward vs reverse KL, and the role of distillation for speculative-decoding drafts and reasoning models.""",
+        "answer": r"""Distillation cuts the parameter bytes read per token. That is a multiplicative win in memory-bound decode and it composes with quantization. It suits high-volume, narrow-distribution traffic where a smaller student can match the teacher on *that* distribution.
+
+- **Word-level KD:** match the teacher's per-token distribution (forward KL / soft cross-entropy) on fixed data. A rich signal, but trained on teacher-forced prefixes.
+- **Sequence-level KD** (Kim & Rush): fine-tune on teacher-generated outputs (beam or samples). Simple and cheap, and the student learns the teacher's mode.
+- **On-policy KD** (e.g. GKD): the student generates, and the teacher scores the student's own prefixes. This fixes train/inference mismatch (exposure bias), at the cost of teacher queries during training.
+- **Forward vs reverse KL:** forward KL is mass-covering, so a small student spreads probability over regions it cannot model well. Reverse KL (MiniLLM) is mode-seeking, giving more precise but less diverse outputs.
+
+**For speculative decoding**, distilling the draft toward the target raises acceptance α (DistillSpec), which matters more than raw draft quality. **For reasoning**, the DeepSeek-R1 report found that distilling R1's long-CoT outputs into a 32B model gave much better results (AIME 2024 72.6 pass@1) than large-scale RL directly on the 32B base (47.0). Distillation is the cheaper way to give small models reasoning ability.""",
+        "key_points": [
+            "smaller student reads fewer bytes per token: direct decode speedup, composable with quantization",
+            "word-level (token distributions), sequence-level (teacher outputs), on-policy (student samples scored by teacher, fixes exposure bias)",
+            "forward KL is mass-covering; reverse KL (MiniLLM) is mode-seeking",
+            "distilling a draft toward the target raises speculative acceptance rate",
+            "R1: distilled 32B beat RL-from-scratch on the 32B base, so distillation is cheaper for small models",
+        ],
+    },
+    # ------------------------------------------------------------------ Paged KV & prefix caching
     {
         "id": "inf-invent-paged-attention",
         "type": "intuition",
         "track": "inference",
-        "concept": "Serving systems",
+        "concept": "Paged KV & prefix caching",
         "title": "Invent PagedAttention",
         "difficulty": "medium",
         "priority": 3,
@@ -945,7 +1337,7 @@ Kernel change: attention can no longer assume contiguous K/V. It walks the block
         "id": "inf-paged-allocator",
         "type": "code",
         "track": "inference",
-        "concept": "Serving systems",
+        "concept": "Paged KV & prefix caching",
         "title": "Paged KV-cache block allocator",
         "difficulty": "medium",
         "priority": 3,
@@ -1010,10 +1402,85 @@ Waste is bounded by `B-1` slots per sequence, versus `max_len - len` with contig
 Pitfalls: re-allocating a block when the append fits in the slack, leaking blocks on free, and partial allocation on failure.""",
     },
     {
+        "id": "inf-prefix-cache-hits",
+        "type": "code",
+        "track": "inference",
+        "concept": "Paged KV & prefix caching",
+        "title": "Prefix caching with chained block hashes",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement automatic prefix caching at block granularity:
+
+```python
+prefix_cache_hits(requests, block_size) -> list[int]
+```
+
+Process requests (lists of token ids) in order. Split each into **full** blocks of `block_size` tokens (a trailing partial block is never cached). A block's cache key must identify the block **and its entire prefix** (chain it: key_i = f(key_{i-1}, tokens of block i)). For each request, report how many prompt tokens are served from cache: `block_size *` (number of leading blocks whose keys are already cached, stopping at the first miss). Then insert all of this request's block keys. The cache has unlimited capacity.
+
+**Example**
+```
+prefix_cache_hits([[1,2,3,4,5], [1,2,3,4,9,9], [3,4,1,2], [1,2,7,7], [1]], 2)
+-> [0, 4, 0, 2, 0]      # [3,4] at position 0 is a different block than [3,4] after [1,2]
+```""",
+        "starter": "def prefix_cache_hits(requests, block_size):\n    import numpy as np\n    pass\n",
+        "solution": r"""def prefix_cache_hits(requests, block_size):
+    import numpy as np
+    cache = set()
+    out = []
+    for toks in requests:
+        keys, parent = [], None
+        for j in range(len(toks) // block_size):
+            parent = (parent, tuple(toks[j * block_size:(j + 1) * block_size]))
+            keys.append(parent)
+        hits = 0
+        for k in keys:
+            if k in cache:
+                hits += 1
+            else:
+                break
+        out.append(hits * block_size)
+        cache.update(keys)
+    return out
+""",
+        "tests": [
+            {"call": "prefix_cache_hits([[1,2,3,4,5], [1,2,3,4,9,9], [3,4,1,2], [1,2,7,7], [1]], 2)", "expect": "[0, 4, 0, 2, 0]"},
+            {"call": "prefix_cache_hits([[5,6,7,8,9,10], [5,6,7,8,9,11], [5,6,7,0,9,10], [5,6,7,8,9,10,1,2,3]], 3)", "expect": "[0, 3, 3, 6]"},
+            {"call": "prefix_cache_hits([[1,1,1,1], [1,1,1,1], [2,1,1,1]], 2)", "expect": "[0, 4, 0]", "hidden": True},
+            {"call": "prefix_cache_hits([[9,9,9], [9,9,9,9], [9,9,9,9,9,9]], 4)", "expect": "[0, 0, 4]", "hidden": True},
+            {"call": "prefix_cache_hits([], 4)", "expect": "[]", "hidden": True},
+        ],
+        "answer": r"""A block's KV depends on every earlier token (attention context and absolute or rotary positions), so equal block contents after different prefixes are *not* reusable. Hence chaining: hash(parent_hash, block_tokens), plus extra keys such as LoRA adapter or multimodal hashes in real engines. Matching proceeds left to right and stops at the first miss. Partial blocks are not cached because they will still change.
+
+vLLM's automatic prefix caching keeps a hash to physical block map with reference counts and LRU eviction of unreferenced blocks. SGLang's RadixAttention keeps a radix tree over token sequences, evicts leaves with LRU, and schedules requests to maximize prefix reuse. Payoff: shared system prompts, few-shot exemplars, multi-turn chat and agent loops (tool schemas plus history) skip most prefill, which cuts TTFT and cost. For routing across replicas, cache affinity (sending a session back to the replica holding its prefix) is often worth more than balancing load.""",
+    },
+    {
+        "id": "inf-prefix-caching",
+        "type": "recall",
+        "track": "inference",
+        "concept": "Paged KV & prefix caching",
+        "title": "Prefix caching and cache-aware routing for agents",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Your agent framework sends long, mostly shared prompts (system prompt, tool schemas, growing history) to a pool of inference replicas. How do prefix caching and routing interact, and what breaks cache reuse?""",
+        "answer": r"""Prefix caching reuses KV blocks for a previously seen token prefix, keyed by chained block hashes or a radix tree. The prefill for those tokens is skipped, cutting TTFT and GPU time roughly in proportion to the hit length. Agent loops are an ideal workload: each turn resends the previous context plus a small delta. Parallel samples, self-consistency and tree search also share their question prefix.
+
+Across replicas the cache is local, so **routing decides the hit rate**. Session or prefix-affine routing (consistent hashing on a prefix fingerprint, or radix-tree-aware routers) sends a conversation back to the replica holding its KV. Pure least-loaded routing spreads turns around and keeps re-prefilling. A cost-based router should score *expected cached tokens* next to queue depth and price, and accept some load imbalance to get hits.
+
+What breaks reuse: anything that changes early tokens. That includes timestamps or request IDs in the system prompt, reordered tool lists, non-deterministic serialization of history (JSON key order), and truncating or summarizing the *middle* of the context, which invalidates every later block. Different LoRA adapters or sampling-irrelevant metadata baked into the prompt also break it. Eviction under memory pressure (LRU) and block-granularity rounding (partial blocks are not cached) cap the gains. Hosted "prompt caching" APIs apply the same rules: the stable content must come first.""",
+        "key_points": [
+            "cached KV for a shared prefix skips that prefill, cutting TTFT and compute",
+            "caches are per replica, so prefix/session-affine routing determines hit rate",
+            "router should trade load balance against expected cached tokens",
+            "any change to early tokens (timestamps, tool order, serialization, mid-context edits) invalidates all later blocks",
+            "eviction and block granularity limit reuse; keep stable content first",
+        ],
+    },
+    # ------------------------------------------------------------------ Batching & scheduling
+    {
         "id": "inf-continuous-batching-sim",
         "type": "code",
         "track": "inference",
-        "concept": "Serving systems",
+        "concept": "Batching & scheduling",
         "title": "Continuous vs static batching simulator",
         "difficulty": "medium",
         "priority": 3,
@@ -1075,7 +1542,7 @@ What this toy omits: (1) a joining request's **prefill** is expensive and stalls
         "id": "inf-continuous-batching",
         "type": "recall",
         "track": "inference",
-        "concept": "Serving systems",
+        "concept": "Batching & scheduling",
         "title": "Continuous batching, chunked prefill and preemption",
         "difficulty": "medium",
         "priority": 3,
@@ -1096,84 +1563,10 @@ What this toy omits: (1) a joining request's **prefill** is expensive and stalls
         ],
     },
     {
-        "id": "inf-prefix-cache-hits",
-        "type": "code",
-        "track": "inference",
-        "concept": "Serving systems",
-        "title": "Prefix caching with chained block hashes",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""Implement automatic prefix caching at block granularity:
-
-```python
-prefix_cache_hits(requests, block_size) -> list[int]
-```
-
-Process requests (lists of token ids) in order. Split each into **full** blocks of `block_size` tokens (a trailing partial block is never cached). A block's cache key must identify the block **and its entire prefix** (chain it: key_i = f(key_{i-1}, tokens of block i)). For each request, report how many prompt tokens are served from cache: `block_size *` (number of leading blocks whose keys are already cached, stopping at the first miss). Then insert all of this request's block keys. The cache has unlimited capacity.
-
-**Example**
-```
-prefix_cache_hits([[1,2,3,4,5], [1,2,3,4,9,9], [3,4,1,2], [1,2,7,7], [1]], 2)
--> [0, 4, 0, 2, 0]      # [3,4] at position 0 is a different block than [3,4] after [1,2]
-```""",
-        "starter": "def prefix_cache_hits(requests, block_size):\n    import numpy as np\n    pass\n",
-        "solution": r"""def prefix_cache_hits(requests, block_size):
-    import numpy as np
-    cache = set()
-    out = []
-    for toks in requests:
-        keys, parent = [], None
-        for j in range(len(toks) // block_size):
-            parent = (parent, tuple(toks[j * block_size:(j + 1) * block_size]))
-            keys.append(parent)
-        hits = 0
-        for k in keys:
-            if k in cache:
-                hits += 1
-            else:
-                break
-        out.append(hits * block_size)
-        cache.update(keys)
-    return out
-""",
-        "tests": [
-            {"call": "prefix_cache_hits([[1,2,3,4,5], [1,2,3,4,9,9], [3,4,1,2], [1,2,7,7], [1]], 2)", "expect": "[0, 4, 0, 2, 0]"},
-            {"call": "prefix_cache_hits([[5,6,7,8,9,10], [5,6,7,8,9,11], [5,6,7,0,9,10], [5,6,7,8,9,10,1,2,3]], 3)", "expect": "[0, 3, 3, 6]"},
-            {"call": "prefix_cache_hits([[1,1,1,1], [1,1,1,1], [2,1,1,1]], 2)", "expect": "[0, 4, 0]", "hidden": True},
-            {"call": "prefix_cache_hits([[9,9,9], [9,9,9,9], [9,9,9,9,9,9]], 4)", "expect": "[0, 0, 4]", "hidden": True},
-            {"call": "prefix_cache_hits([], 4)", "expect": "[]", "hidden": True},
-        ],
-        "answer": r"""A block's KV depends on every earlier token (attention context and absolute or rotary positions), so equal block contents after different prefixes are *not* reusable. Hence chaining: hash(parent_hash, block_tokens), plus extra keys such as LoRA adapter or multimodal hashes in real engines. Matching proceeds left to right and stops at the first miss. Partial blocks are not cached because they will still change.
-
-vLLM's automatic prefix caching keeps a hash to physical block map with reference counts and LRU eviction of unreferenced blocks. SGLang's RadixAttention keeps a radix tree over token sequences, evicts leaves with LRU, and schedules requests to maximize prefix reuse. Payoff: shared system prompts, few-shot exemplars, multi-turn chat and agent loops (tool schemas plus history) skip most prefill, which cuts TTFT and cost. For routing across replicas, cache affinity (sending a session back to the replica holding its prefix) is often worth more than balancing load.""",
-    },
-    {
-        "id": "inf-prefix-caching",
-        "type": "recall",
-        "track": "inference",
-        "concept": "Serving systems",
-        "title": "Prefix caching and cache-aware routing for agents",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Your agent framework sends long, mostly shared prompts (system prompt, tool schemas, growing history) to a pool of inference replicas. How do prefix caching and routing interact, and what breaks cache reuse?""",
-        "answer": r"""Prefix caching reuses KV blocks for a previously seen token prefix, keyed by chained block hashes or a radix tree. The prefill for those tokens is skipped, cutting TTFT and GPU time roughly in proportion to the hit length. Agent loops are an ideal workload: each turn resends the previous context plus a small delta. Parallel samples, self-consistency and tree search also share their question prefix.
-
-Across replicas the cache is local, so **routing decides the hit rate**. Session or prefix-affine routing (consistent hashing on a prefix fingerprint, or radix-tree-aware routers) sends a conversation back to the replica holding its KV. Pure least-loaded routing spreads turns around and keeps re-prefilling. A cost-based router should score *expected cached tokens* next to queue depth and price, and accept some load imbalance to get hits.
-
-What breaks reuse: anything that changes early tokens. That includes timestamps or request IDs in the system prompt, reordered tool lists, non-deterministic serialization of history (JSON key order), and truncating or summarizing the *middle* of the context, which invalidates every later block. Different LoRA adapters or sampling-irrelevant metadata baked into the prompt also break it. Eviction under memory pressure (LRU) and block-granularity rounding (partial blocks are not cached) cap the gains. Hosted "prompt caching" APIs apply the same rules: the stable content must come first.""",
-        "key_points": [
-            "cached KV for a shared prefix skips that prefill, cutting TTFT and compute",
-            "caches are per replica, so prefix/session-affine routing determines hit rate",
-            "router should trade load balance against expected cached tokens",
-            "any change to early tokens (timestamps, tool order, serialization, mid-context edits) invalidates all later blocks",
-            "eviction and block granularity limit reuse; keep stable content first",
-        ],
-    },
-    {
         "id": "inf-disaggregation",
         "type": "recall",
         "track": "inference",
-        "concept": "Serving systems",
+        "concept": "Batching & scheduling",
         "title": "Disaggregated prefill and decode",
         "difficulty": "hard",
         "priority": 2,
@@ -1195,28 +1588,31 @@ Prefer **chunked prefill** on one pool when the interconnect is weak, the deploy
         "links": [{"label": "DistServe (arXiv)", "url": "https://arxiv.org/abs/2401.09670"}],
     },
     {
-        "id": "inf-distillation-serving",
-        "type": "recall",
+        "id": "inf-puzzle-littles-law-kv",
+        "type": "puzzle",
         "track": "inference",
-        "concept": "Serving systems",
-        "title": "Distillation as a serving optimization",
+        "concept": "Batching & scheduling",
+        "title": "Little's law: KV memory for a serving load",
         "difficulty": "medium",
         "priority": 2,
-        "prompt": r"""When is distilling into a smaller model the right inference optimization? Compare word-level, sequence-level and on-policy distillation, forward vs reverse KL, and the role of distillation for speculative-decoding drafts and reasoning models.""",
-        "answer": r"""Distillation cuts the parameter bytes read per token. That is a multiplicative win in memory-bound decode and it composes with quantization. It suits high-volume, narrow-distribution traffic where a smaller student can match the teacher on *that* distribution.
+        "prompt": r"""A chat endpoint serves a Llama-3-8B-shaped model (32 layers, 8 KV heads, head dimension 128, bf16 KV cache). Requests arrive at 12 per second on average. Each request has 3,584 prompt tokens and 512 output tokens, and it stays in the server for 25 s from admission to completion. Worst case: assume every in-flight request holds KV for all 4,096 of its tokens for its whole stay.
 
-- **Word-level KD:** match the teacher's per-token distribution (forward KL / soft cross-entropy) on fixed data. A rich signal, but trained on teacher-forced prefixes.
-- **Sequence-level KD** (Kim & Rush): fine-tune on teacher-generated outputs (beam or samples). Simple and cheap, and the student learns the teacher's mode.
-- **On-policy KD** (e.g. GKD): the student generates, and the teacher scores the student's own prefixes. This fixes train/inference mismatch (exposure bias), at the cost of teacher queries during training.
-- **Forward vs reverse KL:** forward KL is mass-covering, so a small student spreads probability over regions it cannot model well. Reverse KL (MiniLLM) is mode-seeking, giving more precise but less diverse outputs.
+On average, how many **GiB** of KV cache must be resident?""",
+        "final_answer": "150",
+        "accept": ["150 GiB", "150GiB"],
+        "answer_tol": 0.5,
+        "answer": r"""**KV per token:** $2 \times 32 \times 8 \times 128 \times 2\text{ B} = 131{,}072$ B $= 128$ KiB.
 
-**For speculative decoding**, distilling the draft toward the target raises acceptance α (DistillSpec), which matters more than raw draft quality. **For reasoning**, the DeepSeek-R1 report found that distilling R1's long-CoT outputs into a 32B model gave much better results (AIME 2024 72.6 pass@1) than large-scale RL directly on the 32B base (47.0). Distillation is the cheaper way to give small models reasoning ability.""",
-        "key_points": [
-            "smaller student reads fewer bytes per token: direct decode speedup, composable with quantization",
-            "word-level (token distributions), sequence-level (teacher outputs), on-policy (student samples scored by teacher, fixes exposure bias)",
-            "forward KL is mass-covering; reverse KL (MiniLLM) is mode-seeking",
-            "distilling a draft toward the target raises speculative acceptance rate",
-            "R1: distilled 32B beat RL-from-scratch on the 32B base, so distillation is cheaper for small models",
-        ],
+**Per request:** $4096 \times 128$ KiB $= 512$ MiB $= 0.5$ GiB.
+
+**Concurrency, by Little's law:** $L = \lambda W = 12 \text{ req/s} \times 25 \text{ s} = 300$ requests in flight.
+
+**Total:** $300 \times 0.5 = \mathbf{150}$ GiB, roughly ten times the 16 GB of bf16 weights.
+
+**What this means**
+- The KV cache alone needs two 80 GB GPUs. To serve this load on fewer, you need a smaller cache per request (KV quantization), or a shorter $W$: faster decode, which also cuts concurrency.
+- Little's law holds for averages. With bursty (Poisson) arrivals, provision for a high percentile of concurrency, or the scheduler will preempt.
+- The "full KV for the whole stay" assumption overestimates: during decode the cache grows from 3,584 to 4,096 tokens, and paged allocation only holds what is used. Real engines also need headroom for activations and fragmentation.""",
+        "source": "https://jax-ml.github.io/scaling-book/inference/",
     },
 ]

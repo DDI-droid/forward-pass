@@ -536,35 +536,245 @@ Extensions interviewers ask about:
 - Temperature sampling is $\arg\max(\ell/T + g)$.""",
         "links": [{"label": "Gumbel-Softmax (Jang et al., 2016)", "url": "https://arxiv.org/abs/1611.01144"}],
     },
+    {
+        "id": "prob-alias-method",
+        "type": "code",
+        "track": "probability",
+        "concept": "Sampling",
+        "title": "Alias method: O(1) categorical sampling (Vose)",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""Implement `alias_tables(probs)` (Vose's alias method) returning `(prob, alias)`: a float array and an int array, both of length $K$.
+
+Sampling from the tables is then $O(1)$: draw a column $i$ uniformly from $\{0,\dots,K-1\}$ and $u \sim U(0,1)$; output $i$ if $u <$ `prob[i]`, else `alias[i]`.
+
+- `probs`: length $K \ge 1$, nonnegative, sums to 1 up to round-off; may contain zeros.
+- Every `prob[i]` must lie in $[0, 1]$ and every `alias[i]` must be a valid index (even where `prob[i] == 1` and the alias is never used).
+- The tables must represent `probs` exactly: for every $k$,
+$$\frac1K\Big(\texttt{prob}[k] + \sum_{i:\ \texttt{alias}[i] = k}(1 - \texttt{prob}[i])\Big) = \texttt{probs}[k].$$
+  Any valid table passes; the tests check the distribution the tables imply.
+
+Vose: scale $q = K\cdot$`probs`; put indices with $q < 1$ in `small`, the rest in `large`. While both are nonempty, pop $s$ from small and $l$ from large, set `prob[s]` $= q_s$, `alias[s]` $= l$, then $q_l \leftarrow (q_l + q_s) - 1$ and push $l$ onto small if $q_l < 1$, else onto large. Whatever is left in either list gets `prob` $= 1$.
+
+**Example**
+```
+prob, alias = alias_tables([0.5, 0.3, 0.2])
+# one valid answer: prob = [1. , 0.9, 0.6], alias = [0, 0, 0]
+```""",
+        "starter": "def alias_tables(probs):\n    import numpy as np\n    pass\n",
+        "solution": r"""def alias_tables(probs):
+    import numpy as np
+    p = np.asarray(probs, dtype=float)
+    K = p.size
+    q = p * K
+    prob = np.ones(K)
+    alias = np.arange(K)
+    small = [i for i in range(K) if q[i] < 1.0]
+    large = [i for i in range(K) if q[i] >= 1.0]
+    while small and large:
+        s = small.pop()
+        l = large.pop()
+        prob[s] = q[s]
+        alias[s] = l
+        q[l] = (q[l] + q[s]) - 1.0
+        (small if q[l] < 1.0 else large).append(l)
+    for i in small + large:          # leftovers: exactly 1 up to round-off
+        prob[i] = 1.0
+    return prob, alias
+""",
+        "setup": r"""
+def implied(prob, alias):
+    prob = np.asarray(prob, dtype=float)
+    alias = np.asarray(alias)
+    out = prob.copy()
+    np.add.at(out, alias, 1.0 - prob)
+    return out / prob.size
+
+def valid(prob, alias):
+    prob = np.asarray(prob, dtype=float)
+    alias = np.asarray(alias)
+    return (prob.shape == alias.shape and np.issubdtype(alias.dtype, np.integer)
+            and bool(np.all(prob >= -1e-12)) and bool(np.all(prob <= 1 + 1e-12))
+            and bool(np.all((alias >= 0) & (alias < prob.size))))
+
+def draw(prob, alias, n, seed=0):
+    rng = np.random.default_rng(seed)
+    i = rng.integers(0, len(prob), size=n)
+    u = rng.random(n)
+    return np.where(u < np.asarray(prob)[i], i, np.asarray(alias)[i])
+""",
+        "tests": [
+            {"call": "(lambda t: (valid(*t), implied(*t)))(alias_tables([0.5, 0.3, 0.2]))",
+             "check": "out[0] and np.allclose(out[1], [0.5, 0.3, 0.2], rtol=0, atol=1e-12)"},
+            {"call": "(lambda t: (valid(*t), implied(*t), t[0]))(alias_tables([0.25] * 4))",
+             "check": "out[0] and np.allclose(out[1], 0.25, rtol=0, atol=1e-12) and np.allclose(out[2], 1.0)"},
+            {"call": "(lambda t: (valid(*t), implied(*t)))(alias_tables([0.0, 0.5, 0.0, 0.5]))",
+             "check": "out[0] and np.allclose(out[1], [0.0, 0.5, 0.0, 0.5], rtol=0, atol=1e-12)", "hidden": True},
+            {"call": "(lambda p: (lambda t: (valid(*t), implied(*t), p))(alias_tables(p)))(np.random.dirichlet(np.ones(1000) * 0.3))",
+             "check": "out[0] and np.allclose(out[1], out[2], rtol=0, atol=1e-12)", "hidden": True},
+            {"call": "(lambda t: (valid(*t), float(t[0][0]), int(t[1][0])))(alias_tables([1.0]))", "expect": "(True, 1.0, 0)", "hidden": True},
+            {"call": "(lambda p: (np.bincount(draw(*alias_tables(p), 400000), minlength=5) / 400000, p))(np.array([0.05, 0.4, 0.15, 0.3, 0.1]))",
+             "check": "np.allclose(out[0], out[1], atol=0.005)", "hidden": True},
+            {"call": "(lambda p: (lambda t: (valid(*t), implied(*t), p))(alias_tables(p)))(np.r_[np.full(7, 0.1), 0.3, np.zeros(5)])",
+             "check": "out[0] and np.allclose(out[1], out[2], rtol=0, atol=1e-12)", "hidden": True},
+        ],
+        "answer": r"""**Why it works.** After scaling, the average $q$ is exactly 1. Each column of the table holds mass $1/K$, split between at most two outcomes: its own index, with share `prob[i]`, and one donor, with the rest. Pairing a small $q_s$ with a large $q_l$ fills column $s$ and charges the deficit $1 - q_s$ to $l$. The invariant "the remaining $q$'s sum to the number of remaining columns" guarantees that whenever one list is nonempty, so is the other (up to round-off). That is why leftovers are set to exactly 1.
+
+**Cost:** $O(K)$ setup and $O(1)$ per sample (one integer, one uniform), compared with $O(\log K)$ per sample for inverse-CDF binary search.
+
+**Numerics:** update $q_l \leftarrow (q_l + q_s) - 1$ rather than $q_l - (1 - q_s)$ (Vose's stable form), and clamp leftovers to 1. Do not assume `small` empties first. Zero-probability outcomes stay at implied mass 0 because nothing ever aliases to them (they are never "large").
+
+**When to use it:** many draws from a fixed distribution:
+- negative sampling from a unigram$^{0.75}$ distribution (word2vec uses a giant lookup table instead, the memory-hungry alternative);
+- node2vec / DeepWalk per-edge transition tables;
+- LightLDA-style samplers.
+
+If the distribution changes every step (LM decoding logits), rebuilding costs $O(K)$ each time, so use inverse-CDF or Gumbel-max instead.""",
+        "links": [{"label": "Darts, Dice, and Coins (K. Schwarz)", "url": "https://www.keithschwarz.com/darts-dice-coins/"}],
+        "source": "https://www.keithschwarz.com/darts-dice-coins/",
+    },
+    {
+        "id": "prob-markov-hitting-times",
+        "type": "code",
+        "track": "probability",
+        "concept": "Markov chains & martingales",
+        "title": "Absorbing Markov chains: hitting times and absorption probabilities",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement `hitting_times(P, targets)` returning `(h, B)` for a finite Markov chain.
+
+- `P`: `(n, n)` row-stochastic matrix. `targets`: list of distinct state indices, the target set $T$ (their rows of `P` are ignored).
+- `h`: float array `(n,)`, where `h[i]` is the expected number of steps to first reach $T$ from $i$ (0 for $i \in T$).
+- `B`: float array `(n, len(targets))`, where `B[i, j]` is the probability that the first target state reached from $i$ is `targets[j]`. Row `targets[j]` is the one-hot $e_j$.
+- Assume $T$ is reached with probability 1 from every state. Use a linear solve (first-step analysis), not simulation.
+
+For $i \notin T$: $h_i = 1 + \sum_jP_{ij}h_j$ and $B_i = \sum_jP_{ij}B_j$.
+
+**Example** (fair gambler's ruin on $0..10$)
+```
+h, B = hitting_times(P_ruin, [0, 10])
+h[3], B[3]  ->  21.0, array([0.7, 0.3])
+```""",
+        "starter": "def hitting_times(P, targets):\n    import numpy as np\n    pass\n",
+        "solution": r"""def hitting_times(P, targets):
+    import numpy as np
+    P = np.asarray(P, dtype=float)
+    n = P.shape[0]
+    T = list(targets)
+    tset = set(T)
+    S = [i for i in range(n) if i not in tset]
+    h = np.zeros(n)
+    B = np.zeros((n, len(T)))
+    for j, t in enumerate(T):
+        B[t, j] = 1.0
+    if S:
+        M = np.eye(len(S)) - P[np.ix_(S, S)]          # I - Q
+        h[S] = np.linalg.solve(M, np.ones(len(S)))      # N 1
+        B[S] = np.linalg.solve(M, P[np.ix_(S, T)])      # N R
+    return h, B
+""",
+        "setup": r"""
+def ruin_chain(N, p=0.5):
+    P = np.zeros((N + 1, N + 1))
+    for i in range(1, N):
+        P[i, i + 1] = p
+        P[i, i - 1] = 1 - p
+    P[0, 0] = P[N, N] = 1.0
+    return P
+
+def hth_chain():
+    # states: 0 = no progress, 1 = 'H', 2 = 'HT', 3 = 'HTH' seen
+    P = np.zeros((4, 4))
+    P[0, 0] = P[0, 1] = 0.5
+    P[1, 1] = P[1, 2] = 0.5
+    P[2, 0] = P[2, 3] = 0.5
+    P[3, 3] = 1.0
+    return P
+
+def cube_chain():
+    P = np.zeros((8, 8))
+    for i in range(8):
+        for b in range(3):
+            P[i, i ^ (1 << b)] = 1 / 3
+    return P
+
+def knight_chain():
+    mv = [(1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1)]
+    P = np.zeros((64, 64))
+    for r in range(8):
+        for c in range(8):
+            nb = [(r + a) * 8 + c + b for a, b in mv if 0 <= r + a < 8 and 0 <= c + b < 8]
+            P[r * 8 + c, nb] = 1 / len(nb)
+    return P
+""",
+        "tests": [
+            {"call": "(lambda hB: (hB[0][3], hB[1][3]))(hitting_times(ruin_chain(10), [0, 10]))", "expect": "(21.0, np.array([0.7, 0.3]))", "tol": 1e-9},
+            {"call": "hitting_times(hth_chain(), [3])[0][0]", "expect": "10.0", "tol": 1e-9},
+            {"call": "hitting_times(ruin_chain(10), [10, 0])",
+             "check": "np.allclose(out[0], [i * (10 - i) for i in range(11)]) and np.allclose(out[1][:, 0], np.arange(11) / 10) and np.allclose(out[1][:, 1], 1 - np.arange(11) / 10)",
+             "hidden": True},
+            {"call": "hitting_times(cube_chain(), [7])[0][0]", "expect": "10.0", "tol": 1e-9, "hidden": True},
+            {"call": "(lambda P: 1 + P[0] @ hitting_times(P, [0])[0])(knight_chain())", "expect": "168.0", "tol": 1e-6, "hidden": True},
+            {"call": "(lambda hB: (hB[0][2], hB[1][2, 1]))(hitting_times(ruin_chain(5, 0.6), [0, 5]))",
+             "expect": "(lambda r, PN: ((5 * PN - 2) / 0.2, PN))(0.4 / 0.6, (1 - (0.4 / 0.6) ** 2) / (1 - (0.4 / 0.6) ** 5))", "tol": 1e-9, "hidden": True},
+            {"call": "hitting_times(hth_chain(), [3])[1]", "expect": "np.ones((4, 1))", "tol": 1e-9, "hidden": True},
+        ],
+        "answer": r"""**Structure.** Order the states as transient $S$ and targets $T$: $P = \begin{psmallmatrix}Q & R\\ \cdot & \cdot\end{psmallmatrix}$. First-step analysis gives $h_S = \mathbf 1 + Qh_S$ and $B_S = R + QB_S$, so
+$$h_S = N\mathbf 1,\qquad B_S = NR,\qquad N = (I - Q)^{-1} = \sum_{t\ge0}Q^t.$$
+$N_{ij}$ is the expected number of visits to $j$ starting from $i$ (the fundamental matrix). $I - Q$ is invertible iff $T$ is reached almost surely from every state of $S$.
+
+**Cost:** one $|S|\times|S|$ factorization shared by both solves; sparse solvers for big chains.
+
+**Return times:** $\mathbb E[\text{return to } i] = 1 + \sum_jP_{ij}h_j$ with $T = \{i\}$, which equals $1/\pi_i$ (Kac) for an irreducible chain. For a random walk on a graph $\pi_i = \deg(i)/2|E|$: a knight returns to its corner in $336/2 = 168$ moves on average.
+
+**Pitfalls:**
+- Reaching $T$ with probability 1 does not make the expected time finite. A symmetric walk from 0 hits $+N$ surely but takes infinite expected time, and so does waiting for "5 more heads than tails". Truncating such a chain to make the solve work silently changes the answer.
+- Getting the transpose wrong: $h$ solves $(I - Q)h = \mathbf 1$, not $(I - Q)^\top h = \mathbf 1$.
+- Target order must match the columns of `B`.
+
+**Connections:**
+- Every "expected flips until a pattern" puzzle is this solve, with states = longest matched prefix.
+- In RL, $h$ is the value function of an episodic MDP with reward 1 per step and $\gamma = 1$: the policy-evaluation linear system $(I - \gamma P^\pi)V = r$.""",
+        "links": [{"label": "Absorbing Markov chain", "url": "https://en.wikipedia.org/wiki/Absorbing_Markov_chain"}],
+        "source": "https://www.techinterview.org/post/3233474561/random-walks-stopping-times-quant-interviews/",
+    },
     # ------------------------------------------------------------------ recall / math
     {
         "id": "prob-mle-vs-map",
         "type": "recall",
         "track": "probability",
         "concept": "Estimation",
-        "title": "MLE vs MAP, and weight decay as a Gaussian prior",
+        "title": "MLE vs MAP vs posterior mean: losses, invariance, priors",
         "difficulty": "medium",
         "priority": 3,
-        "prompt": r"""Contrast MLE and MAP. Show that L2 regularization is MAP under a Gaussian prior (give $\lambda$ in terms of the noise and prior variances) and say what L1 corresponds to. Name two weaknesses of MAP as a stand-in for Bayesian inference.""",
-        "answer": r"""MLE: $\hat\theta = \arg\max_\theta \log p(D\mid\theta)$. MAP: $\arg\max_\theta \log p(D\mid\theta) + \log p(\theta)$, the posterior mode.
+        "prompt": r"""Contrast the MLE, the MAP estimate and the posterior mean. Under which loss is each of the posterior mean, median and mode (MAP) the Bayes-optimal point estimate? Which estimators are invariant under a reparameterization $\phi = g(\theta)$, and why? What do Gaussian and Laplace priors become as penalties, and when does the prior stop mattering?""",
+        "answer": r"""MLE: $\arg\max_\theta\log p(D\mid\theta)$. MAP: $\arg\max_\theta\log p(D\mid\theta) + \log p(\theta)$, the posterior mode. Posterior mean: $\mathbb E[\theta\mid D]$.
 
-Linear-Gaussian case: $y_i \sim \mathcal N(w^\top x_i, \sigma^2)$, prior $w \sim \mathcal N(0, \tau^2 I)$. Then
-$$-\log p(w\mid D) = \tfrac{1}{2\sigma^2}\|y - Xw\|^2 + \tfrac{1}{2\tau^2}\|w\|^2 + \text{const},$$
-which is ridge regression with $\lambda = \sigma^2/\tau^2$: a tighter prior or noisier data means stronger regularization. A Laplace prior $p(w) \propto e^{-|w|/b}$ gives an L1 penalty (lasso), whose MAP solutions are sparse.
+**Bayes estimators** minimize posterior expected loss:
+- squared loss $\to$ posterior mean;
+- absolute loss $\to$ posterior median;
+- 0-1 loss (the limit of a shrinking window, for continuous $\theta$) $\to$ posterior mode.
 
-Weaknesses of MAP:
-1. It is a point estimate: it ignores posterior spread, so predictions are overconfident; in high dimensions the mode can be atypical of where posterior mass lies.
-2. It is not invariant to reparameterization: densities pick up a Jacobian, so the mode moves when you change variables (e.g. $\theta$ vs $\log\theta$). The MLE is invariant.
-3. (Bonus) Sparsity is a property of the L1 MAP, not of the Bayesian posterior: posterior samples under a Laplace prior are never exactly zero.
+So MAP is optimal only for an all-or-nothing loss, and it ignores posterior spread.
 
-As $n \to \infty$ the likelihood dominates and MAP $\to$ MLE. Caveat for deep learning: with adaptive optimizers, an L2 term in the loss is not equivalent to decoupled weight decay (AdamW).""",
+**Invariance:**
+- The MLE is functionally invariant: the MLE of $g(\theta)$ is $g(\hat\theta)$, because the likelihood is a function of $\theta$, not a density over it.
+- MAP is not invariant, since the posterior density of $\phi$ picks up a Jacobian $|d\theta/d\phi|$ that moves the mode. Example: a Beta$(a,b)$ posterior on a coin's $p$ has mode $\frac{a-1}{a+b-2}$, but the same posterior written in $\mathrm{logit}(p)$ gains a factor $p(1-p)$, and its mode sits at $p = \frac{a}{a+b}$.
+- The posterior median is invariant under monotone $g$ (quantiles map through).
+- The posterior mean is not invariant unless $g$ is affine, since $\mathbb E[g(\theta)] \ne g(\mathbb E\theta)$ by Jensen.
+
+**Priors as penalties:**
+- A Gaussian prior $\mathcal N(0, \tau^2I)$ gives an L2 penalty. With Gaussian noise $\sigma^2$ this is ridge with $\lambda = \sigma^2/\tau^2$ (derived in the ML track), and it is the usual reading of weight decay. With adaptive optimizers, an L2 term is not the same as decoupled AdamW decay.
+- A Laplace prior gives L1 (lasso). Its MAP is exactly sparse, but its posterior mean is never exactly sparse: sparsity belongs to the mode, not to the posterior.
+
+**When the prior washes out:** in a fixed-dimension regular model the likelihood dominates as $n \to \infty$. By Bernstein-von Mises the posterior is approximately $\mathcal N(\hat\theta_{\text{MLE}}, I(\theta)^{-1}/n)$, so MLE, MAP and posterior mean agree up to $O(1/n)$. In high dimensions ($d \gtrsim n$, overparameterized nets) the prior or regularizer never stops mattering. There the mode is also atypical: most posterior mass lies in a shell away from it.""",
         "key_points": [
-            "MLE maximizes log p(D|θ); MAP maximizes log p(D|θ) + log p(θ), the posterior mode",
-            "Gaussian noise σ² and Gaussian prior N(0, τ²I) give ridge with λ = σ²/τ²",
-            "a Laplace prior gives L1 / lasso, with sparse MAP solutions",
-            "MAP is a point estimate that ignores posterior uncertainty",
-            "MAP is not invariant to reparameterization (the Jacobian moves the mode); MLE is",
-            "with more data the prior's effect vanishes and MAP approaches MLE",
+            "MLE maximizes log p(D|θ); MAP maximizes log p(D|θ) + log p(θ) (posterior mode); posterior mean is E[θ|D]",
+            "squared loss → posterior mean, absolute loss → posterior median, 0-1 loss → posterior mode (MAP)",
+            "MLE is invariant to reparameterization (g(θ̂)); MAP is not, because the Jacobian moves the density's mode",
+            "posterior median is invariant under monotone maps; posterior mean is not unless g is affine",
+            "Gaussian prior ↔ L2 / ridge (λ = σ²/τ²); Laplace prior ↔ L1 with sparse MAP but non-sparse posterior mean",
+            "fixed dimension, n → ∞: posterior ≈ N(θ̂_MLE, I⁻¹/n) (Bernstein–von Mises) and the prior washes out; not in high dimensions",
         ],
     },
     {
@@ -811,6 +1021,118 @@ Uses: **Gaussian-process regression** (posterior mean $k_*^\top(K + \sigma^2I)^{
             "used for the GP regression posterior and the Kalman filter update",
         ],
     },
+    {
+        "id": "prob-concentration-sample-size",
+        "type": "math",
+        "track": "probability",
+        "concept": "Limit theorems & moments",
+        "title": "Markov, Chebyshev, Hoeffding: how many eval questions?",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""State Markov's, Chebyshev's and Hoeffding's inequalities and show how each follows from the one before. You want a model's accuracy $p$ from $n$ iid test questions with $P(|\hat p - p| \ge 0.01) \le 0.05$. How large must $n$ be according to Chebyshev, to Hoeffding, and to the CLT approximation (worst case $p = 1/2$)? When is each the right tool?""",
+        "answer": r"""**Markov:** for $X \ge 0$, $P(X \ge a) \le \mathbb E[X]/a$. Proof: $\mathbb 1\{X \ge a\} \le X/a$; take expectations.
+
+**Chebyshev:** apply Markov to $(X - \mu)^2$: $P(|X - \mu| \ge t) \le \sigma^2/t^2$.
+
+**Chernoff / Hoeffding:** apply Markov to $e^{\lambda(X - \mu)}$ and optimize over $\lambda$. Hoeffding's lemma bounds the MGF of a variable in $[a,b]$ by $e^{\lambda^2(b-a)^2/8}$. For the mean of $n$ iid variables in $[0,1]$ this gives
+$$P(|\bar X - \mu| \ge t) \le 2e^{-2nt^2}.$$
+
+**Numbers** ($\epsilon = 0.01$, $\delta = 0.05$):
+- Chebyshev, with $\mathrm{Var}(\hat p) = p(1-p)/n \le 1/(4n)$: need $\frac{1}{4n\epsilon^2} \le \delta$, so $n \ge \frac{1}{4\cdot10^{-4}\cdot0.05} = 50{,}000$.
+- Hoeffding: need $2e^{-2n\epsilon^2} \le \delta$, so $n \ge \frac{\ln(2/\delta)}{2\epsilon^2} = \frac{\ln 40}{2\times10^{-4}} \approx 18{,}445$.
+- CLT: $n \approx z_{0.975}^2\,p(1-p)/\epsilon^2 = 1.96^2\cdot0.25/10^{-4} \approx 9{,}604$.
+
+**Which to use:**
+- Chebyshev pays $1/\delta$, Hoeffding only $\log(1/\delta)$. That matters under a union bound: checking $k$ models or prompts at once costs a factor $\log k$ in $n$. This is exactly the finite-class PAC bound (theory track).
+- The CLT figure is an approximation, not a guarantee. It is fine for large $n$ and $p$ away from 0 and 1.
+- Hoeffding ignores the variance. When $p$ is near 0 or 1, use Bernstein, relative Chernoff bounds or Wilson intervals, which are much tighter.
+- For heavy tails with only finite variance, median-of-means recovers the $\log(1/\delta)$ dependence.
+- Markov is the tool for nonnegative quantities with a known mean, such as the probability that a hash bucket or a queue exceeds $k$ times its average.""",
+        "key_points": [
+            "Markov: P(X ≥ a) ≤ E[X]/a for X ≥ 0 (indicator ≤ X/a)",
+            "Chebyshev: Markov applied to (X − μ)² gives P(|X − μ| ≥ t) ≤ σ²/t²",
+            "Hoeffding: Markov on e^{λ(X−μ)} plus Hoeffding's lemma gives P(|X̄ − μ| ≥ t) ≤ 2exp(−2nt²) for [0,1] variables",
+            "for ±0.01 at 95%: Chebyshev n = 50,000; Hoeffding n ≈ 18,445; CLT n ≈ 9,604",
+            "Chebyshev scales as 1/δ, Hoeffding as log(1/δ), which is what makes union bounds over many hypotheses cheap",
+            "CLT is an approximation, not a bound; with p near 0 or 1 use variance-aware bounds (Bernstein) or Wilson intervals",
+        ],
+        "links": [{"label": "Hoeffding's inequality", "url": "https://en.wikipedia.org/wiki/Hoeffding%27s_inequality"}],
+        "source": "https://web.stanford.edu/class/archive/cs/cs109/cs109.1212/lectureNotes/LN28_bounds.pdf",
+    },
+    {
+        "id": "prob-fisher-cramer-rao",
+        "type": "math",
+        "track": "probability",
+        "concept": "Estimation",
+        "title": "Fisher information, Cramér-Rao, and an MLE that beats 1/√n",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""Define the score and the Fisher information, and show that $I(\theta) = \mathrm{Var}[\partial_\theta\log p(X;\theta)] = -\mathbb E[\partial_\theta^2\log p(X;\theta)]$. Compute $I(p)$ for one Bernoulli($p$) observation, state the Cramér-Rao bound, and check whether $\hat p = \bar X$ attains it. What is the MLE's asymptotic distribution? Finally, for $X_i \sim \mathrm{Uniform}(0, \theta)$: what is the MLE, how fast does it converge, and why does the Cramér-Rao bound not apply?""",
+        "answer": r"""**Score:** $s(\theta) = \partial_\theta\log p(X;\theta)$. Its mean is zero: $\mathbb E[s] = \int\partial_\theta p = \partial_\theta\int p = 0$. That step needs differentiation under the integral, so the support must not depend on $\theta$.
+
+**Fisher information:** $I(\theta) = \mathbb E[s^2] = \mathrm{Var}(s)$. Differentiating $\int s\,p = 0$ once more gives $\mathbb E[\partial^2\log p] + \mathbb E[s^2] = 0$, so $I = -\mathbb E[\partial^2\log p]$, the expected curvature of the log-likelihood. For $n$ iid observations it is $nI$.
+
+**Bernoulli:** $\log p = x\log p + (1-x)\log(1-p)$, so $-\partial^2 = \frac{x}{p^2} + \frac{1-x}{(1-p)^2}$, with expectation
+$$I(p) = \frac1p + \frac1{1-p} = \frac{1}{p(1-p)}.$$
+
+**Cramér-Rao bound:** any unbiased $T$ has $\mathrm{Var}(T) \ge 1/(nI(\theta))$. Proof: unbiasedness gives $\mathrm{Cov}(T, s) = 1$, then apply Cauchy-Schwarz. Here $\mathrm{Var}(\bar X) = p(1-p)/n = 1/(nI)$, so the sample mean is efficient (an exponential family with sufficient statistic $T$).
+
+**MLE asymptotics** (regular models): $\sqrt n(\hat\theta - \theta) \to \mathcal N(0, I(\theta)^{-1})$. The MLE is consistent and asymptotically efficient, and the observed information (the Hessian of the NLL) gives Wald intervals and the Laplace approximation's precision.
+
+**Uniform$(0,\theta)$:** the MLE is $\max_iX_i$. The support depends on $\theta$, and the score is $-1/\theta$ on the support, so $\mathbb E[s] \ne 0$ and the regularity conditions fail. The error is $O_p(1/n)$, not $1/\sqrt n$: $\mathrm{MSE} = \frac{2\theta^2}{(n+1)(n+2)}$, and the unbiased $\frac{n+1}{n}\max$ has variance $\frac{\theta^2}{n(n+2)}$. Non-regular models like this one, where the support moves with $\theta$, can converge faster than $1/\sqrt n$.
+
+**ML links:**
+- $F = \mathbb E[ss^\top]$ is the metric of the natural gradient, and K-FAC approximates it.
+- EWC weights its anchor by the diagonal Fisher.
+- The "empirical Fisher", which uses observed labels instead of model samples, is not the Fisher.
+- Coarsening data (thresholding or censoring) can only lower Fisher information.""",
+        "key_points": [
+            "score s = ∂_θ log p has mean 0 (requires support independent of θ); I(θ) = E[s²] = −E[∂² log p]",
+            "Bernoulli: I(p) = 1/p + 1/(1−p) = 1/(p(1−p))",
+            "Cramér–Rao: Var(T) ≥ 1/(nI) for unbiased T, via Cov(T, s) = 1 and Cauchy–Schwarz; X̄ attains it for Bernoulli",
+            "regular MLE: √n(θ̂ − θ) → N(0, I(θ)⁻¹), asymptotically efficient",
+            "Uniform(0,θ): MLE = max X_i, error O(1/n) (MSE 2θ²/((n+1)(n+2))); CRB fails because the support depends on θ",
+            "Fisher = E[ssᵀ] underlies natural gradient / K-FAC and EWC; the empirical Fisher is not the Fisher",
+        ],
+        "links": [{"label": "Cramér-Rao bound", "url": "https://en.wikipedia.org/wiki/Cram%C3%A9r%E2%80%93Rao_bound"}],
+        "source": "https://ocw.mit.edu/courses/18-650-statistics-for-applications-fall-2016/b6bf22e01213547707d09e588819e94f_MIT18_650F16_PSet4.pdf",
+    },
+    {
+        "id": "prob-change-of-variables",
+        "type": "math",
+        "track": "probability",
+        "concept": "Sampling",
+        "title": "Change of variables: densities under transformations",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""$X$ has density $p_X$ and $Y = g(X)$ for a smooth bijection $g$. Derive $p_Y$. Use it to show (a) $-\log U \sim \mathrm{Exp}(1)$ for $U \sim \mathrm{Unif}(0,1)$ and why inverse-transform sampling works in general; (b) the density, mean, median and mode of $Y = e^X$ for $X \sim \mathcal N(\mu, \sigma^2)$; (c) the multivariate formula. Why do normalizing flows insist on triangular Jacobians, and why does a density's mode move under reparameterization while its median does not?""",
+        "answer": r"""**1-D:** for increasing $g$, $P(Y \le y) = P(X \le g^{-1}(y))$. Differentiating, and handling decreasing $g$ the same way,
+$$p_Y(y) = p_X\big(g^{-1}(y)\big)\left|\frac{d g^{-1}(y)}{dy}\right|.$$
+Probability mass is conserved: $p_Y|dy| = p_X|dx|$.
+
+**(a)** $Y = -\log U$: $U = e^{-Y}$ and $|dU/dY| = e^{-y}$, so $p_Y(y) = e^{-y}$ for $y > 0$. **Inverse transform:** for any CDF $F$, $P(F^{-1}(U) \le x) = P(U \le F(x)) = F(x)$. So Exp($\lambda$) is $-\log(U)/\lambda$, and Gumbel noise $-\log(-\log U)$ is the same trick.
+
+**(b) Log-normal:** with $x = \log y$, $p_Y(y) = \frac{1}{y\sigma\sqrt{2\pi}}\exp\!\big(-\frac{(\log y - \mu)^2}{2\sigma^2}\big)$ for $y > 0$. The three centres differ:
+- mean $e^{\mu + \sigma^2/2}$ (from the Gaussian MGF);
+- median $e^\mu$ (quantiles pass through monotone maps);
+- mode $e^{\mu - \sigma^2}$ (the $1/y$ Jacobian factor shifts it).
+
+**(c) Multivariate:** $p_Y(y) = p_X(x)\,|\det J_g(x)|^{-1}$ with $x = g^{-1}(y)$. For an affine map $y = Ax + b$: $p_Y(y) = p_X(A^{-1}(y - b))/|\det A|$, so Gaussians map to Gaussians with covariance $A\Sigma A^\top$. Box-Muller is the polar version: $R = \sqrt{-2\log U_1}$ and $\Theta = 2\pi U_2$ give two iid $\mathcal N(0,1)$.
+
+**Flows:** $\log p_X(x) = \log p_Z(f(x)) + \log|\det\partial f/\partial x|$. A dense $d\times d$ determinant costs $O(d^3)$ per sample. Coupling and autoregressive layers (RealNVP, MAF) make the Jacobian triangular, so $\log|\det| = \sum\log|\text{diagonal}|$ costs $O(d)$. Glow's $1\times1$ convolution needs only a $c\times c$ determinant, LU-parameterized. Details belong to the generative track.
+
+**Mode vs median:** the Jacobian factor reshapes the density, so its argmax moves. This is why MAP estimates depend on the parameterization. Quantiles are preserved by monotone maps, and expectations need the whole distribution ($\mathbb E[e^X] \ne e^{\mathbb E X}$).""",
+        "key_points": [
+            "p_Y(y) = p_X(g⁻¹(y))·|dg⁻¹/dy| (probability mass is conserved)",
+            "−log U ~ Exp(1); inverse transform: F⁻¹(U) has CDF F because P(U ≤ F(x)) = F(x)",
+            "log-normal: mean e^{μ+σ²/2}, median e^μ, mode e^{μ−σ²}",
+            "multivariate: p_Y(y) = p_X(x)/|det J_g(x)|; affine maps send N(μ,Σ) to N(Aμ+b, AΣAᵀ)",
+            "flows use triangular Jacobians (coupling/autoregressive) so log|det J| is a sum of diagonal logs, O(d) instead of O(d³)",
+            "modes move under reparameterization (Jacobian factor) while medians/quantiles are preserved by monotone maps",
+        ],
+        "links": [{"label": "Mathematics for Machine Learning (book)", "url": "https://mml-book.github.io/"}],
+        "source": "https://mml-book.github.io/",
+    },
     # ------------------------------------------------------------------ puzzles
     {
         "id": "prob-hth-flips",
@@ -831,7 +1153,9 @@ Uses: **Gaussian-process regression** (posterior mean $k_*^\top(K + \sigma^2I)^{
 
 From these, $E_\varnothing = 2 + E_H$, $E_H = 2 + E_{HT}$, $E_{HT} = 1 + \tfrac12E_\varnothing$, so $E_\varnothing = 5 + \tfrac12E_\varnothing$, giving $E_\varnothing = 10$.
 
-Shortcut (gambler martingale / "ABRACADABRA"): sum $2^{\ell}$ over every length $\ell$ at which the pattern's prefix equals its suffix. HTH overlaps itself at $\ell = 3$ and $\ell = 1$: $8 + 2 = 10$. HHT has only the full overlap: 8. Self-overlap delays a pattern.""",
+Shortcut (gambler martingale / "ABRACADABRA"): sum $2^{\ell}$ over every length $\ell$ at which the pattern's prefix equals its suffix. HTH overlaps itself at $\ell = 3$ and $\ell = 1$: $8 + 2 = 10$. HHT has only the full overlap: 8. Self-overlap delays a pattern.
+
+The same method works for any alphabet: replace $2^\ell$ by $1/P(\text{prefix of length } \ell)$. Two sixes in a row on a die: "66" overlaps at lengths 2 and 1, so $6^2 + 6 = 42$ rolls (states $E_0 = 1 + \frac16E_1 + \frac56E_0$, $E_1 = 1 + \frac56E_0$ give the same). For $k$ consecutive successes of probability $p$: $\frac{p^{-k} - 1}{1 - p}$.""",
     },
     {
         "id": "prob-coupon-die",
@@ -984,23 +1308,9 @@ Convergence is very fast (alternating series, error below $\frac1{(n+1)!}$): alr
 
 $P(C = 2\mid\text{opens }3) = \frac{\frac13\cdot1}{\frac13\cdot\frac12 + \frac13\cdot1} = \frac23$.
 
-Intuition: switching wins exactly when your first pick was wrong, probability $\frac23$. The host's knowledge matters: if he opened a random unpicked door and merely happened to show a goat, the answer would be $\frac12$. If he always prefers door 3 when he has a choice, opening door 3 is less informative and switching wins with probability $\frac12$ (it is $1$ if he opens door 2 instead).""",
-    },
-    {
-        "id": "prob-bertrand-box",
-        "type": "puzzle",
-        "track": "probability",
-        "concept": "Conditional probability",
-        "title": "Bertrand's box",
-        "difficulty": "easy",
-        "priority": 2,
-        "prompt": r"""Three boxes contain two gold coins, two silver coins, and one gold plus one silver coin respectively. You choose a box uniformly at random, then draw one of its two coins uniformly at random. It is gold. What is the probability that the other coin in that box is also gold?""",
-        "final_answer": "2/3",
-        "accept": ["0.6667", "2/3"],
-        "answer_tol": 1e-3,
-        "answer": r"""Every coin is equally likely to be the one drawn (probability $\frac16$ each). Given that it is gold, it is one of the three gold coins uniformly, and two of those three sit in the gold-gold box. So the answer is $\frac23$, not the naive $\frac12$ ("it's either the GG box or the GS box").
+Intuition: switching wins exactly when your first pick was wrong, probability $\frac23$. The host's knowledge matters: if he opened a random unpicked door and merely happened to show a goat, the answer would be $\frac12$. If he always prefers door 3 when he has a choice, opening door 3 is less informative and switching wins with probability $\frac12$ (it is $1$ if he opens door 2 instead).
 
-Bayes form: $P(GG\mid g) = \frac{\frac13\cdot1}{\frac13\cdot1 + \frac13\cdot\frac12} = \frac23$. The GG box is twice as likely to produce a gold draw, which is the same likelihood-ratio logic as Monty Hall.""",
+Same logic, different costume (Bertrand's box): three boxes hold gold-gold, silver-silver and gold-silver coins. You draw a random coin from a random box and it is gold. The other coin is gold with probability $\frac23$, not $\frac12$, because the gold-gold box is twice as likely to produce a gold draw. In both puzzles, hypotheses that make the observation more likely gain weight in proportion to the likelihood.""",
     },
     {
         "id": "prob-birthday-23",
@@ -1018,7 +1328,9 @@ Bayes form: $P(GG\mid g) = \frac{\frac13\cdot1}{\frac13\cdot1 + \frac13\cdot\fra
 
 Approximation: there are $\binom{23}{2} = 253$ pairs, each colliding with probability $\frac1{365}$, so $P(\text{none}) \approx e^{-253/365} = e^{-0.693} \approx 0.5$ (and $253/365 \approx \ln 2$, which is why 23 is the threshold).
 
-Rule of thumb: collisions become likely after about $\sqrt{2N\ln 2} \approx 1.18\sqrt N$ draws from $N$ values. For hashing and dedup: with 32-bit hashes a collision becomes more likely than not after roughly 77k items; with 64-bit hashes, after about 5 billion.""",
+Rule of thumb: collisions become likely after about $\sqrt{2N\ln 2} \approx 1.18\sqrt N$ draws from $N$ values. For hashing and dedup: with 32-bit hashes a collision becomes more likely than not after roughly 77k items; with 64-bit hashes, after about 5 billion.
+
+Why intuition fails here: people scale linearly ("23 is only 6% of 365"), but what matters is the number of pairs, which grows quadratically. The opposite mistake is the de Méré error: "at least one six in 4 rolls" has probability $1 - (5/6)^4 \approx 0.518$, but "a double six in 24 rolls of two dice" is only $1 - (35/36)^{24} \approx 0.491$, even though $4/6 = 24/36$. The rule $n\cdot p$ is the union bound, the first-order approximation of $1 - (1 - p)^n$, and it overstates the probability.""",
     },
     {
         "id": "prob-acute-triangle-circle",
@@ -1071,26 +1383,6 @@ Extras: the expected duration is $i(N - i) = 3\cdot7 = 21$ flips (from the marti
 $P(\text{collision}) = 1 - \frac{2}{8} = \frac34$. For an $n$-gon: $1 - 2^{1-n}$.""",
     },
     {
-        "id": "prob-two-sixes-in-a-row",
-        "type": "puzzle",
-        "track": "probability",
-        "concept": "Expectation",
-        "title": "Expected rolls until two sixes in a row",
-        "difficulty": "medium",
-        "priority": 2,
-        "prompt": r"""Roll a fair die repeatedly. What is the expected number of rolls until you first get two consecutive sixes?""",
-        "final_answer": "42",
-        "accept": ["42", "42.0"],
-        "answer_tol": 1e-9,
-        "answer": r"""States: $E_0$ (last roll not a six, or start) and $E_1$ (last roll a six).
-- $E_0 = 1 + \frac16E_1 + \frac56E_0$
-- $E_1 = 1 + \frac16\cdot0 + \frac56E_0$
-
-The first gives $E_0 = 6 + E_1$; substituting the second gives $E_0 = 7 + \frac56E_0$, so $E_0 = 42$.
-
-Pattern shortcut (self-overlap sum): "66" overlaps itself at lengths 2 and 1, giving $6^2 + 6 = 42$. For $k$ consecutive successes of probability $p$: $\frac{p^{-k} - 1}{1 - p}$.""",
-    },
-    {
         "id": "prob-six-given-all-even",
         "type": "puzzle",
         "track": "probability",
@@ -1107,22 +1399,6 @@ Pattern shortcut (self-overlap sum): "66" overlaps itself at lengths 2 and 1, gi
 Direct computation: $P(T = k, \text{all even}) = (\frac13)^{k-1}\cdot\frac16$ (each of the first $k-1$ rolls is 2 or 4, then a 6). Normalizing, $T$ given all-even is geometric with $P(T = k) \propto (\frac13)^{k-1}$, so $\mathbb E[T] = \frac{1}{1 - 1/3} = \frac32$.
 
 Cleaner view: let $\tau$ be the first roll in $\{1, 3, 5, 6\}$; $\tau$ is geometric with success probability $\frac23$, and which of the four values stops it is independent of $\tau$. The event "all even" is exactly "it stopped on a 6", which is independent of $\tau$, so $\mathbb E[T\mid\text{all even}] = \mathbb E[\tau] = \frac32$.""",
-    },
-    {
-        "id": "prob-at-least-one-six",
-        "type": "puzzle",
-        "track": "probability",
-        "concept": "Combinatorics",
-        "title": "At least one six in four rolls (de Méré)",
-        "difficulty": "easy",
-        "priority": 1,
-        "prompt": r"""What is the probability of getting at least one six in four rolls of a fair die? Give the exact fraction or 4 decimal places.""",
-        "final_answer": "671/1296",
-        "accept": ["0.5177", "671/1296"],
-        "answer_tol": 1e-4,
-        "answer": r"""Complement: $P(\text{no six in 4}) = (5/6)^4 = \frac{625}{1296}$, so the answer is $\frac{671}{1296} \approx 0.5177$.
-
-The historical twist (Chevalier de Méré): he reasoned that "at least one double-six in 24 rolls of two dice" should be equally good, since $4/6 = 24/36$. But $1 - (35/36)^{24} \approx 0.4914 < \frac12$. The proportional rule $n\cdot p$ is the first-order (union bound) approximation of $1 - (1 - p)^n$ and overstates the probability.""",
     },
     {
         "id": "prob-polya-urn",
@@ -1203,5 +1479,152 @@ General: with $k$ special cards among $n$, the first one appears at $\frac{n+1}{
         "answer": r"""Suppose HHH first appears ending at flip $t > 3$. Flip $t - 3$ cannot be H (then HHH would have appeared one step earlier), so it is T, and flips $t-3, t-2, t-1$ read THH: THH came first. So HHH can only win if the very first three flips are HHH, probability $\frac18$. Therefore THH wins with probability $\frac78$.
 
 This is Penney's game: whatever triple the first player picks, the second can pick one that wins with probability at least $\frac23$, so "beats" is non-transitive. Expected waiting times do not settle races: here HHH waits 14 flips on average and THH 8, but in the race THTH (mean wait 20) beats HTHH (mean wait 18) with probability $\frac{9}{14}$.""",
+    },
+    {
+        "id": "prob-knight-return-time",
+        "type": "puzzle",
+        "track": "probability",
+        "concept": "Markov chains & martingales",
+        "title": "Random knight: expected return time to the corner",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""A knight starts in a corner of an empty $8\times8$ chessboard. Each move it jumps to one of its legal destination squares, chosen uniformly at random. What is the expected number of moves until it first returns to the starting corner?""",
+        "final_answer": "168",
+        "accept": ["168", "168.0"],
+        "answer_tol": 1e-6,
+        "answer": r"""The knight performs a simple random walk on an undirected graph: squares are nodes and knight moves are edges.
+
+**Stationary distribution:** $\pi_v = \deg(v)/\sum_u\deg(u)$. Check detailed balance: $\pi_uP_{uv} = \frac{\deg u}{D}\cdot\frac{1}{\deg u} = \frac1D = \pi_vP_{vu}$ for every edge.
+
+**Degrees:** summing the knight's move counts over all 64 squares gives $D = 336$, i.e. 168 edges. A corner has degree 2, so $\pi_{\text{corner}} = 2/336 = 1/168$.
+
+**Kac's lemma:** for an irreducible chain the expected return time to $v$ is $1/\pi_v$. So the answer is $168$.
+
+For any connected graph, $\mathbb E[\text{return to } v] = 2|E|/\deg(v)$. The same argument gives 64 for a rook (every square has degree 14) and 140 for a king in a corner (total degree 420, corner degree 3). Brute-force first-step analysis (63 linear equations) confirms 168.""",
+        "source": "https://www.johndcook.com/blog/2012/05/08/a-knights-random-walk/",
+    },
+    {
+        "id": "prob-equicorrelation-min",
+        "type": "puzzle",
+        "track": "probability",
+        "concept": "Limit theorems & moments",
+        "title": "Most negative common correlation of five variables",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Five random variables each have variance 1, and every pair has the same correlation $\rho$. What is the smallest possible value of $\rho$?""",
+        "final_answer": "-1/4",
+        "accept": ["-0.25", "-1/4"],
+        "answer_tol": 1e-9,
+        "answer": r"""The correlation matrix is $C = (1 - \rho)I + \rho\mathbf 1\mathbf 1^\top$. Its eigenvalues are $1 + (n-1)\rho$ (eigenvector $\mathbf 1$) and $1 - \rho$ ($n-1$ times). A correlation matrix must be PSD, so
+$$-\frac{1}{n-1} \le \rho \le 1 \quad\Rightarrow\quad \rho_{\min} = -\tfrac14 \text{ for } n = 5.$$
+One-line version: $\mathrm{Var}(\sum_iX_i) = n + n(n-1)\rho \ge 0$.
+
+The bound is attained by $X_i = Z_i - \bar Z$ for iid $Z_i$, rescaled to unit variance. Their sum is identically 0, and each pair has correlation $-1/(n-1)$.
+
+**Why it matters:** many quantities cannot all be strongly negatively correlated with one another. With positive correlation, $\mathrm{Var}(\bar X) = \rho + (1-\rho)/n \to \rho$, so averaging $n$ ensemble members with correlated errors cannot push variance below $\rho\sigma^2$. This is why random forests decorrelate trees with feature subsampling.""",
+        "source": "https://honglizhaobob.github.io/math-problems/problems/2025-10-10-04-equicorrelation-matrix",
+    },
+    {
+        "id": "prob-inspection-paradox",
+        "type": "puzzle",
+        "track": "probability",
+        "concept": "Poisson processes",
+        "title": "Inspection paradox: the gap you land in",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Buses arrive at a stop as a Poisson process, on average one every 10 minutes, and have been running all day. You arrive at a uniformly random time. What is the expected length, in minutes, of the gap between the bus that came just before you and the next bus?""",
+        "final_answer": "20",
+        "accept": ["20", "20.0"],
+        "answer_tol": 1e-6,
+        "answer": r"""**Size-biased sampling.** A random time lands in a gap with probability proportional to the gap's length. The gap you see therefore has density $\ell f(\ell)/\mathbb E[G]$ and mean
+$$\frac{\mathbb E[G^2]}{\mathbb E[G]} = \frac{2\cdot10^2}{10} = 20 \text{ minutes},$$
+using $\mathbb E[G^2] = 2\mu^2$ for exponential gaps.
+
+**Memoryless view:** the time until the next bus is Exp(mean 10), and by time-reversibility the time since the last bus is also Exp(mean 10). They sum to 20. So the expected wait is 10, not the naive 5.
+
+**General formula:** $\mathbb E[\text{wait}] = \mathbb E[G^2]/(2\mathbb E[G]) = (\mu^2 + \sigma^2)/(2\mu)$, so schedule variance directly costs waiting time. Perfectly regular buses give a gap of 10 and a wait of 5.
+
+**Where it bites in ML:**
+- Pick a random token and look at its document: the length you see is size-biased, $\mathbb E[L^2]/\mathbb E[L]$, which is larger than the mean document length.
+- Per-token and per-sequence loss averages differ for the same reason (one source of the token-level vs sequence-level normalization debates in RL fine-tuning).
+- The same mechanism explains why your friends have more friends than you (the friendship paradox) and why the class an average student sits in is larger than the average class.""",
+        "links": [{"label": "The Waiting Time Paradox (J. VanderPlas)", "url": "https://jakevdp.github.io/blog/2018/09/13/waiting-time-paradox/"}],
+        "source": "https://jakevdp.github.io/blog/2018/09/13/waiting-time-paradox/",
+    },
+    {
+        "id": "prob-exponential-race",
+        "type": "puzzle",
+        "track": "probability",
+        "concept": "Poisson processes",
+        "title": "Two busy tellers: probability you leave last",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A bank has two tellers. When you arrive both are busy, each with one customer, and nobody else is waiting. Service times are independent exponentials: teller A takes 2 minutes on average, teller B 1 minute, and that includes you at whichever teller frees up first. What is the probability that you are the last of the three customers to leave?""",
+        "final_answer": "4/9",
+        "accept": ["0.4444", "0.444", "4/9"],
+        "answer_tol": 1e-3,
+        "answer": r"""Rates: $\lambda_A = 1/2$ and $\lambda_B = 1$ per minute.
+
+**Memorylessness:** however long the two current customers have already been served, their remaining times are fresh exponentials. The minimum of independent exponentials is exponential with the summed rate, and $P(i \text{ finishes first}) = \lambda_i/\sum_j\lambda_j$.
+
+- A frees first, probability $\frac{1/2}{3/2} = \frac13$. You start at A (rate 1/2) against B's customer (rate 1), and you are last if B's customer finishes first: probability $\frac{1}{3/2} = \frac23$.
+- B frees first, probability $\frac23$. You start at B (rate 1) against A's customer (rate 1/2), and you are last with probability $\frac{1/2}{3/2} = \frac13$.
+
+$$P(\text{last}) = \tfrac13\cdot\tfrac23 + \tfrac23\cdot\tfrac13 = \tfrac49.$$
+
+In general $P = 2\lambda_A\lambda_B/(\lambda_A + \lambda_B)^2$. With equal rates it is $\frac12$ by pure symmetry: once you start, you and the remaining customer are interchangeable.
+
+Your expected time in the bank is $\frac{1}{3/2} + \big(\frac13\cdot2 + \frac23\cdot1\big) = \frac23 + \frac43 = 2$ minutes.
+
+With deterministic or heavy-tailed service times the answer would depend on how long each customer had already been served. Memorylessness is what makes these races, and Poisson-process arguments in general, tractable.""",
+        "source": "https://www2.isye.gatech.edu/~sman/courses/6761/hw6f12solns.pdf",
+    },
+    {
+        "id": "prob-russian-roulette",
+        "type": "puzzle",
+        "track": "probability",
+        "concept": "Conditional probability",
+        "title": "Revolver with two adjacent bullets: spin again?",
+        "difficulty": "easy",
+        "priority": 1,
+        "prompt": r"""A six-chamber revolver holds two bullets in adjacent chambers. The cylinder is spun, the trigger is pulled, and it clicks on an empty chamber. The gun will be fired once more. Before that you may either spin the cylinder again or let it advance to the next chamber. Choosing optimally, what is your probability of surviving the second shot?""",
+        "final_answer": "3/4",
+        "accept": ["0.75", "3/4"],
+        "answer_tol": 1e-9,
+        "answer": r"""Label the chambers $1..6$ in firing order, with bullets in 1 and 2.
+
+**No spin.** The click says we were at one of the empty chambers 3, 4, 5, 6, each equally likely. The next chambers are 4, 5, 6 and 1, and only the last is loaded. So $P(\text{bang}) = \frac14$ and $P(\text{survive}) = \frac34$.
+
+**Spin.** The click is forgotten: $P(\text{survive}) = \frac46 = \frac23$.
+
+Don't spin: $\frac34 > \frac23$.
+
+The adjacency is what makes the click informative. Among the empty chambers, only one is followed by a bullet. With the bullets in chambers 1 and 3 instead, two of the four empty chambers (2 and 6) are followed by a bullet. Not spinning then survives with probability $\frac12$, so you should spin. Conditioning on an observation changes the distribution over hidden states, and the structure of the problem decides by how much.""",
+        "links": [{"label": "Brainstellar: rolling the bullet", "url": "https://brainstellar.com/puzzles/1"}],
+        "source": "https://brainstellar.com/puzzles/1",
+    },
+    {
+        "id": "prob-ballot-problem",
+        "type": "puzzle",
+        "track": "probability",
+        "concept": "Combinatorics",
+        "title": "Ballot problem: ahead throughout the count",
+        "difficulty": "hard",
+        "priority": 1,
+        "prompt": r"""Candidate A receives 6 votes and candidate B receives 4. The 10 ballots are counted in a uniformly random order. What is the probability that A is strictly ahead of B after every single ballot is counted?""",
+        "final_answer": "1/5",
+        "accept": ["0.2", "1/5"],
+        "answer_tol": 1e-9,
+        "answer": r"""**Bertrand's ballot theorem:** $P = \frac{a - b}{a + b} = \frac{2}{10} = \frac15$.
+
+**Reflection proof.** There are $\binom{10}{4} = 210$ equally likely orders. Every bad order (one with a tie or B ahead at some point) falls into one of two groups:
+- It starts with a B. There are $\binom93 = 84$ such orders (the other 9 ballots hold 6 A's and 3 B's).
+- It starts with an A and later hits a tie. Swap A and B on every ballot up to the first tie. The result starts with a B and still ends at $+2$. Conversely, every order starting with B must reach 0 before ending at $+2$, so the map can be undone. So this group also has 84 orders.
+
+Good orders: $210 - 84 - 84 = 42$, and $42/210 = \frac15$.
+
+The same reflection principle gives the maximum of a simple random walk, $P(\max_{k\le n}S_k \ge M) = 2P(S_n \ge M) - P(S_n = M)$. It also gives the Catalan numbers, which count paths that never go below zero.""",
+        "links": [{"label": "Bertrand's ballot theorem", "url": "https://en.wikipedia.org/wiki/Bertrand%27s_ballot_theorem"}],
+        "source": "https://en.wikipedia.org/wiki/Bertrand%27s_ballot_theorem",
     },
 ]

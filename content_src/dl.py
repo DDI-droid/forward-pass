@@ -346,6 +346,214 @@ def _gc_sin():
 
 Rules of thumb (float64): $<10^{-7}$ is right, $10^{-5}$–$10^{-3}$ is suspicious, $>10^{-2}$ is a bug. Run checks in float64 with $\epsilon\approx10^{-5}$–$10^{-6}$: too small and cancellation error $\sim \varepsilon_{\text{mach}}|f|/\epsilon$ dominates. Watch out for kinks (ReLU, max-pool ties), randomness inside `f` (fix dropout masks), and regularization terms that the analytic gradient includes but `f` does not. Cost: $2P$ function evaluations, so check a random subset of coordinates for big models.""",
     },
+    {
+        "id": "dl-autograd-engine",
+        "type": "code",
+        "track": "dl",
+        "concept": "Backprop",
+        "title": "Scalar reverse-mode autodiff engine (micrograd-style)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://github.com/karpathy/micrograd",
+        "prompt": r"""Build a minimal reverse-mode automatic differentiation engine over Python scalars.
+
+Implement `class Value`:
+- `Value(data)` stores `data` as a float and sets `grad = 0.0`.
+- Operators that return new `Value` nodes: `a + b`, `a * b`, `-a`, `a - b`, and `a ** k` for a constant Python `int`/`float` exponent `k`. Plain Python numbers must work on **either** side (`2 * a`, `1 + a`, `3 - a`).
+- Methods `tanh()`, `relu()` (use $\mathrm{relu}'(0) = 0$) and `exp()`.
+- `backward()`: called once on the output node of a freshly built graph. It sets the output's `grad` to 1 and leaves in every node that the output depends on `grad` $= \partial\,\text{out}/\partial\,\text{node}$. A node that is used several times (`x * x`, or an intermediate feeding two later nodes) must receive the **sum** of all its contributions.
+
+**Example**
+```
+a = Value(2.0); b = Value(-3.0)
+c = a * b + a          # c.data == -4.0
+c.backward()
+(a.grad, b.grad)  ->  (-2.0, 2.0)
+```
+Graphs in the tests have at most a few hundred nodes.""",
+        "starter": '''class Value:
+    def __init__(self, data, _children=(), _local_grads=()):
+        self.data = float(data)
+        self.grad = 0.0
+
+    def __add__(self, other):
+        pass
+
+    def __radd__(self, other):
+        pass
+
+    def __mul__(self, other):
+        pass
+
+    def __rmul__(self, other):
+        pass
+
+    def __neg__(self):
+        pass
+
+    def __sub__(self, other):
+        pass
+
+    def __rsub__(self, other):
+        pass
+
+    def __pow__(self, k):
+        pass
+
+    def tanh(self):
+        pass
+
+    def relu(self):
+        pass
+
+    def exp(self):
+        pass
+
+    def backward(self):
+        pass
+''',
+        "solution": '''class Value:
+    def __init__(self, data, _children=(), _local_grads=()):
+        self.data = float(data)
+        self.grad = 0.0
+        self._children = _children
+        self._local = _local_grads
+
+    @staticmethod
+    def _wrap(o):
+        return o if isinstance(o, Value) else Value(o)
+
+    def __add__(self, other):
+        other = Value._wrap(other)
+        return Value(self.data + other.data, (self, other), (1.0, 1.0))
+
+    def __radd__(self, other):
+        return self + other
+
+    def __mul__(self, other):
+        other = Value._wrap(other)
+        return Value(self.data * other.data, (self, other), (other.data, self.data))
+
+    def __rmul__(self, other):
+        return self * other
+
+    def __neg__(self):
+        return self * -1.0
+
+    def __sub__(self, other):
+        return self + (-Value._wrap(other))
+
+    def __rsub__(self, other):
+        return Value._wrap(other) + (-self)
+
+    def __pow__(self, k):
+        return Value(self.data ** k, (self,), (k * self.data ** (k - 1),))
+
+    def tanh(self):
+        import math
+        t = math.tanh(self.data)
+        return Value(t, (self,), (1.0 - t * t,))
+
+    def relu(self):
+        return Value(max(0.0, self.data), (self,), (1.0 if self.data > 0 else 0.0,))
+
+    def exp(self):
+        import math
+        e = math.exp(self.data)
+        return Value(e, (self,), (e,))
+
+    def backward(self):
+        order, seen = [], set()
+        stack = [(self, False)]
+        while stack:
+            node, done = stack.pop()
+            if done:
+                order.append(node)
+                continue
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            stack.append((node, True))
+            for c in node._children:
+                if id(c) not in seen:
+                    stack.append((c, False))
+        self.grad = 1.0
+        for node in reversed(order):
+            for c, lg in zip(node._children, node._local):
+                c.grad += lg * node.grad
+''',
+        "setup": '''
+def _ag_basic():
+    a = Value(2.0); b = Value(-3.0)
+    c = a * b + a
+    c.backward()
+    return (c.data, a.grad, b.grad)
+
+def _ag_cube():
+    x = Value(3.0)
+    y = x * x * x
+    y.backward()
+    return (y.data, x.grad)
+
+def _ag_diamond():
+    a = Value(1.5); b = Value(-0.5)
+    d = a * b + b
+    e = d * d + d.tanh()
+    e.backward()
+    f = lambda A, B: (A * B + B) ** 2 + math.tanh(A * B + B)
+    h = 1e-6
+    ga = (f(1.5 + h, -0.5) - f(1.5 - h, -0.5)) / (2 * h)
+    gb = (f(1.5, -0.5 + h) - f(1.5, -0.5 - h)) / (2 * h)
+    return max(abs(e.data - f(1.5, -0.5)), abs(a.grad - ga), abs(b.grad - gb))
+
+def _ag_scalars():
+    x = Value(0.7)
+    y = 2 * x + 1 - x ** 2 - (3 - x) * -x
+    y.backward()
+    return [y.data, x.grad]
+
+def _ag_relu_exp():
+    a = Value(-1.0); b = Value(0.0); c = Value(2.0)
+    y = a.relu() + b.relu() * 5 + (c * 0.5).exp() * c.relu()
+    y.backward()
+    return [y.data, a.grad, b.grad, c.grad]
+
+def _ag_neuron():
+    xs = [0.5, -1.0, 2.0]
+    ws = [Value(0.3), Value(-0.2), Value(0.1)]
+    b = Value(0.05)
+    s = b
+    for w, x in zip(ws, xs):
+        s = s + w * x
+    y = s.tanh()
+    y.backward()
+    return [w.grad for w in ws] + [b.grad]
+
+def _ag_reuse():
+    x = Value(1.5)
+    t = x * x
+    s = 0
+    for _ in range(40):
+        s = s + t
+    s.backward()
+    return x.grad
+''',
+        "tests": [
+            {"call": "_ag_basic()", "expect": "(-4.0, -2.0, 2.0)"},
+            {"call": "_ag_cube()", "expect": "(27.0, 27.0)"},
+            {"call": "_ag_diamond()", "check": "out < 1e-6", "hidden": True},
+            {"call": "_ag_scalars()", "expect": "[3.52, 2.2]", "tol": 1e-12, "hidden": True},
+            {"call": "_ag_relu_exp()", "expect": "[2 * np.e, 0.0, 0.0, 2 * np.e]", "tol": 1e-12, "hidden": True},
+            {"call": "_ag_neuron()", "expect": "list((1 - np.tanh(0.6) ** 2) * np.array([0.5, -1.0, 2.0, 1.0]))", "tol": 1e-12, "hidden": True},
+            {"call": "_ag_reuse()", "expect": "120.0", "tol": 1e-9, "hidden": True},
+        ],
+        "answer": r"""Each node stores its value, its parents and the local partial derivative toward each parent (for $c = ab$: $\partial c/\partial a = b$, $\partial c/\partial b = a$; for $t = \tanh u$: $1 - t^2$, computed from the *output*). Python numbers are wrapped into constant nodes; `__radd__`/`__rmul__`/`__rsub__` handle them on the left, and subtraction is addition of a negation.
+
+`backward()`: topologically sort the graph (DFS post-order from the output), set the output grad to 1, then visit nodes in reverse topological order and push `child.grad += local * node.grad`. Reverse topological order guarantees a node's grad is complete (all of its consumers have already contributed) before it is propagated further. This is the multivariate chain rule summed over paths, computed in $O(\text{nodes} + \text{edges})$: one backward pass costs a small constant times the forward pass, independent of how many inputs there are (the reason reverse mode beats forward mode when there is one scalar loss).
+
+Bugs this catches: naive recursion that propagates each time a node is reached (a node used $k$ times re-propagates partial sums and overcounts); `=` instead of `+=` (`x*x` gets $x$ instead of $2x$); a tanh derivative computed from the input. Real frameworks do the same over tensors with vector-Jacobian products, free the graph after `backward()` and *accumulate* into `.grad` across calls, which is why training loops call `zero_grad()`. Recursion depth is a practical limit for deep graphs; an iterative DFS avoids it.""",
+        "links": [{"label": "micrograd (GitHub)", "url": "https://github.com/karpathy/micrograd"}],
+    },
     # ------------------------------------------------------------------ Convolutions (code)
     {
         "id": "dl-conv2d-forward",
@@ -518,6 +726,93 @@ def _conv_via_cols(seed, s, p):
         "answer": r"""Loop over the $k_h k_w$ kernel offsets (not over output pixels): for offset $(u,v)$ the strided slice `xp[:, :, u::s, v::s]` (cropped to $H_{out}\times W_{out}$) gives that kernel tap for every output position at once. Write it into a `(N, H_out, W_out, C, kh, kw)` buffer and reshape.
 
 Why it matters: convolution becomes one GEMM of shape $(NH_{out}W_{out}) \times (Ck_hk_w) \times F$, which hits peak BLAS/tensor-core throughput. Cost: memory blow-up by $\approx k_hk_w/s^2$ since each input pixel is copied into many rows; implicit-GEMM kernels (cuDNN) form these tiles on the fly instead. Backward of conv uses col2im (scatter-add of `dcols` back to the image). Pitfall: column order must match `w.reshape(F, -1)`, i.e. channel-major then kernel row then kernel column.""",
+    },
+    {
+        "id": "dl-conv2d-backward",
+        "type": "code",
+        "track": "dl",
+        "concept": "Convolutions",
+        "title": "conv2d backward: dx, dw, db (stride, padding)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://cs231n.github.io/assignments2025/assignment2/",
+        "prompt": r"""Implement the backward pass of the 2-D convolution from `dl-conv2d-forward` (cross-correlation, PyTorch layout):
+$$\text{out}[n,f,i,j] = b_f + \sum_{c,u,v} w[f,c,u,v]\;x_{\text{pad}}[n,c,\,is+u,\,js+v]$$
+
+`conv2d_backward(x, w, b, dout, stride=1, pad=0) -> (dx, dw, db)`
+
+- `x`: `(N, C, H, W)`, `w`: `(F, C, KH, KW)`, `b`: `(F,)`, `dout`: `(N, F, H_out, W_out)` with $H_{out} = \lfloor (H + 2p - K_H)/s\rfloor + 1$ (same for W).
+- Return gradients with exactly the shapes of `x`, `w`, `b`. Input pixels that no window covers get gradient 0.
+
+**Example** (1×1 kernel)
+```
+x = [[[[1, 2], [3, 4]]]], w = [[[[2]]]], b = [0], dout = ones((1, 1, 2, 2))
+dx = 2 * ones((1, 1, 2, 2)),  dw = [[[[10]]]],  db = [4]
+```""",
+        "starter": "def conv2d_backward(x, w, b, dout, stride=1, pad=0):\n    import numpy as np\n    pass\n",
+        "solution": '''def conv2d_backward(x, w, b, dout, stride=1, pad=0):
+    import numpy as np
+    N, C, H, W = x.shape
+    F, _, KH, KW = w.shape
+    Ho, Wo = dout.shape[2], dout.shape[3]
+    xp = np.pad(x, ((0, 0), (0, 0), (pad, pad), (pad, pad)))
+    dxp = np.zeros(xp.shape)
+    dw = np.zeros(w.shape)
+    for i in range(Ho):
+        for j in range(Wo):
+            hs, ws = i * stride, j * stride
+            patch = xp[:, :, hs:hs + KH, ws:ws + KW]
+            g = dout[:, :, i, j]
+            dw += np.tensordot(g, patch, axes=([0], [0]))
+            dxp[:, :, hs:hs + KH, ws:ws + KW] += np.tensordot(g, w, axes=([1], [0]))
+    db = dout.sum(axis=(0, 2, 3))
+    dx = dxp[:, :, pad:pad + H, pad:pad + W]
+    return dx, dw, db
+''',
+        "setup": _NG + _CONV_REF + '''
+def _fd_convb(seed, sx, sw, s, p):
+    r = _rng(seed)
+    x = r.standard_normal(sx); w = r.standard_normal(sw); b = r.standard_normal(sw[0])
+    dout = r.standard_normal(_conv_ref(x, w, b, s, p).shape)
+    dx, dw, db = conv2d_backward(x, w, b, dout, s, p)
+    e1 = np.abs(dx - _ng(lambda t: float(np.sum(_conv_ref(t, w, b, s, p) * dout)), x)).max()
+    e2 = np.abs(dw - _ng(lambda t: float(np.sum(_conv_ref(x, t, b, s, p) * dout)), w)).max()
+    e3 = np.abs(db - _ng(lambda t: float(np.sum(_conv_ref(x, w, t, s, p) * dout)), b)).max()
+    return float(max(e1, e2, e3))
+
+def _convb_uncovered():
+    r = _rng(7)
+    x = r.standard_normal((1, 2, 6, 6)); w = r.standard_normal((3, 2, 3, 3))
+    dout = r.standard_normal((1, 3, 2, 2))
+    dx = conv2d_backward(x, w, np.zeros(3), dout, 2, 0)[0]
+    return float(np.abs(dx[:, :, 5, :]).max() + np.abs(dx[:, :, :, 5]).max()), _fd_convb(8, (1, 2, 6, 6), (3, 2, 3, 3), 2, 0)
+
+def _convb_full(seed):
+    r = _rng(seed)
+    x = r.standard_normal((2, 3, 5, 6)); w = r.standard_normal((4, 3, 3, 3))
+    dout = r.standard_normal((2, 4, 3, 4))
+    dx = conv2d_backward(x, w, np.zeros(4), dout, 1, 0)[0]
+    ref = _conv_ref(dout, w[:, :, ::-1, ::-1].transpose(1, 0, 2, 3), np.zeros(3), 1, 2)
+    return float(np.abs(dx - ref).max())
+''',
+        "tests": [
+            {"call": "conv2d_backward(np.array([[[[1., 2.], [3., 4.]]]]), np.array([[[[2.]]]]), np.zeros(1), np.ones((1, 1, 2, 2)))",
+             "expect": "(2 * np.ones((1, 1, 2, 2)), np.array([[[[10.]]]]), np.array([4.]))"},
+            {"call": "conv2d_backward(np.ones((1, 1, 3, 3)), np.ones((1, 1, 2, 2)), np.zeros(1), np.ones((1, 1, 2, 2)))",
+             "expect": "(np.array([[[[1., 2., 1.], [2., 4., 2.], [1., 2., 1.]]]]), np.full((1, 1, 2, 2), 4.), np.array([4.]))"},
+            {"call": "_fd_convb(0, (2, 3, 5, 5), (4, 3, 3, 3), 2, 1)", "check": "out < 1e-6", "hidden": True},
+            {"call": "_fd_convb(1, (1, 2, 4, 7), (3, 2, 2, 3), 1, 2)", "check": "out < 1e-6", "hidden": True},
+            {"call": "_convb_uncovered()", "check": "out[0] == 0.0 and out[1] < 1e-6", "hidden": True},
+            {"call": "_convb_full(3)", "check": "out < 1e-9", "hidden": True},
+        ],
+        "answer": r"""Each output position used one input patch and the whole filter bank, so the backward visits the same windows and scatters:
+- $dw\mathrel{+}= \sum_n \text{dout}[n,:,i,j]\otimes \text{patch}_n$ (correlate the input with `dout`),
+- $dx_{\text{pad}}[\text{window}] \mathrel{+}= \sum_f \text{dout}[n,f,i,j]\,w[f]$ (accumulate: windows overlap when $s < K$),
+- $db_f = \sum_{n,i,j}\text{dout}[n,f,i,j]$,
+then crop the padding off $dx_{\text{pad}}$.
+
+Structure worth stating in an interview: for stride 1, $dx$ is a **full** correlation of `dout` (zero-padded by $K-1$) with the kernel flipped spatially and with the in/out channel axes swapped, i.e. a transposed convolution; that is literally how "deconvolution" layers are implemented. With stride $s$, the transposed conv first dilates `dout` by inserting $s-1$ zeros between entries. $dw$ is a correlation of the input with `dout`, so weight-gradient cost equals forward cost; the full backward is about 2× the forward FLOPs. Pitfalls: forgetting to accumulate, forgetting to crop the padding, summing `db` over the wrong axes, and rows the windows never reach (here $H=6$, $K=3$, $s=2$ leaves the last row with zero gradient). Fast versions reuse im2col: $dW = \text{dout}_{\text{mat}}^\top\,\text{cols}$ and $dx = \mathrm{col2im}(\text{dout}_{\text{mat}}\,W_{\text{mat}})$.""",
+        "links": [{"label": "CS231n assignment 2", "url": "https://cs231n.github.io/assignments2025/assignment2/"}],
     },
     # ------------------------------------------------------------------ Normalization (code)
     {
@@ -759,6 +1054,94 @@ $$dx = \frac{u}{r} - \frac{x\,(u\cdot x)}{D\,r^3},\qquad dg = \sum_{\text{rows}}
 The second term comes from $\partial r/\partial x = x/(Dr)$. With $\epsilon=0$ the gradient is orthogonal to $x$ (the output is invariant to rescaling $x$), which is the only invariance RMSNorm keeps: it drops LayerNorm's re-centering. That saves one reduction and the bias, the "re-scaling invariance is what matters" observation of Zhang & Sennrich (2019); it is the norm in LLaMA-family models. Compute $r$ in fp32 for bf16 activations.""",
         "links": [{"label": "RMSNorm (arXiv 1910.07467)", "url": "https://arxiv.org/abs/1910.07467"}],
     },
+    {
+        "id": "dl-groupnorm",
+        "type": "code",
+        "track": "dl",
+        "concept": "Normalization",
+        "title": "GroupNorm forward (LayerNorm and InstanceNorm as special cases)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://d2l.ai/chapter_convolutional-modern/batch-norm.html",
+        "prompt": r"""Implement Group Normalization for image tensors.
+
+`group_norm(x, G, gamma, beta, eps=1e-5) -> y`
+
+- `x`: `(N, C, H, W)`; `C` is divisible by `G`. Channels are split into `G` **contiguous** groups: channels `0 .. C/G - 1` form group 0, and so on.
+- For every sample $n$ and group $g$, compute the mean $\mu_{n,g}$ and the **biased** variance $\sigma^2_{n,g}$ over that group's channels and all spatial positions, and normalize: $\hat x = (x - \mu_{n,g})/\sqrt{\sigma^2_{n,g} + \epsilon}$.
+- Then apply a **per-channel** affine map: $y = \gamma_c\,\hat x + \beta_c$ with `gamma`, `beta` of shape `(C,)`.
+
+`G = 1` gives LayerNorm over `(C, H, W)`; `G = C` gives InstanceNorm.
+
+**Example**
+```
+x = np.array([1., 2., 3., 4.]).reshape(1, 4, 1, 1), G = 2, gamma = ones(4), beta = zeros(4)
+-> [-1, 1, -1, 1] * 0.5 / sqrt(0.25 + 1e-5), shape (1, 4, 1, 1)
+```""",
+        "starter": "def group_norm(x, G, gamma, beta, eps=1e-5):\n    import numpy as np\n    pass\n",
+        "solution": '''def group_norm(x, G, gamma, beta, eps=1e-5):
+    import numpy as np
+    N, C, H, W = x.shape
+    xg = x.reshape(N, G, C // G, H, W)
+    mu = xg.mean(axis=(2, 3, 4), keepdims=True)
+    var = xg.var(axis=(2, 3, 4), keepdims=True)
+    xh = ((xg - mu) / np.sqrt(var + eps)).reshape(N, C, H, W)
+    return xh * gamma[None, :, None, None] + beta[None, :, None, None]
+''',
+        "setup": '''
+def _gn_ref(x, G, gamma, beta, eps=1e-5):
+    N, C, H, W = x.shape
+    cg = C // G
+    y = np.empty(x.shape)
+    for n in range(N):
+        for g in range(G):
+            sl = x[n, g * cg:(g + 1) * cg]
+            vals = [float(t) for t in sl.ravel()]
+            m = sum(vals) / len(vals)
+            v = sum((t - m) ** 2 for t in vals) / len(vals)
+            y[n, g * cg:(g + 1) * cg] = (sl - m) / math.sqrt(v + eps)
+    return y * gamma[None, :, None, None] + beta[None, :, None, None]
+
+def _gn_ln_check():
+    x = 3 * _rng(0).standard_normal((2, 6, 3, 3)) + 1
+    y = group_norm(x, 1, np.ones(6), np.zeros(6))
+    e = 0.0
+    for n in range(2):
+        m = x[n].mean(); s = math.sqrt(((x[n] - m) ** 2).mean() + 1e-5)
+        e = max(e, float(np.abs(y[n] - (x[n] - m) / s).max()))
+    return e
+
+def _gn_in_check():
+    x = _rng(1).standard_normal((2, 3, 4, 5)) * np.array([1., 5., 0.1])[None, :, None, None]
+    y = group_norm(x, 3, np.ones(3), np.zeros(3))
+    e = 0.0
+    for n in range(2):
+        for c in range(3):
+            m = x[n, c].mean(); s = math.sqrt(((x[n, c] - m) ** 2).mean() + 1e-5)
+            e = max(e, float(np.abs(y[n, c] - (x[n, c] - m) / s).max()))
+    return e
+
+def _rng(s):
+    return np.random.default_rng(s)
+''',
+        "tests": [
+            {"call": "group_norm(np.array([1., 2., 3., 4.]).reshape(1, 4, 1, 1), 2, np.ones(4), np.zeros(4))",
+             "expect": "np.array([-0.5, 0.5, -0.5, 0.5]).reshape(1, 4, 1, 1) / np.sqrt(0.25 + 1e-5)", "tol": 1e-12},
+            {"call": "_gn_ln_check()", "check": "out < 1e-10"},
+            {"call": "_gn_in_check()", "check": "out < 1e-10", "hidden": True},
+            {"call": "group_norm(_rng(2).standard_normal((3, 8, 2, 3)), 4, np.arange(1., 9.), np.linspace(-1, 1, 8))",
+             "expect": "_gn_ref(_rng(2).standard_normal((3, 8, 2, 3)), 4, np.arange(1., 9.), np.linspace(-1, 1, 8))", "tol": 1e-10, "hidden": True},
+            {"call": "group_norm(np.concatenate([_rng(3).standard_normal((1, 4, 2, 2)), 100 * _rng(4).standard_normal((1, 4, 2, 2))]), 2, np.ones(4), np.zeros(4))[0]",
+             "expect": "group_norm(_rng(3).standard_normal((1, 4, 2, 2)), 2, np.ones(4), np.zeros(4))[0]", "tol": 1e-12, "hidden": True},
+            {"call": "group_norm(np.full((1, 4, 2, 2), 5.), 2, np.ones(4), np.array([0., 1., 2., 3.]))",
+             "check": "np.all(np.isfinite(out)) and np.allclose(out, np.array([0., 1., 2., 3.])[None, :, None, None] * np.ones((1, 4, 2, 2)))", "hidden": True},
+        ],
+        "answer": r"""Reshape to `(N, G, C/G, H, W)`, reduce over the last three axes, normalize, reshape back, then apply the per-channel $\gamma, \beta$ (the affine map stays per channel even though the statistics are per group). Statistics never mix samples, so the layer behaves identically at train and test time and does not depend on batch size.
+
+Why it exists: BatchNorm's batch statistics become noisy at small per-device batches (detection, segmentation, video: 1-2 images per GPU), and GN's error stays flat as the batch shrinks (Wu & He 2018: about 10% lower error than BN at batch 2 for ResNet-50 on ImageNet; at large batch BN is still slightly better). The family is one formula with different reduction axes: BN reduces over `(N, H, W)` per channel, LN over `(C, H, W)` per sample (G = 1), IN over `(H, W)` per sample and channel (G = C; used in style transfer because it removes per-image contrast), GN in between (G = 32 is the usual default). Pitfalls: grouping channels with a stride instead of contiguously (reshaping to `(N, C/G, G, ...)`), applying $\gamma$ per group, and unbiased variance. Backward has exactly the LayerNorm form applied per group.""",
+        "links": [{"label": "Group Normalization (arXiv 1803.08494)", "url": "https://arxiv.org/abs/1803.08494"},
+                  {"label": "d2l: normalization layers", "url": "https://d2l.ai/chapter_convolutional-modern/batch-norm.html"}],
+    },
     # ------------------------------------------------------------------ Regularization (code)
     {
         "id": "dl-inverted-dropout",
@@ -850,7 +1233,7 @@ def _sgd_run(n, nesterov):
         ],
         "answer": r"""Heavy-ball momentum accumulates an EMA-like velocity $b$ (undamped: steady state $b = g/(1-\mu)$, so effective LR is $\eta/(1-\mu)$, 10× for $\mu=0.9$). Nesterov evaluates the gradient at the look-ahead point; PyTorch's reformulation avoids a second gradient by using $u = g + \mu b$, i.e. it applies the current gradient once more plus the updated velocity. On quadratics Nesterov damps oscillations along high-curvature directions better.
 
-Conventions differ: Sutskever et al. write $v \leftarrow \mu v - \eta g$, $w \leftarrow w+v$ (LR inside the buffer), which behaves differently when the LR changes mid-training. Weight decay here is L2 added to the gradient, which for SGD equals decoupled decay up to a rescaling of $\lambda$.""",
+Conventions differ: Sutskever et al. write $v \leftarrow \mu v - \eta g$, $w \leftarrow w+v$ (LR inside the buffer), which behaves differently when the LR changes mid-training. Weight decay here is L2 added to the gradient. For plain SGD that is exactly decoupled decay (shrink by $\eta\lambda$). With momentum the $\lambda w$ term also accumulates in the buffer, so it differs slightly from decoupled (SGDW) decay.""",
     },
     {
         "id": "dl-adam-step",
@@ -1424,7 +1807,7 @@ Interview points: InfoNCE is a lower bound on mutual information, $I(z_1;z_2) \g
         "id": "dl-newton-schulz-muon",
         "type": "code",
         "track": "dl",
-        "concept": "Optimizers",
+        "concept": "Muon",
         "title": "Newton-Schulz orthogonalization (Muon-style)",
         "difficulty": "medium",
         "priority": 3,
@@ -1573,6 +1956,37 @@ Failure modes: small or non-i.i.d. batches (detection, segmentation, per-device 
                   {"label": "BatchNorm (arXiv 1502.03167)", "url": "https://arxiv.org/abs/1502.03167"}],
     },
     {
+        "id": "dl-norm-jacobian",
+        "type": "math",
+        "track": "dl",
+        "concept": "Normalization",
+        "title": "Jacobian of RMSNorm and LayerNorm: null space and consequences",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://d2l.ai/chapter_transformers/transformer-block.html",
+        "prompt": r"""(a) For RMSNorm with $\epsilon = 0$ and no gain, $y = \sqrt d\,x/\lVert x\rVert_2$ for $x\in\mathbb R^d$, derive the Jacobian $\partial y/\partial x$, its null space and its eigenvalues.
+
+(b) State the same for LayerNorm without affine parameters. What is its null space and rank?
+
+(c) Use the result to explain: how the gradient reaching $x$ depends on $\lVert x\rVert$; why weights feeding a normalization layer have an effective learning rate $\eta/\lVert w\rVert^2$; and what weight normalization, $w = g\,v/\lVert v\rVert$, does to the gradient with respect to $v$.""",
+        "answer": r"""(a) $\partial(x/\lVert x\rVert)/\partial x = I/\lVert x\rVert - xx^\top/\lVert x\rVert^3$, so
+$$J = \frac{\sqrt d}{\lVert x\rVert}\big(I - \hat x\hat x^\top\big),\qquad \hat x = x/\lVert x\rVert.$$
+$J$ is symmetric, $Jx = 0$ (differentiate $y(cx) = y(x)$ in $c$: radial perturbations do nothing), and on $x^\perp$ it is $\sqrt d/\lVert x\rVert = 1/\mathrm{rms}(x)$ times the identity: eigenvalues $1/\mathrm{rms}(x)$ (multiplicity $d-1$) and $0$ (along $x$). Backward: $dx = J\,dy = (dy - \hat x(\hat x^\top dy))/\mathrm{rms}(x)$. With $\epsilon>0$ the radial eigenvalue is small but nonzero.
+
+(b) LayerNorm $= $ center with $P = I - \tfrac1d\mathbf 1\mathbf 1^\top$, then RMS-normalize: $J = \frac1\sigma\big(I - \tfrac1d\mathbf 1\mathbf 1^\top - \tfrac1d yy^\top\big)$. Null space $\mathrm{span}\{\mathbf 1, x\}$ (shift and scale invariance), rank $d-2$, nonzero eigenvalues $1/\sigma$.
+
+(c) **Gradient size $\propto 1/\mathrm{rms}(x)$**, with the radial part removed. In a pre-norm residual stream whose norm grows with depth, each block's normalized input sees ever smaller gradients and contributes relatively less, which is one reason deep pre-LN layers drift toward identity. **Scale-invariant weights**: if $L(w) = L(w/\lVert w\rVert)$ (a linear layer followed by BN/LN), the same algebra gives $\nabla L\perp w$ and $\lVert\nabla L\rVert\propto 1/\lVert w\rVert$; a step of size $\eta\lVert\nabla L\rVert$ rotates $w$ by $\approx\eta\lVert\nabla L(\hat w)\rVert/\lVert w\rVert^2$, hence the effective LR $\eta/\lVert w\rVert^2$, norm growth without weight decay and the WD equilibrium. **Weight norm** (Salimans & Kingma 2016): $\nabla_v L = \frac{g}{\lVert v\rVert}(I - \hat v\hat v^\top)\nabla_w L$ and $\nabla_g L = \hat v^\top\nabla_w L$: it projects the gradient off the current direction and scales it by $g/\lVert v\rVert$, so length (learned by $g$) and direction are decoupled, with the same self-stabilizing norm growth of $v$.""",
+        "key_points": [
+            "RMSNorm Jacobian is (sqrt(d)/||x||)(I - x_hat x_hat^T): a symmetric projection scaled by 1/rms(x)",
+            "J x = 0: the radial direction is the null space (scale invariance); the other d-1 eigenvalues equal 1/rms(x)",
+            "LayerNorm Jacobian (1/sigma)(I - 11^T/d - y y^T/d) has null space span{1, x} and rank d-2",
+            "gradients through a norm are orthogonal to x and shrink as 1/||x||, e.g. along a growing pre-norm residual stream",
+            "for weights feeding a norm: grad orthogonal to w with norm ~1/||w||, effective LR eta/||w||^2; weight norm's grad_v = (g/||v||)(I - v_hat v_hat^T) grad_w is the same projection",
+        ],
+        "links": [{"label": "d2l: the transformer block (exercises)", "url": "https://d2l.ai/chapter_transformers/transformer-block.html"},
+                  {"label": "Weight Normalization (arXiv 1602.07868)", "url": "https://arxiv.org/abs/1602.07868"}],
+    },
+    {
         "id": "dl-he-init-derivation",
         "type": "math",
         "track": "dl",
@@ -1596,6 +2010,63 @@ Xavier assumes a linear/tanh regime ($\phi'(0) = 1$, no factor ½): forward need
             "Xavier assumes linear/tanh (no 1/2 factor): Var(w) = 2 / (fan_in + fan_out) as a forward/backward compromise",
         ],
         "links": [{"label": "He et al. 2015 (arXiv 1502.01852)", "url": "https://arxiv.org/abs/1502.01852"}],
+    },
+    {
+        "id": "dl-residual-branch-scaling",
+        "type": "math",
+        "track": "dl",
+        "concept": "Init & parametrization",
+        "title": "Residual-branch init scaling: 1/sqrt(2L), ReZero, Fixup",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": "https://d2l.ai/chapter_transformers/transformer-block.html",
+        "prompt": r"""(a) A pre-norm transformer has $L$ blocks, i.e. $N = 2L$ residual sublayers $x \leftarrow x + f_m(\mathrm{Norm}(x))$. At init each branch output has per-coordinate variance $s^2$ (independent of the stream's scale, because of the norm) and is roughly uncorrelated with the stream. Find the stream variance after all sublayers, and the factor on each branch's output projection that makes it depth-independent. Relate this to GPT-2's $0.02/\sqrt{2L}$.
+
+(b) In a residual network **without** normalization and with He-initialized branches, how does the forward variance grow with depth? How do zero-initialized residual gates (ReZero/SkipInit) or zero-initializing the last layer of each branch fix it, and what does BatchNorm in the branch do implicitly?
+
+(c) Fixup scales the $m$ weight layers inside each of the $L$ branches by $L^{-1/(2m-2)}$ and zero-initializes the last one. Derive this exponent from the requirement that one SGD step changes the network output by $\Theta(\eta)$, independently of $L$.""",
+        "answer": r"""(a) $\mathrm{Var}(x_N) = \mathrm{Var}(x_0) + N s^2$: linear growth in depth. Multiplying each output projection ($W_O$, $W_2$) by $c$ scales each branch's variance by $c^2$; $c = 1/\sqrt N = 1/\sqrt{2L}$ makes the total added variance $s^2$. GPT-2: "scale the weights of residual layers at initialization by $1/\sqrt N$", implemented as std $0.02/\sqrt{2L}$ on the residual output projections. Without it the final-layer RMS grows like $\sqrt L$; the final norm hides this in the forward pass, but every layer's relative contribution, and the gradient through each norm ($\propto 1/\mathrm{rms}$), shrink with depth.
+
+(b) Unnormalized branch: $\mathrm{Var}(F(x)) \approx a\,\mathrm{Var}(x)$ with $a\approx1$ under He init, so $\mathrm{Var}(x_{l+1}) = (1+a)\mathrm{Var}(x_l)$: geometric growth, $\sim 2^L$. A scalar gate $x + \alpha F(x)$ with $\alpha = 0$ (ReZero, SkipInit), or zero init of the last layer of each branch (or of its last BN $\gamma$), makes every block exactly the identity at init: input-output Jacobian $= I$ (dynamical isometry) and constant variance, and the branches switch on as training moves $\alpha$ or the last layer. BatchNorm inside the branch does this implicitly: the branch output is $O(1)$ while the skip path carries variance $\sim l$, so block $l$ is downweighted by $\sim1/\sqrt l$ and deep BN-ResNets start close to the identity (De & Smith 2020).
+
+(c) Branch $F = W_m\phi(\cdots\phi(W_1x))$ with weights scaled by $s$ and $W_m = 0$. At init only $W_m$ gets a gradient (the others are multiplied by $W_m = 0$): $\Delta W_m = -\eta\,\delta\,h_{m-1}^\top$, which changes the branch output by $-\eta\,\delta\,\lVert h_{m-1}\rVert^2$. With He scaling otherwise, $\lVert h_{m-1}\rVert^2 \propto s^{2(m-1)}$. Summed over $L$ branches the output moves by $\Theta(L\,\eta\,s^{2(m-1)})$. Setting this to $\Theta(\eta)$ gives $s^{2m-2} = 1/L$, i.e. $s = L^{-1/(2m-2)}$ ($L^{-1/2}$ for two-layer basic blocks). With scalar multipliers and biases added, Fixup trains 10,000-layer ResNets without normalization. Related: DeepNorm (post-LN with an up-weighted skip and down-scaled branch init) reaches 1,000-layer transformers; depth-μP uses $1/\sqrt L$ branch multipliers.""",
+        "key_points": [
+            "pre-norm stream variance is Var(x_0) + N s^2, growing linearly with the N = 2L sublayers",
+            "scaling each residual output projection by 1/sqrt(2L) (GPT-2: std 0.02/sqrt(2L)) makes the added variance depth-independent",
+            "without normalization the variance compounds geometrically ((1+a)^L); BN in the branch implicitly downweights block l by ~1/sqrt(l)",
+            "ReZero/SkipInit (zero-init gate) or zero-init of each branch's last layer makes every block the identity at init (Jacobian = I)",
+            "Fixup: output change per SGD step ~ L * eta * s^(2(m-1)), so s = L^(-1/(2m-2)) with the last branch layer zero-initialized",
+        ],
+        "links": [{"label": "Fixup (arXiv 1901.09321)", "url": "https://arxiv.org/abs/1901.09321"},
+                  {"label": "ReZero (arXiv 2003.04887)", "url": "https://arxiv.org/abs/2003.04887"},
+                  {"label": "SkipInit / BN biases to identity (arXiv 2002.10444)", "url": "https://arxiv.org/abs/2002.10444"},
+                  {"label": "d2l: the transformer block (exercises)", "url": "https://d2l.ai/chapter_transformers/transformer-block.html"}],
+    },
+    {
+        "id": "dl-zero-init-symmetry",
+        "type": "recall",
+        "track": "dl",
+        "concept": "Init & parametrization",
+        "title": "Why not initialize all weights to zero? Symmetry breaking",
+        "difficulty": "easy",
+        "priority": 2,
+        "source": "https://huyenchip.com/ml-interviews-book/contents/8.3-training-neural-networks.html",
+        "prompt": r"""Why not initialize every weight of an MLP to zero? Say exactly what gradient descent does with (i) all-zero weights and biases in a tanh or ReLU network, and (ii) all weights set to the same nonzero constant. Which parameters *can* safely start at zero, and why does a zero-initialized layer sometimes still learn?""",
+        "answer": r"""**Symmetry.** Two hidden units with identical incoming and outgoing weights compute the same function and receive identical gradients, so every gradient step keeps them identical. Permutation symmetry makes "all units equal" a fixed point of GD: the layer behaves like a single unit, whatever its width.
+
+(i) **All zeros, tanh or ReLU**: pre-activations are 0, so $h = \tanh(0) = \mathrm{ReLU}(0) = 0$. The gradient of the outgoing weights is $\delta h^\top = 0$, and the signal sent back to the hidden layer is $V^\top\delta = 0$ because $V = 0$. Only the output bias gets a gradient, at every step: the network learns a constant. (With sigmoid, $h = 0.5$, so the output weights do move, but all hidden units stay clones.)
+
+(ii) **Same nonzero constant**: training proceeds, but the hidden units remain exact copies forever (rank-1 layer). SGD noise does not break the tie, because each unit sees the same minibatch gradient; only per-unit randomness (random init, dropout masks) does.
+
+**Fix**: random init breaks the symmetry, scaled to preserve signal (He/Xavier). **Safe zeros**: biases (the asymmetry comes from the weights); a single layer whose neighbours are random, because its gradient $\delta h^\top$ uses the random activations $h$ feeding it. Examples: the last layer of each residual branch (Fixup, zero-init BN $\gamma$), the classifier head, LoRA's $B$ matrix ($A$ random, $B = 0$, so the adapter starts as a no-op but $B$ gets gradients immediately). Two *consecutive* zero layers block each other: each one's gradient is multiplied by the other's zero weights.""",
+        "key_points": [
+            "units with identical weights get identical gradients, so GD preserves the symmetry and the layer acts like one unit",
+            "all-zero tanh/ReLU net: hidden activations and backpropagated signals are zero, so only the output bias learns",
+            "a constant nonzero init keeps hidden units as exact clones forever; SGD noise does not break the tie",
+            "random (scaled) init breaks symmetry; biases can start at zero",
+            "a single zero layer between random layers still learns (zero-init last residual layer, LoRA B = 0); two consecutive zero layers block each other's gradients",
+        ],
+        "links": [{"label": "d2l: numerical stability and init (exercises)", "url": "https://d2l.ai/chapter_multilayer-perceptrons/numerical-stability-and-init.html"}],
     },
     {
         "id": "dl-adam-vs-sgd",
@@ -1665,6 +2136,56 @@ Uncorrected step 1: $m_1 = 0.1g$, $v_1 = 0.001g^2$, so $m_1/\sqrt{v_1} = 0.1/\sq
         ],
     },
     {
+        "id": "dl-momentum-noise",
+        "type": "math",
+        "track": "dl",
+        "concept": "Optimizers",
+        "title": "Does momentum reduce gradient noise? Velocity statistics and effective LR",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": "https://d2l.ai/chapter_optimization/momentum.html",
+        "prompt": r"""Heavy-ball momentum in PyTorch form: $v_t = \beta v_{t-1} + g_t$, $x_{t+1} = x_t - \eta v_t$. Let $g_t = g + \xi_t$ with $g$ fixed and $\xi_t$ i.i.d. zero-mean with variance $\sigma^2$ per coordinate.
+
+(a) Find the stationary mean and variance of $v_t$ and its noise-to-signal ratio relative to one raw gradient.
+(b) Show that the EMA form $m_t = \beta m_{t-1} + (1-\beta)g_t$, $x_{t+1} = x_t - \alpha m_t$, gives the same trajectory when $\alpha = \eta/(1-\beta)$.
+(c) Using (a) and (b), explain why with a small learning rate SGD with momentum behaves like plain SGD with LR $\eta/(1-\beta)$, and in which regime momentum genuinely helps.""",
+        "answer": r"""(a) $v_t = \sum_{k\ge0}\beta^k g_{t-k}$, so $\mathbb E[v] = g/(1-\beta)$ and $\mathrm{Var}(v) = \sigma^2\sum_k\beta^{2k} = \sigma^2/(1-\beta^2)$. Noise-to-signal:
+$$\frac{\sigma/\sqrt{1-\beta^2}}{g/(1-\beta)} = \frac{\sigma}{g}\sqrt{\frac{1-\beta}{1+\beta}},$$
+i.e. $\times0.23$ for $\beta = 0.9$, like averaging $(1+\beta)/(1-\beta) = 19$ gradients.
+
+(b) By induction $m_t = (1-\beta)v_t$ (both start at 0 and obey the same linear recursion), so $\alpha m_t = \eta v_t$ iff $\alpha = \eta/(1-\beta)$. The two forms differ only in how the LR is reported, which matters when the LR schedule changes.
+
+(c) The velocity is cleaner, but the *iterate* is not: each gradient sample enters $v$ and is applied over the following steps with total weight $\eta\sum_k\beta^k = \eta/(1-\beta)$. If $\eta$ is small enough that $x$ barely moves over the $\sim1/(1-\beta)$-step memory ($\eta\lambda \ll 1-\beta$ for curvature $\lambda$), every gradient is evaluated at essentially the same point, and the trajectory matches SGD with LR $\eta/(1-\beta)$: the noise is spread over steps, not removed. That is the small-batch, noise-dominated regime, where momentum mainly rescales the LR. Momentum genuinely helps when training is **curvature-limited** (large batches, ill-conditioning): the stable range grows to $\eta\lambda < 2(1+\beta)$ and flat directions progress like $\eta/(1-\beta)$ while sharp ones are damped (heavy-ball acceleration, $\sqrt\kappa$ instead of $\kappa$ on quadratics). This is why momentum and preconditioning raise the critical batch size but do little at small batch (Zhang et al. 2019, noisy quadratic model).""",
+        "key_points": [
+            "stationary velocity has mean g/(1-beta) and variance sigma^2/(1-beta^2)",
+            "noise-to-signal ratio shrinks by sqrt((1-beta)/(1+beta)), about 0.23 for beta = 0.9",
+            "the EMA form m = (1-beta) v matches heavy ball when alpha = eta/(1-beta)",
+            "each gradient's total displacement weight is eta/(1-beta), so at small LR momentum ≈ plain SGD with LR eta/(1-beta): noise is spread, not removed",
+            "momentum helps in the curvature-limited (large-batch, ill-conditioned) regime: larger stable steps eta*lambda < 2(1+beta) and acceleration",
+        ],
+        "links": [{"label": "d2l: momentum (exercises)", "url": "https://d2l.ai/chapter_optimization/momentum.html"},
+                  {"label": "Zhang et al. 2019, noisy quadratic model (arXiv 1907.04164)", "url": "https://arxiv.org/abs/1907.04164"}],
+    },
+    {
+        "id": "dl-adamw-saturation-puzzle",
+        "type": "puzzle",
+        "track": "dl",
+        "concept": "Optimizers",
+        "title": "Where does an AdamW weight saturate?",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://d2l.ai/chapter_optimization/adam.html",
+        "prompt": r"""A scalar weight trained with AdamW (PyTorch semantics, $w \leftarrow (1-\eta\lambda)\,w - \eta\,u_t$) receives a gradient of the same sign and magnitude at every step, so after bias correction the Adam direction is $u_t = 1$ every step (ignore $\epsilon$). With $\eta = 10^{-3}$ and $\lambda = 0.1$, starting from $w = 0$, what is $|w|$ in the limit of many steps?""",
+        "final_answer": "10",
+        "accept": ["10", "10.0", "-10", "1/lambda"],
+        "answer_tol": 1e-6,
+        "answer": r"""The fixed point of $w = (1-\eta\lambda)w - \eta$ is $w^* = -1/\lambda = -10$, so $|w|\to 10$. The path is $w_t = -\frac1\lambda\big(1-(1-\eta\lambda)^t\big)$: a time constant of $1/(\eta\lambda) = 10^4$ steps, so 63% of the way there after 10k steps.
+
+Takeaways: Adam's normalized updates are bounded (about $\eta$ per step), so decoupled weight decay caps $|w|$ near $1/\lambda$ *independently of $\eta$*. The weight is an EMA of past update directions with timescale $\tau = 1/(\eta\lambda)$ steps (Wang & Aitchison 2024: keep $\tau$ a fixed fraction of training when scaling data or model size). With zero-mean, unit-variance update directions instead, the equilibrium RMS is $\sqrt{\eta/(2\lambda)}\approx0.07$, which links to the rotational-equilibrium view of weight decay.""",
+        "links": [{"label": "d2l: Adam (exercise 5)", "url": "https://d2l.ai/chapter_optimization/adam.html"},
+                  {"label": "Wang & Aitchison 2024 (arXiv 2405.13698)", "url": "https://arxiv.org/abs/2405.13698"}],
+    },
+    {
         "id": "dl-why-warmup",
         "type": "recall",
         "track": "dl",
@@ -1693,25 +2214,30 @@ Without warmup the symptoms are early loss spikes, irrecoverable divergence, dea
         "type": "recall",
         "track": "dl",
         "concept": "Schedules & batch size",
-        "title": "Batch size vs LR: linear scaling, noise scale, critical batch",
+        "title": "Batch size vs LR: linear scaling for SGD, square-root scaling for Adam",
         "difficulty": "hard",
         "priority": 3,
-        "prompt": r"""How should the learning rate change when you scale the batch size? Explain the linear scaling rule and why it eventually fails, the gradient noise scale, and the critical batch size. What is different for Adam?""",
-        "answer": r"""**Linear scaling (SGD)**: one step with batch $kB$ and LR $k\eta$ approximates $k$ steps of batch $B$ at LR $\eta$ if the gradient barely changes over those $k$ steps (it fails early in training, hence warmup; Goyal et al. 2017 trained ImageNet ResNet-50 at batch 8k this way). SDE view: SGD's noise "temperature" scales as $\eta/B$, so keeping $\eta/B$ fixed keeps the dynamics.
+        "prompt": r"""How should the learning rate change when you scale the batch size? Derive the linear scaling rule for SGD and say when it breaks. Then explain why Adam needs roughly square-root scaling instead, with a one-line argument, and what else must change with it.""",
+        "answer": r"""**Linear scaling (SGD)**: $k$ steps with batch $B$ at LR $\eta$ move the weights by $-\eta\sum_{i=1}^k g_i \approx -k\eta\,\nabla L$ if the gradient barely changes over those $k$ steps. One step with batch $kB$ and LR $k\eta$ gives the same expected displacement. SDE view: SGD's noise "temperature" scales as $\eta/B$, so keeping $\eta/B$ fixed keeps the dynamics (Goyal et al. 2017 trained ImageNet ResNet-50 at batch 8k this way).
 
-**Why it fails**: the update is signal + noise. Larger batches only reduce the noise; once noise is small relative to signal, doubling $B$ no longer halves the number of steps. McCandlish et al. (2018): **gradient noise scale** $B_{\text{noise}} = \mathrm{tr}(\Sigma)/\lVert G\rVert^2$ ($\Sigma$ = per-example gradient covariance, $G$ = true gradient). The optimal LR follows $\eta_{\text{opt}}(B) = \eta_{\max}/(1 + B_{\text{noise}}/B)$: linear in $B$ for $B \ll B_{\text{noise}}$, saturating above. Steps and examples trade off as $(S/S_{\min}-1)(E/E_{\min}-1) = 1$, and the **critical batch size** $B_{\text{crit}} = E_{\min}/S_{\min} \approx B_{\text{noise}}$. Below it: near-perfect scaling (2× batch ≈ ½ steps at the same compute); above it, compute is wasted. $B_{\text{noise}}$ grows as the loss falls (the signal shrinks), which justifies batch-size ramps during LLM pretraining.
+**Where it breaks**:
+1. *Early in training* the gradient changes quickly, so the "$k$ small steps ≈ one big step" assumption fails. Hence gradual warmup.
+2. *Stability*: $k\eta$ eventually exceeds $\approx 2/\lambda_{\max}$.
+3. *Beyond the critical batch size* $\approx B_{\text{noise}} = \mathrm{tr}(\Sigma)/\lVert G\rVert^2$ (McCandlish et al. 2018), noise is no longer the bottleneck and the optimal LR saturates: $\eta_{\text{opt}}(B)\approx\eta_{\max}/(1+B_{\text{noise}}/B)$. The pretraining track covers the critical batch size and its growth during training.
 
-**Adam**: the update magnitude is normalized, so the common heuristic is square-root scaling $\eta\propto\sqrt B$ (SDE analysis, Malladi et al. 2022), also saturating beyond the critical batch.""",
+**Adam, square-root rule**: in the noise-dominated regime the second moment is mostly noise, $v\approx\sigma^2/B$. So Adam's step $\eta\,m/\sqrt v$ acts like SGD with effective LR $\eta\sqrt B/\sigma$. Making that effective LR linear in $B$ requires $\eta\propto\sqrt B$. Malladi et al. (2022) make this precise with SDE approximations. When $B\to\kappa B$: $\eta\to\sqrt\kappa\,\eta$, $1-\beta_{1,2}\to\kappa(1-\beta_{1,2})$ (so the EMA horizons stay fixed in samples), and $\epsilon\to\epsilon/\sqrt\kappa$. Like linear scaling, it fails beyond the critical batch.
+
+**In practice**: re-sweep the LR after changing the batch, keep or lengthen warmup, and use layer-wise trust ratios (LARS for SGD, LAMB for Adam) for very large batches.""",
         "key_points": [
-            "linear scaling rule: multiply LR by k when batch grows by k (SGD), valid while gradients change little over k steps; needs warmup",
-            "SGD noise temperature ~ lr/B, so keeping lr/B fixed keeps dynamics similar",
-            "gradient noise scale B_noise = tr(Sigma)/|G|^2 compares per-example gradient variance to the squared true gradient",
-            "critical batch ≈ B_noise: below it doubling batch halves steps, above it returns diminish and compute is wasted",
-            "B_noise grows during training as loss falls, so batch can be increased later",
-            "for Adam, square-root LR scaling with batch is the usual heuristic",
+            "linear scaling rule: k steps at LR eta ≈ one step with k× batch and k× LR, if the gradient changes little over k steps (SGD noise temperature eta/B fixed)",
+            "it breaks early in training (needs warmup), at the stability limit (~2/lambda_max), and above the critical batch ~B_noise where the optimal LR saturates",
+            "for Adam, v ≈ sigma^2/B in the noise-dominated regime, so its effective SGD LR is eta*sqrt(B)/sigma; linear scaling of that requires eta ∝ sqrt(B)",
+            "Malladi et al. square-root rule for B -> kappa*B: eta × sqrt(kappa), (1 - beta) × kappa, eps / sqrt(kappa)",
+            "in practice: re-sweep the LR, keep warmup, and use LARS/LAMB layer-wise trust ratios for very large batches",
         ],
         "links": [{"label": "Goyal et al. 2017 (arXiv 1706.02677)", "url": "https://arxiv.org/abs/1706.02677"},
-                  {"label": "McCandlish et al. 2018 (arXiv 1812.06162)", "url": "https://arxiv.org/abs/1812.06162"}],
+                  {"label": "McCandlish et al. 2018 (arXiv 1812.06162)", "url": "https://arxiv.org/abs/1812.06162"},
+                  {"label": "Malladi et al. 2022 (arXiv 2205.10287)", "url": "https://arxiv.org/abs/2205.10287"}],
     },
     {
         "id": "dl-lr-schedules-wsd",
@@ -1734,29 +2260,6 @@ Without warmup the symptoms are early loss spikes, irrecoverable divergence, dea
             "high LR keeps the iterate at a noise floor across high-curvature directions; decaying LR lowers that floor, hence the sudden loss drop",
         ],
         "links": [{"label": "MiniCPM (arXiv 2404.06395)", "url": "https://arxiv.org/abs/2404.06395"}],
-    },
-    {
-        "id": "dl-bf16-vs-fp16",
-        "type": "recall",
-        "track": "dl",
-        "concept": "Precision & memory",
-        "title": "fp16 vs bf16 for training",
-        "difficulty": "medium",
-        "priority": 3,
-        "prompt": r"""Compare fp16 and bf16 for mixed-precision training: bit layout, dynamic range, precision. What does each need to train reliably (loss scaling, master weights, where to keep fp32)?""",
-        "answer": r"""**fp16**: 1 sign, 5 exponent, 10 mantissa bits. Max 65504, smallest normal $2^{-14}\approx6.1\times10^{-5}$, subnormals down to $2^{-24}\approx6\times10^{-8}$; spacing at 1.0 is $2^{-10}$. The narrow range is the problem: many activation gradients fall below it and underflow to 0. Fix: **loss scaling**: multiply the loss by $S$ (dynamic: start large, e.g. $2^{16}$; on inf/NaN skip the step and halve $S$; grow it after N clean steps), then unscale gradients in fp32 before clipping and the optimizer step.
-
-**bf16**: 1 sign, 8 exponent, 7 mantissa bits: same exponent range as fp32 (~$10^{-38}$ to $3\times10^{38}$), so no loss scaling, but coarse precision (spacing $2^{-7}$ at 1.0, ~2-3 significant digits).
-
-Both need: **fp32 master weights** (a small update added to a bf16/fp16 weight is rounded away, "swamping"); fp32 optimizer states (Adam $m$, $v$); fp32 accumulation in matmuls (tensor cores do this) and fp32 for reductions such as softmax, norm statistics, the loss and gradient all-reduce where possible. Memory with Adam in mixed precision ≈ 16 bytes/param (2 bf16 weights + 2 grads + 4 master + 4 + 4 for $m$, $v$). bf16 is the default on A100/H100/TPU; fp16 mainly on older GPUs (V100).""",
-        "key_points": [
-            "fp16 is 1/5/10 bits: max 65504, small range so gradients underflow; bf16 is 1/8/7 bits with fp32's range but less precision",
-            "fp16 needs (dynamic) loss scaling: scale loss up, unscale grads, skip step and lower scale on overflow",
-            "bf16 needs no loss scaling because its exponent range matches fp32",
-            "keep fp32 master weights and optimizer states because small updates get rounded away in 16-bit",
-            "accumulate matmuls and do reductions (softmax, norms, loss) in fp32",
-        ],
-        "links": [{"label": "Mixed Precision Training (arXiv 1710.03740)", "url": "https://arxiv.org/abs/1710.03740"}],
     },
     {
         "id": "dl-bf16-swamping-math",
@@ -1911,6 +2414,61 @@ Other effects: it prevents co-adaptation (units can't rely on specific partners)
         "links": [{"label": "MC dropout (arXiv 1506.02142)", "url": "https://arxiv.org/abs/1506.02142"}],
     },
     {
+        "id": "dl-dropout-ridge",
+        "type": "math",
+        "track": "dl",
+        "concept": "Regularization",
+        "title": "Dropout on linear regression is a data-dependent ridge penalty",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://jmlr.org/papers/v15/srivastava14a.html",
+        "prompt": r"""Linear regression $\hat y = \tilde x^\top w$ is trained with inverted dropout on the inputs: $\tilde x_j = m_j x_j/(1-p)$, $m_j\sim\mathrm{Bernoulli}(1-p)$ i.i.d. For a design matrix $X$ ($n\times d$) and targets $y$, compute the squared loss **in expectation over the masks**, show it is a regularized least-squares objective, and give the minimizer. Which weights does the penalty hit hardest, how does its strength depend on $p$, and how does it differ from plain L2?""",
+        "answer": r"""For one example, the mask leaves the mean unchanged, $\mathbb E[\tilde x^\top w] = x^\top w$, and adds variance
+$$\mathrm{Var}(\tilde x^\top w) = \sum_j \frac{w_j^2x_j^2\,p(1-p)}{(1-p)^2} = \frac{p}{1-p}\sum_j x_j^2w_j^2 .$$
+Since $\mathbb E[(y-\hat y)^2] = (y - \mathbb E\hat y)^2 + \mathrm{Var}(\hat y)$, summing over the data gives
+$$\mathbb E_m\lVert y - \tilde Xw\rVert^2 = \lVert y - Xw\rVert^2 + \frac{p}{1-p}\,w^\top\mathrm{diag}(X^\top X)\,w,$$
+$$w^* = \Big(X^\top X + \tfrac{p}{1-p}\,\mathrm{diag}(X^\top X)\Big)^{-1}X^\top y.$$
+
+**Interpretation**: ridge with a per-feature penalty $\lambda_j = \frac{p}{1-p}\sum_i x_{ij}^2$, proportional to the feature's energy. That is plain ridge on standardized features, so unlike L2 the fitted predictions do not change if you rescale a feature. Strength $p/(1-p)$: 0 as $p\to0$, 1 at $p = 0.5$, unbounded as $p\to1$. For GLMs (Wager et al. 2013) the second-order version is L2 after scaling features by the inverse diagonal Fisher information: an adaptive regularizer that depends on the data, and with unlabeled data it can be estimated better. Srivastava et al. derive the same result for non-inverted dropout (the weights are rescaled by $1-p$). For deep nets there is no closed form, but the same picture holds: dropout = data-dependent shrinkage plus noise injection.""",
+        "key_points": [
+            "the mask leaves the mean prediction unchanged: E[x_tilde^T w] = x^T w",
+            "variance term (p/(1-p)) * sum_j x_j^2 w_j^2, so expected loss = ||y - Xw||^2 + (p/(1-p)) w^T diag(X^T X) w",
+            "minimizer w = (X^T X + (p/(1-p)) diag(X^T X))^{-1} X^T y",
+            "per-feature penalty proportional to the feature's energy: ridge on standardized features, invariant to feature rescaling unlike plain L2",
+            "strength p/(1-p): zero at p -> 0, 1 at p = 0.5, unbounded as p -> 1",
+        ],
+        "links": [{"label": "Srivastava et al. 2014 (JMLR)", "url": "https://jmlr.org/papers/v15/srivastava14a.html"},
+                  {"label": "Dropout as adaptive regularization (arXiv 1307.1493)", "url": "https://arxiv.org/abs/1307.1493"}],
+    },
+    {
+        "id": "dl-early-stopping-l2",
+        "type": "math",
+        "track": "dl",
+        "concept": "Regularization",
+        "title": "Early stopping acts like L2 regularization",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://www.deeplearningbook.org/contents/regularization.html",
+        "prompt": r"""Near a minimum $w^*$ approximate the loss by $L(w) = \tfrac12(w-w^*)^\top H(w-w^*)$ with $H = Q\Lambda Q^\top \succ 0$. Run gradient descent with step $\varepsilon$ from $w_0 = 0$ for $\tau$ steps. Express $w_\tau$ in the eigenbasis, compare it with the minimizer of $L(w) + \tfrac\alpha2\lVert w\rVert^2$, and find the relation between $(\tau,\varepsilon)$ and $\alpha$. When does the analogy break?""",
+        "answer": r"""GD: $w_{t+1} - w^* = (I - \varepsilon H)(w_t - w^*)$, so from $w_0 = 0$:
+$$w_\tau = Q\big[I - (I-\varepsilon\Lambda)^\tau\big]Q^\top w^*.$$
+Ridge: $H(w-w^*) + \alpha w = 0 \Rightarrow \tilde w = Q\,\Lambda(\Lambda+\alpha I)^{-1}Q^\top w^* = Q\big[I - \alpha(\Lambda+\alpha I)^{-1}\big]Q^\top w^*$.
+
+They coincide when $(1-\varepsilon\lambda_i)^\tau = \frac{\alpha}{\lambda_i+\alpha}$ for every $i$. Taking logs, for $\varepsilon\lambda_i \ll 1$ and $\lambda_i \ll \alpha$: $-\tau\varepsilon\lambda_i \approx -\lambda_i/\alpha$, so
+$$\alpha \approx \frac{1}{\tau\varepsilon}.$$
+Training time times learning rate acts as the inverse L2 strength. Directions with curvature $\lambda_i \gg 1/(\tau\varepsilon)$ are fit almost fully, while low-curvature directions stay shrunk toward the initialization, exactly the ridge filter $\lambda/(\lambda+\alpha)$. The effective number of fitted parameters grows with training time.
+
+Practical value: one run traces the whole regularization path, and the validation curve picks the strength for free. The analogy breaks for non-quadratic losses, for momentum or adaptive optimizers (Adam's preconditioner changes which directions are fit first), with SGD noise, and with a nonzero init (early stopping shrinks toward $w_0$, not toward 0).""",
+        "key_points": [
+            "GD from zero gives w_tau = Q[I - (I - eps*Lambda)^tau] Q^T w*",
+            "ridge gives Q[Lambda (Lambda + alpha I)^{-1}] Q^T w* = Q[I - alpha (Lambda + alpha I)^{-1}] Q^T w*",
+            "matching per eigenvalue with small eps*lambda and lambda/alpha gives alpha ≈ 1/(tau * eps)",
+            "high-curvature directions are learned first; low-curvature ones stay shrunk toward the init, so training time acts as inverse regularization strength",
+            "breaks for non-quadratic losses, momentum/adaptive optimizers, SGD noise; shrinks toward the init rather than zero",
+        ],
+        "links": [{"label": "Goodfellow et al., ch. 7.8", "url": "https://www.deeplearningbook.org/contents/regularization.html"}],
+    },
+    {
         "id": "dl-label-smoothing-optimum",
         "type": "math",
         "track": "dl",
@@ -1937,6 +2495,34 @@ Implications:
         ],
         "links": [{"label": "Müller et al. 2019 (arXiv 1906.02629)", "url": "https://arxiv.org/abs/1906.02629"},
                   {"label": "Inception v3, label smoothing (arXiv 1512.00567)", "url": "https://arxiv.org/abs/1512.00567"}],
+    },
+    {
+        "id": "dl-kd-temperature",
+        "type": "math",
+        "track": "dl",
+        "concept": "Losses",
+        "title": "Distillation loss: temperature, the T^2 factor, logit matching",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://huyenchip.com/ml-interviews-book/contents/8.3-training-neural-networks.html",
+        "prompt": r"""A student with logits $z$ learns from a teacher with logits $v$ over $K$ classes using soft targets $q = \mathrm{softmax}(v/T)$ and the loss $C = -\sum_i q_i\log p_i$ with $p = \mathrm{softmax}(z/T)$, usually added to the ordinary hard-label cross-entropy.
+
+(a) Derive $\partial C/\partial z_i$.
+(b) Show that for large $T$, with logits that sum to zero per example, $\partial C/\partial z_i \approx (z_i - v_i)/(KT^2)$. What objective is that?
+(c) Why is the soft loss multiplied by $T^2$?
+(d) Why does a small model distilled this way usually beat the same model trained from scratch on the hard labels?""",
+        "answer": r"""(a) $C = -\sum_i q_i\big(z_i/T - \log\sum_j e^{z_j/T}\big)$ and $\sum_i q_i = 1$, so
+$$\frac{\partial C}{\partial z_i} = \frac1T\,(p_i - q_i).$$
+(b) For large $T$, $e^{z_i/T}\approx 1 + z_i/T$, so $p_i \approx \frac{1 + z_i/T}{K + \sum_j z_j/T} = \frac{1+z_i/T}{K}$ when $\sum_j z_j = 0$, and likewise for $q_i$. Then $\frac{\partial C}{\partial z_i}\approx \frac1T\cdot\frac{z_i - v_i}{KT} = \frac{z_i - v_i}{KT^2}$: the gradient of $\frac{1}{2KT^2}\sum_i(z_i - v_i)^2$. High-temperature distillation is **logit matching** (Caruana's model compression). Intermediate $T$ pays less attention to very negative logits, which are often noise.
+(c) The soft-target gradient scales as $1/T^2$, so without the $T^2$ factor, raising $T$ would silently shrink the soft term relative to the hard-label term. Multiplying by $T^2$ keeps their relative weight roughly constant while you tune $T$ (Hinton et al. 2015).
+(d) **Dark knowledge**: the teacher's probabilities over wrong classes encode similarity structure ("this 2 looks like a 7"). That gives many more bits of supervision per example than a one-hot label, lower-variance gradients, and a smoother target function, a per-example form of label smoothing. It also lets you train on unlabeled or augmented inputs labelled by the teacher. Caveat: label-smoothed teachers distill worse, because smoothing erases that structure. LLM distillation usually uses $T = 1$ per-token KL; for sequence-level and on-policy variants, see the inference track.""",
+        "key_points": [
+            "dC/dz_i = (p_i - q_i)/T with p and q softmaxes at temperature T",
+            "large-T expansion with zero-mean logits gives (z_i - v_i)/(K T^2): matching logits with a squared error",
+            "soft-target gradients scale as 1/T^2, so the soft loss is multiplied by T^2 to keep its weight relative to the hard loss",
+            "soft targets carry similarity among wrong classes (dark knowledge): more information per example and lower-variance gradients than one-hot labels",
+        ],
+        "links": [{"label": "Hinton et al. 2015 (arXiv 1503.02531)", "url": "https://arxiv.org/abs/1503.02531"}],
     },
     {
         "id": "dl-wd-effective-lr",
@@ -2019,10 +2605,66 @@ $$\min_w\ \max_{\lVert\epsilon\rVert_2\le\rho} L(w+\epsilon).$$
         "links": [{"label": "Cohen et al. 2021 (arXiv 2103.00065)", "url": "https://arxiv.org/abs/2103.00065"}],
     },
     {
+        "id": "dl-weight-averaging",
+        "type": "recall",
+        "track": "dl",
+        "concept": "Training dynamics",
+        "title": "Weight averaging: EMA, SWA and model soups",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": "https://huyenchip.com/ml-interviews-book/contents/8.3-training-neural-networks.html",
+        "prompt": r"""Your model's weights fluctuate a lot late in training. Compare an EMA of the weights, stochastic weight averaging (SWA) and model soups: what each one averages, why averaging helps, how it relates to learning-rate decay, and the pitfalls (BatchNorm, and when averaging weights fails outright).""",
+        "answer": r"""**Why it helps**: at a constant LR, SGD iterates bounce around the floor of a valley with a spread that grows with $\eta$ and gradient noise. Averaging iterates cancels that noise and lands near the centre without lowering the LR: the effect LR decay buys, at almost no cost (Polyak-Ruppert averaging gives optimal rates in the convex case). Hägele et al. (2024) report that weight averaging along a constant-LR run improves the loss at every point of the trajectory, though a real cooldown still helps.
+
+- **EMA**: $\theta_{\text{ema}}\leftarrow\gamma\,\theta_{\text{ema}} + (1-\gamma)\theta$ with $\gamma\approx0.999$-$0.9999$ (memory $\approx 1/(1-\gamma)$ steps). You evaluate or ship the EMA weights. Standard in diffusion models and GANs, and the momentum teacher of BYOL/DINO/MoCo is the same mechanism. Warm $\gamma$ up or bias-correct so early averages are not dominated by the init.
+- **SWA** (Izmailov et al. 2018): after normal training, continue with a constant or cyclic LR and average checkpoints (e.g. one per epoch). It finds flatter, better-generalizing points. **Recompute BatchNorm statistics** with one pass over the data: running stats from the individual checkpoints do not match the averaged weights. Checkpoint averaging (the last $k$ checkpoints) is the same idea, common in MT and LLM pretraining.
+- **Model soups** (Wortsman et al. 2022): average models fine-tuned from the **same** pretrained init with different hyperparameters. They lie in one low-loss basin, so the average beats the best single model at no inference cost; a greedy soup adds a model only if validation improves.
+
+**When it fails**: independently initialized networks differ by permutations of hidden units, with loss barriers between them, so naive averaging is bad. Averaging needs a shared trajectory or init (linear mode connectivity). Costs: one extra copy of the weights; too large a $\gamma$ lags behind a still-improving model.""",
+        "key_points": [
+            "constant-LR iterates bounce around the valley floor; averaging cancels the noise, similar to what LR decay achieves",
+            "EMA of weights with decay ~0.999-0.9999 (memory ~1/(1-gamma) steps), evaluated instead of the raw weights; same mechanism as momentum teachers",
+            "SWA averages checkpoints along a constant/cyclic-LR tail and needs BatchNorm statistics recomputed for the averaged weights",
+            "model soups average models fine-tuned from one pretrained init (same basin) at no inference cost",
+            "averaging independently initialized networks fails (permutation symmetry, loss barriers); it needs a shared init/trajectory",
+        ],
+        "links": [{"label": "SWA (arXiv 1803.05407)", "url": "https://arxiv.org/abs/1803.05407"},
+                  {"label": "Model soups (arXiv 2203.05482)", "url": "https://arxiv.org/abs/2203.05482"},
+                  {"label": "Hägele et al. 2024 (arXiv 2405.18392)", "url": "https://arxiv.org/abs/2405.18392"}],
+    },
+    {
+        "id": "dl-debug-training",
+        "type": "recall",
+        "track": "dl",
+        "concept": "Training dynamics",
+        "title": "Debugging a model that will not train (and val loss below train loss)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": "https://cs231n.github.io/neural-networks-3/",
+        "prompt": r"""You wrote a new classifier and its training loss barely moves. Give an ordered debugging procedure: what you check first, what each check rules out, and the numbers you expect. Later, a healthy run shows a validation loss consistently *below* the training loss. What are the usual causes?""",
+        "answer": r"""1. **Initial loss.** With small output weights the predictions are near uniform, so the CE should start at $\log C$: 2.30 for 10 classes, about 10.8 for a 50k vocabulary. Much higher means overconfident random logits (output init too large, wrong logit scale) or a label/loss mismatch. Adding regularization should raise it slightly.
+2. **Overfit a tiny batch** (2-10 examples, regularization and augmentation off). It must reach ~0 loss. If it cannot, the bug is in the wiring, the loss, the optimizer step (missing `zero_grad`, parameters not passed to the optimizer, detached tensors, frozen layers) or the labels, not in capacity.
+3. **Inspect the exact tensors entering the model**: decode inputs and labels after the full pipeline; check that labels stay aligned after shuffling, plus normalization, padding/attention masks and the LM target shift.
+4. **Gradients and updates**: per-layer gradient norms, NaN/inf, layers whose gradient is exactly 0 (dead units, broken graph), and the update-to-weight ratio $\lVert\Delta w\rVert/\lVert w\rVert\approx10^{-3}$ per step. Gradient-check new custom ops in float64.
+5. **LR sweep**: flat loss means the LR is too low (or vanishing gradients); spikes or NaN mean too high (add warmup, clipping). Also check train/eval mode and the loss reduction (mean vs sum).
+6. Only then scale up and add regularization.
+
+**Validation below training**: (a) regularization that is active only in training (dropout, stochastic depth, augmentation, label smoothing) inflates the reported train loss; (b) the train loss is averaged over an epoch while the model improves, so it lags the end-of-epoch validation loss by about half an epoch; (c) the validation set is easier or leaks (duplicates of training data, a different distribution). In single-epoch LLM pretraining every batch is unseen, so train ≈ val is expected, and small gaps come from the lag and from mixture differences.""",
+        "key_points": [
+            "initial loss should be about log(C) for near-uniform predictions (2.30 for 10 classes); far higher means bad output init/scale or label mismatch",
+            "overfit a tiny batch to ~0 loss with regularization off; failure means a wiring/loss/optimizer bug, not lack of capacity",
+            "inspect the exact inputs and labels after the pipeline (alignment, masks, target shift)",
+            "monitor per-layer gradient norms, NaNs, zero gradients and update/weight ratio (~1e-3), then sweep the LR (flat = too low, blow-up = too high)",
+            "val < train: train-only regularization (dropout, augmentation), train loss averaged over an improving epoch, or an easier/leaky validation set",
+        ],
+        "links": [{"label": "CS231n: babysitting the learning process", "url": "https://cs231n.github.io/neural-networks-3/"},
+                  {"label": "Karpathy, A Recipe for Training Neural Networks", "url": "https://karpathy.github.io/2019/04/25/recipe/"}],
+    },
+    {
         "id": "dl-muon-steepest-descent",
         "type": "math",
         "track": "dl",
-        "concept": "Optimizers",
+        "concept": "Muon",
         "title": "Muon as steepest descent under the spectral norm",
         "difficulty": "hard",
         "priority": 3,
@@ -2051,7 +2693,7 @@ So steepest descent under the spectral norm moves along the **polar factor** of 
         "id": "dl-muon-which-params",
         "type": "recall",
         "track": "dl",
-        "concept": "Optimizers",
+        "concept": "Muon",
         "title": "Muon: which parameters, why it helps, scaling issues",
         "difficulty": "medium",
         "priority": 3,

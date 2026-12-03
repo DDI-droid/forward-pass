@@ -1,6 +1,8 @@
 # Forward Pass content: DSA core patterns (track "dsa", ids "dsa-a-*").
 # Arrays & hashing, two pointers, sliding window, stack, binary search, linked lists, trees,
-# tries, heaps, intervals, greedy, bit manipulation, math & matrix.
+# tries, heaps, intervals, greedy, bit manipulation, math & matrix, prefix sums & range queries,
+# design, string matching (the last three, and the items appended at the end of the file, were added
+# by the 2026-12-02 quality pass; see reports/quality/dsa.md).
 #
 # Hidden random tests get their expected values from independent brute-force code in this file,
 # evaluated when the file is loaded, so every expected literal is cross-checked against a
@@ -505,14 +507,6 @@ def _diameter_brute(vals):
     if not nodes:
         return 0
     return max(len(_path(u, v, parent)) - 1 for u in nodes for v in nodes)
-
-
-def _mirror_vals(vals):
-    def mirror(n):
-        if n is None:
-            return None
-        return _TS["TreeNode"](n.val, mirror(n.right), mirror(n.left))
-    return _TS["tree_to_list"](mirror(_TS["build_tree"](vals)))
 
 
 def _trie_case(n_ops):
@@ -1884,7 +1878,7 @@ linked_to_list(merge_k_lists([build_linked(x) for x in [[1, 4, 5], [1, 3, 4], [2
         "id": "dsa-a-lru-cache",
         "type": "code",
         "track": "dsa",
-        "concept": "Linked list",
+        "concept": "Design",
         "title": "LRU cache (simulate operations)",
         "difficulty": "medium",
         "priority": 3,
@@ -2035,101 +2029,6 @@ cycle_case([3, 2, 0, -4], 1)  ->  1      # tail -4 links back to the node holdin
     },
 
     # ============================== Trees ==============================
-    {
-        "id": "dsa-a-max-depth",
-        "type": "code",
-        "track": "dsa",
-        "concept": "Trees",
-        "title": "Maximum depth of a binary tree",
-        "difficulty": "easy",
-        "priority": 1,
-        "prompt": r"""Implement `max_depth(root: Optional[TreeNode]) -> int`.
-
-Return the number of nodes on the longest root-to-leaf path (0 for an empty tree).
-
-Predefined: `TreeNode(val, left, right)`, `build_tree(level_order_list)` (LeetCode format with `None` gaps), `tree_to_list(root)`.
-
-**Example**
-```
-max_depth(build_tree([3, 9, 20, None, None, 15, 7]))  ->  3
-```
-
-**Constraints:** up to $10^4$ nodes, height at most 500.""",
-        "starter": "def max_depth(root: Optional[TreeNode]) -> int:\n    pass\n",
-        "setup": TREE_SETUP,
-        "solution": r'''def max_depth(root: Optional[TreeNode]) -> int:
-    if root is None:
-        return 0
-    depth, level = 0, [root]
-    while level:                         # BFS level by level
-        depth += 1
-        level = [c for n in level for c in (n.left, n.right) if c is not None]
-    return depth
-''',
-        "tests": [
-            _tc(_tree("max_depth", [3, 9, 20, None, None, 15, 7]), 3),
-            _tc(_tree("max_depth", [1, None, 2]), 2),
-            _tc(_tree("max_depth", []), 0),
-            _tc(_tree("max_depth", [1]), 1, hidden=True),
-            _tc("max_depth(build_tree([0] + [x for v in range(1, 300) for x in (None, v)]))", 300, hidden=True),
-            _tc("max_depth(build_tree([0] + [x for v in range(1, 300) for x in (v, None)]))", 300, hidden=True),
-        ],
-        "answer": r"""**Approach.** Recursion: `depth(None) = 0`, `depth(n) = 1 + max(depth(n.left), depth(n.right))`. Iteratively: BFS counting levels, or DFS with an explicit stack of `(node, depth)`.
-
-**Complexity.** $O(n)$ time; $O(h)$ space for DFS, $O(w)$ (max width) for BFS.
-
-**Pitfalls.** Depth counts nodes here, not edges (an empty tree is 0, a single node 1). Recursive Python fails beyond ~1000 levels on skewed trees unless you raise `sys.setrecursionlimit` or go iterative. Min depth is the classic trap variant: a node with one child is not a leaf.""",
-        "hints": ["The depth of a tree is one more than the deeper of its two subtrees."],
-        "links": [{"label": "LeetCode 104", "url": "https://leetcode.com/problems/maximum-depth-of-binary-tree/"}],
-    },
-    {
-        "id": "dsa-a-invert-tree",
-        "type": "code",
-        "track": "dsa",
-        "concept": "Trees",
-        "title": "Invert (mirror) a binary tree",
-        "difficulty": "easy",
-        "priority": 1,
-        "prompt": r"""Implement `invert_tree(root: Optional[TreeNode]) -> Optional[TreeNode]`.
-
-Mirror the tree in place (swap left and right children at every node) and return the root.
-
-Predefined: `TreeNode`, `build_tree(level_order_list)`, `tree_to_list(root)`.
-
-**Example**
-```
-tree_to_list(invert_tree(build_tree([4, 2, 7, 1, 3, 6, 9])))  ->  [4, 7, 2, 9, 6, 3, 1]
-```
-
-**Constraints:** up to 100 nodes.""",
-        "starter": "def invert_tree(root: Optional[TreeNode]) -> Optional[TreeNode]:\n    pass\n",
-        "setup": TREE_SETUP,
-        "solution": r'''def invert_tree(root: Optional[TreeNode]) -> Optional[TreeNode]:
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if node is not None:
-            node.left, node.right = node.right, node.left
-            stack.append(node.left)
-            stack.append(node.right)
-    return root
-''',
-        "tests": [
-            _tc("tree_to_list(invert_tree(build_tree([4, 2, 7, 1, 3, 6, 9])))", _mirror_vals([4, 2, 7, 1, 3, 6, 9])),
-            _tc("tree_to_list(invert_tree(build_tree([2, 1, 3])))", [2, 3, 1]),
-            _tc("tree_to_list(invert_tree(build_tree([])))", []),
-            _tc("tree_to_list(invert_tree(build_tree([1, 2])))", [1, None, 2], hidden=True),
-            _tc("tree_to_list(invert_tree(build_tree([1, 2, 3, 4, None, None, 5])))", _mirror_vals([1, 2, 3, 4, None, None, 5]), hidden=True),
-            _tc("tree_to_list(invert_tree(build_tree(" + repr(_MAXPATH_TREES[0]) + ")))", _mirror_vals(_MAXPATH_TREES[0]), hidden=True),
-        ],
-        "answer": r"""**Approach.** Visit every node once (recursively, or with a stack/queue) and swap its children. Order does not matter: pre-order, post-order or BFS all work.
-
-**Complexity.** $O(n)$ time, $O(h)$ space (DFS) or $O(w)$ (BFS).
-
-**Pitfalls.** In the recursive form, `root.left = invert(root.right); root.right = invert(root.left)` uses the *already overwritten* left; swap with a tuple assignment or save first. In-order traversal with a swap in the middle inverts one subtree twice.""",
-        "hints": ["Swap the children of every node; any traversal order works."],
-        "links": [{"label": "LeetCode 226", "url": "https://leetcode.com/problems/invert-binary-tree/"}],
-    },
     {
         "id": "dsa-a-level-order",
         "type": "code",
@@ -3475,3 +3374,2187 @@ my_pow(2.0, -2)  ->  0.25
         "links": [{"label": "LeetCode 50", "url": "https://leetcode.com/problems/powx-n/"}],
     },
 ]
+
+
+# ---------------------------------------------------------------------------------------------
+# Quality pass 2026-12-02: items added from NeetCode 150 / Grind 169 / company-frequency gaps.
+# Expected values come from the independent brute forces below, never from the reference solutions.
+# ---------------------------------------------------------------------------------------------
+import ast as _ast
+import bisect as _bisect
+import math as _math
+from collections import deque as _deque, defaultdict as _defaultdict
+from fractions import Fraction as _Fraction
+from itertools import permutations as _permutations
+
+import numpy as _np
+
+_RN = random.Random(20261203)
+
+STR_SETUP = RAND_SETUP + r'''
+
+def rand_str(n, alphabet, seed):
+    """Deterministic string of n characters drawn from alphabet."""
+    r = _random.Random(seed)
+    return "".join(r.choice(alphabet) for _ in range(n))
+'''
+_SS = {}
+exec(STR_SETUP, _SS)
+rand_str = _SS["rand_str"]
+
+
+# ----- prefix sums & range queries
+def _subsum_brute(a, k):
+    c = 0
+    for i in range(len(a)):
+        s = 0
+        for j in range(i, len(a)):
+            s += a[j]
+            c += s == k
+    return c
+
+
+def _subsum_zero_pairs(a):
+    # k = 0: a subarray sums to 0 iff its two bounding prefix sums are equal; count equal pairs.
+    seen, s = Counter([0]), 0
+    for x in a:
+        s += x
+        seen[s] += 1
+    return sum(c * (c - 1) // 2 for c in seen.values())
+
+
+def _shortest_brute(a, k):
+    best = -1
+    for i in range(len(a)):
+        s = 0
+        for j in range(i, len(a)):
+            s += a[j]
+            if s >= k:                       # first hit from i is the shortest from i
+                if best == -1 or j - i + 1 < best:
+                    best = j - i + 1
+                break
+    return best
+
+
+def _shortest_by_length(a, k):
+    # Vectorised brute force: try every length L in increasing order.
+    P = _np.concatenate([[0], _np.cumsum(_np.asarray(a, dtype=_np.int64))])
+    for L in range(1, len(a) + 1):
+        if (P[L:] - P[:-L]).max() >= k:
+            return L
+    return -1
+
+
+def _count_smaller_brute(a):
+    return [sum(1 for y in a[i + 1:] if y < x) for i, x in enumerate(a)]
+
+
+def _count_smaller_insort(a):
+    seen, out = [], []
+    for x in reversed(a):
+        out.append(_bisect.bisect_left(seen, x))
+        _bisect.insort(seen, x)
+    return out[::-1]
+
+
+# ----- stack
+def _sum_mins_brute(a):
+    tot = 0
+    for i in range(len(a)):
+        m = a[i]
+        for j in range(i, len(a)):
+            m = min(m, a[j])
+            tot += m
+    return tot % (10 ** 9 + 7)
+
+
+def _sum_mins_numpy(a):
+    arr = _np.asarray(a, dtype=_np.int64)
+    tot = 0
+    for i in range(len(arr)):
+        tot += int(_np.minimum.accumulate(arr[i:]).sum())
+    return tot % (10 ** 9 + 7)
+
+
+def _calc_ref(s, bound=None):
+    """Reference evaluator: Python's own parser for precedence, exact truncating division.
+    With `bound`, raises OverflowError if any intermediate value reaches it in magnitude."""
+    def ev(node):
+        v = ev_(node)
+        if bound is not None and abs(v) >= bound:
+            raise OverflowError
+        return v
+
+    def ev_(node):
+        if isinstance(node, _ast.Expression):
+            return ev(node.body)
+        if isinstance(node, _ast.Constant) and isinstance(node.value, int):
+            return node.value
+        if isinstance(node, _ast.UnaryOp) and isinstance(node.op, _ast.USub):
+            return -ev(node.operand)
+        if isinstance(node, _ast.BinOp):
+            a, b = ev(node.left), ev(node.right)
+            if isinstance(node.op, _ast.Add):
+                return a + b
+            if isinstance(node.op, _ast.Sub):
+                return a - b
+            if isinstance(node.op, _ast.Mult):
+                return a * b
+            if isinstance(node.op, _ast.Div):
+                return _math.trunc(_Fraction(a, b))
+        raise ValueError(_ast.dump(node))
+    return ev(_ast.parse(s.strip(), mode="eval"))
+
+
+def _rand_expr(r, depth):
+    if depth == 0 or r.random() < 0.3:
+        return str(r.randint(0, 30))
+    kind = r.random()
+    if kind < 0.2:
+        return "(" + _rand_expr(r, depth - 1) + ")"
+    if kind < 0.3:
+        return "(-" + _rand_expr(r, depth - 1) + ")"
+    op = r.choice(["+", "-", "*", "/", " + ", " - ", "*", " / "])
+    return _rand_expr(r, depth - 1) + op + _rand_expr(r, depth - 1)
+
+
+def _calc_cases(n):
+    out = []
+    while len(out) < n:
+        e = _rand_expr(_RN, 4)
+        if _RN.random() < 0.3:
+            e = "-" + "(" + e + ")"
+        try:
+            v = _calc_ref(e, bound=10 ** 12)
+        except (ZeroDivisionError, OverflowError):
+            continue
+        out.append(e)
+    return out
+
+
+# ----- sliding window
+def _char_rep_brute(s, k):
+    best = 0
+    for i in range(len(s)):
+        cnt = Counter()
+        for j in range(i, len(s)):
+            cnt[s[j]] += 1
+            if j - i + 1 - max(cnt.values()) <= k:
+                best = max(best, j - i + 1)
+    return best
+
+
+def _char_rep_per_letter(s, k):
+    # Independent method: for each target letter, longest window with <= k other letters.
+    best = 0
+    for c in set(s):
+        left = bad = 0
+        for right, ch in enumerate(s):
+            bad += ch != c
+            while bad > k:
+                bad -= s[left] != c
+                left += 1
+            best = max(best, right - left + 1)
+    return best
+
+
+def _k_distinct_brute(a, k):
+    tot = 0
+    for i in range(len(a)):
+        seen = set()
+        for j in range(i, len(a)):
+            seen.add(a[j])
+            if len(seen) > k:
+                break
+            tot += len(seen) == k
+    return tot
+
+
+def _k_distinct_next_occ(a, k):
+    # Independent: for each start i, the ends with exactly k distinct values lie between the k-th and
+    # (k+1)-th smallest "first occurrence at or after i" over all values (few distinct values only).
+    n, vals = len(a), sorted(set(a))
+    nxt = {v: n for v in vals}
+    tot = 0
+    for i in range(n - 1, -1, -1):
+        nxt[a[i]] = i
+        firsts = sorted(nxt.values())
+        if len(firsts) >= k and firsts[k - 1] < n:
+            tot += (firsts[k] if len(firsts) > k else n) - firsts[k - 1]
+    return tot
+
+
+# ----- binary search
+SEARCH_RANGE_SETUP = RAND_SETUP + r'''
+
+class CountingList:
+    """Read-only sequence that counts element reads (slicing is not allowed)."""
+
+    def __init__(self, data):
+        self._d = data
+        self.reads = 0
+
+    def __len__(self):
+        return len(self._d)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            raise TypeError("slicing is not allowed in this test")
+        self.reads += 1
+        return self._d[i]
+
+
+def sorted_data(n, max_val, seed):
+    r = _random.Random(seed)
+    return sorted(r.randint(0, max_val) for _ in range(n))
+
+
+def probe(n, max_val, target, seed):
+    """Runs search_range on a large CountingList; returns [answer, few_reads]."""
+    nums = CountingList(sorted_data(n, max_val, seed))
+    res = search_range(nums, target)
+    return [list(res), nums.reads <= 4 * n.bit_length() + 10]
+'''
+_SRS = {}
+exec(SEARCH_RANGE_SETUP, _SRS)
+
+
+def _range_brute(a, t):
+    idx = [i for i, x in enumerate(a) if x == t]
+    return [idx[0], idx[-1]] if idx else [-1, -1]
+
+
+# ----- linked list
+RANDOM_LIST_SETUP = r'''
+class Node:
+    def __init__(self, val=0, next=None, random=None):
+        self.val = val
+        self.next = next
+        self.random = random
+
+    def __repr__(self):
+        return f"Node({self.val})"
+
+
+def build_random_list(pairs):
+    """[[val, random_index or None], ...] -> head (None for [])."""
+    nodes = [Node(v) for v, _ in pairs]
+    for i, (_, r) in enumerate(pairs):
+        if i + 1 < len(nodes):
+            nodes[i].next = nodes[i + 1]
+        nodes[i].random = nodes[r] if r is not None else None
+    return nodes[0] if nodes else None
+
+
+def to_pairs(head, limit=100000):
+    nodes, index = [], {}
+    while head is not None and len(nodes) < limit:
+        index[id(head)] = len(nodes)
+        nodes.append(head)
+        head = head.next
+    return [[n.val, None if n.random is None else index.get(id(n.random), "points outside the copy")]
+            for n in nodes]
+
+
+def copy_case(pairs):
+    """Builds the list, calls copy_random_list, checks the original is intact and shares no node
+    with the copy, and returns the copy in [[val, random_index], ...] form."""
+    head = build_random_list(pairs)
+    orig, cur = [], head
+    while cur is not None:
+        orig.append(cur)
+        cur = cur.next
+    snap = [(n.val, n.next, n.random) for n in orig]
+    res = copy_random_list(head)
+    if any(n.val != v or n.next is not nx or n.random is not rd for n, (v, nx, rd) in zip(orig, snap)):
+        return "the original list was modified"
+    ids = {id(n) for n in orig}
+    cur, steps = res, 0
+    while cur is not None and steps < 100000:
+        if id(cur) in ids:
+            return "the copy shares nodes with the original"
+        cur, steps = cur.next, steps + 1
+    return to_pairs(res)
+'''
+
+
+def _rand_pairs(n, vals=(-50, 50)):
+    return [[_RN.randint(*vals), _RN.choice([None, _RN.randrange(n)])] for _ in range(n)]
+
+
+# ----- design
+LFU_SETUP = r'''
+import random as _random
+
+
+def lfu_gen(seed, n_ops, cap, keys):
+    r = _random.Random(seed)
+    ops, args = ["LFUCache"], [[cap]]
+    for _ in range(n_ops):
+        k = r.randint(1, keys)
+        if r.random() < 0.5:
+            ops.append("put")
+            args.append([k, r.randint(0, 10 ** 4)])
+        else:
+            ops.append("get")
+            args.append([k])
+    return ops, args
+
+
+def lfu_stress(seed, n_ops, cap, keys):
+    """Runs run_ops on a long generated sequence and returns a digest of the outputs."""
+    ops, args = lfu_gen(seed, n_ops, cap, keys)
+    out = run_ops(ops, args)
+    return sum((i % 9973 + 1) * (v + 2) for i, v in enumerate(out) if v is not None)
+'''
+_LFS = {}
+exec(LFU_SETUP, _LFS)
+
+
+def _lfu_ref(ops, args):
+    """Reference LFU: per-key [value, count, last_use_tick]; evict min (count, tick) found with a
+    lazily-cleaned heap of snapshots."""
+    out, tick, data, heap, cap = [], 0, {}, [], 0
+    for op, a in zip(ops, args):
+        tick += 1
+        if op == "LFUCache":
+            cap, data, heap = a[0], {}, []
+            out.append(None)
+            continue
+        key = a[0]
+        if key in data:
+            data[key][1] += 1
+            data[key][2] = tick
+            heapq.heappush(heap, (data[key][1], tick, key))
+        if op == "get":
+            out.append(data[key][0] if key in data else -1)
+            continue
+        if key in data:
+            data[key][0] = a[1]
+        else:
+            if len(data) == cap:
+                while True:
+                    c, t, k = heapq.heappop(heap)
+                    if k in data and data[k][1] == c and data[k][2] == t:
+                        del data[k]
+                        break
+            data[key] = [a[1], 1, tick]
+            heapq.heappush(heap, (1, tick, key))
+        out.append(None)
+    return out
+
+
+def _lfu_digest(out):
+    return sum((i % 9973 + 1) * (v + 2) for i, v in enumerate(out) if v is not None)
+
+
+def _lfu_small(n_ops, cap, keys):
+    ops, args = _LFS["lfu_gen"](_RN.randrange(10 ** 9), n_ops, cap, keys)
+    return ops, args, _lfu_ref(ops, args)
+
+
+RS_SETUP = r'''
+import random as _random
+from collections import Counter as _Counter
+
+
+def rs_run(ops, args):
+    """Runs the operations on your RandomizedSet. insert/remove outputs are returned as-is; each
+    getRandom output is replaced by True if the value was in the set at that moment, else False."""
+    obj, ref, out = None, set(), []
+    for op, a in zip(ops, args):
+        if op == "RandomizedSet":
+            obj, ref = RandomizedSet(), set()
+            out.append(None)
+        elif op == "insert":
+            out.append(obj.insert(a[0]))
+            ref.add(a[0])
+        elif op == "remove":
+            out.append(obj.remove(a[0]))
+            ref.discard(a[0])
+        else:
+            out.append(obj.getRandom() in ref)
+    return out
+
+
+def rs_uniform(draws):
+    """After a few inserts and removes, draws getRandom many times; True if every live value
+    appears with frequency close to 1/5 and nothing else appears."""
+    obj = RandomizedSet()
+    for v in (10, 20, 30, 40, 50, 60):
+        obj.insert(v)
+    obj.remove(30)
+    obj.remove(10)
+    obj.insert(70)
+    cnt = _Counter(obj.getRandom() for _ in range(draws))
+    sd = (draws * 0.2 * 0.8) ** 0.5
+    return sorted(cnt) == [20, 40, 50, 60, 70] and all(abs(c - draws / 5) < 6 * sd for c in cnt.values())
+
+
+def rs_gen(seed, n_ops, max_val):
+    r = _random.Random(seed)
+    ops, args = ["RandomizedSet"], [[]]
+    for _ in range(n_ops):
+        x = r.random()
+        if x < 0.45:
+            ops.append("insert")
+            args.append([r.randint(0, max_val)])
+        elif x < 0.8:
+            ops.append("remove")
+            args.append([r.randint(0, max_val)])
+        else:
+            ops.append("getRandom")
+            args.append([])
+    return ops, args
+
+
+def rs_stress(seed, n_ops, max_val):
+    """Digest of a long random run: [weighted count of True insert/remove results, all getRandom ok]."""
+    ops, args = rs_gen(seed, n_ops, max_val)
+    out = rs_run(ops, args)
+    dig = sum(i % 1000 for i, (op, v) in enumerate(zip(ops, out)) if op in ("insert", "remove") and v is True)
+    return [dig, all(v for op, v in zip(ops, out) if op == "getRandom")]
+'''
+_RSS = {}
+exec(RS_SETUP, _RSS)
+
+
+def _rs_ref(ops, args):
+    out, s = [], set()
+    for op, a in zip(ops, args):
+        if op == "RandomizedSet":
+            s = set()
+            out.append(None)
+        elif op == "insert":
+            out.append(a[0] not in s)
+            s.add(a[0])
+        elif op == "remove":
+            out.append(a[0] in s)
+            s.discard(a[0])
+        else:
+            out.append(True)       # any member is acceptable
+    return out
+
+
+def _rs_stress_ref(seed, n_ops, max_val):
+    ops, args = _RSS["rs_gen"](seed, n_ops, max_val)
+    out = _rs_ref(ops, args)
+    dig = sum(i % 1000 for i, (op, v) in enumerate(zip(ops, out)) if op in ("insert", "remove") and v is True)
+    return [dig, True]
+
+
+# ----- trees
+BUILD_TREE_SETUP = TREE_SETUP + r'''
+
+def bt_case(preorder, inorder):
+    """Calls build_from_traversals and returns the result as a level-order list."""
+    return tree_to_list(build_from_traversals(list(preorder), list(inorder)))
+'''
+
+
+def _rand_unique_tree(n, skew=None):
+    """Random binary tree with distinct values; returns (level-order list, preorder, inorder)."""
+    TreeNode = _TS["TreeNode"]
+    vals = _RN.sample(range(-3000, 3001), n)
+    if n == 0:
+        return [], [], []
+    root = TreeNode(vals[0])
+    if skew:
+        cur = root
+        for v in vals[1:]:
+            child = TreeNode(v)
+            setattr(cur, skew, child)
+            cur = child
+    else:
+        slots = [(root, "left"), (root, "right")]
+        for v in vals[1:]:
+            node, side = slots.pop(_RN.randrange(len(slots)))
+            child = TreeNode(v)
+            setattr(node, side, child)
+            slots += [(child, "left"), (child, "right")]
+    pre, ino, stack, cur = [], [], [], root
+    st = [root]
+    while st:                         # iterative preorder
+        x = st.pop()
+        if x is None:
+            continue
+        pre.append(x.val)
+        st.append(x.right)
+        st.append(x.left)
+    while stack or cur:               # iterative inorder
+        while cur:
+            stack.append(cur)
+            cur = cur.left
+        cur = stack.pop()
+        ino.append(cur.val)
+        cur = cur.right
+    return _TS["tree_to_list"](root), pre, ino
+
+
+# ----- two pointers / arrays
+NEXT_PERM_SETUP = r'''
+
+def np_case(nums):
+    """Calls next_permutation on a copy and returns that same list (the change must be in place)."""
+    a = list(nums)
+    next_permutation(a)
+    return a
+
+
+def np_cycle(start, steps):
+    """Applies next_permutation `steps` times to one list and records every state."""
+    a, seen = list(start), []
+    for _ in range(steps):
+        next_permutation(a)
+        seen.append(list(a))
+    return seen
+'''
+
+
+def _next_perm_brute(a):
+    perms = sorted(set(_permutations(a)))
+    i = perms.index(tuple(a))
+    return list(perms[(i + 1) % len(perms)])
+
+
+def _first_missing_brute(a):
+    s, x = set(a), 1
+    while x in s:
+        x += 1
+    return x
+
+
+def _circ_brute(a):
+    n, best = len(a), None
+    for i in range(n):
+        s = 0
+        for L in range(1, n + 1):
+            s += a[(i + L - 1) % n]
+            best = s if best is None or s > best else best
+    return best
+
+
+def _circ_window_min(a):
+    # Independent method: max over j of P[j] - min(P[j-n .. j-1]) on the doubled array.
+    n = len(a)
+    P = [0]
+    for x in a + a:
+        P.append(P[-1] + x)
+    dq, best = _deque([0]), None
+    for j in range(1, 2 * n + 1):
+        while dq and dq[0] < j - n:
+            dq.popleft()
+        v = P[j] - P[dq[0]]
+        best = v if best is None or v > best else best
+        while dq and P[dq[-1]] >= P[j]:
+            dq.pop()
+        dq.append(j)
+    return best
+
+
+# ----- string matching
+def _occ_brute(t, p):
+    return [i for i in range(len(t) - len(p) + 1) if t[i:i + len(p)] == p]
+
+
+def _pi_brute(s):
+    return [max(k for k in range(i + 1) if s[:k] == s[i - k + 1:i + 1]) for i in range(len(s))]
+
+
+LDS_SETUP = STR_SETUP + r'''
+
+def lds_case(s):
+    """Calls longest_dup_substring(s); returns [length, occurs at least twice in s]."""
+    out = longest_dup_substring(s)
+    if not isinstance(out, str):
+        return "expected a string"
+    if out == "":
+        return [0, True]
+    first = s.find(out)
+    return [len(out), first >= 0 and s.find(out, first + 1) >= 0]
+'''
+
+
+def _lds_len_exact(s):
+    # Independent: binary search on L with an exact set of substrings (no hashing tricks).
+    def has(L):
+        if L == 0:
+            return True
+        seen = set()
+        for i in range(len(s) - L + 1):
+            t = s[i:i + L]
+            if t in seen:
+                return True
+            seen.add(t)
+        return False
+    lo = 0                       # exponential search for an upper bound, then binary search
+    hi = 1
+    while hi < len(s) and has(hi):
+        lo, hi = hi, hi * 2
+    hi = min(hi, len(s) - 1)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if has(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def _lds_len_brute(s):
+    best = 0
+    for i in range(len(s)):
+        for j in range(i + 1, len(s)):
+            k = 0
+            while j + k < len(s) and s[i + k] == s[j + k]:
+                k += 1
+            best = max(best, k)
+    return best
+
+
+# ----- pre-generated cases (block A)
+_SUBSUM_IN = [_RN.randint(-5, 5) for _ in range(80)]
+_SUBSUM_BIG = rand_ints(60000, -3, 3, 11)
+_SHORT_IN = [([_RN.randint(-10, 20) for _ in range(_RN.randint(1, 40))], _RN.randint(1, 60)) for _ in range(12)]
+_SHORT_BIG_ARGS = (60000, -100, 100, 5)
+_SHORT_BIG = rand_ints(*_SHORT_BIG_ARGS)
+_SHORT_BIG_P = _np.concatenate([[0], _np.cumsum(_SHORT_BIG)])
+_SHORT_BIG_K = int((_SHORT_BIG_P - _np.minimum.accumulate(_SHORT_BIG_P)).max()) - 50
+_SHORT_BIG_EXP = _shortest_by_length(_SHORT_BIG, _SHORT_BIG_K)
+_CS_IN = [_RN.randint(-20, 20) for _ in range(60)]
+_CS_BIG = rand_ints(50000, -10 ** 4, 10 ** 4, 17)
+_CS_BIG_EXP = _count_smaller_insort(_CS_BIG)
+_CS_BIG_W = sum((i % 1000 + 1) * v for i, v in enumerate(_CS_BIG_EXP))
+_SM_IN = [_RN.randint(1, 30) for _ in range(80)]
+_SM_BIG = rand_ints(30000, 1, 30000, 23)
+_SM_BIG_EXP = _sum_mins_numpy(_SM_BIG)
+_CALC_RAND = _calc_cases(25)
+_CHR_IN = [("".join(_RN.choice("ABC") for _ in range(_RN.randint(1, 120))), _RN.randint(0, 6)) for _ in range(8)]
+_CHR_BIG = rand_str(100000, "ABCD", 29)
+_CHR_BIG_EXP = _char_rep_per_letter(_CHR_BIG, 30)
+_KD_IN = [([_RN.randint(1, 4) for _ in range(_RN.randint(1, 60))], _RN.randint(1, 4)) for _ in range(10)]
+_KD_BIG = [6 if x == 1 else x % 5 + 1 for x in rand_ints(150000, 1, 3000, 31)]   # value 6 is rare: long windows
+_KD_BIG_EXP = _k_distinct_next_occ(_KD_BIG, 5)
+_SR_SMALL = sorted(_RN.randint(0, 9) for _ in range(40))
+_SR_PROBES = []
+for _seed, _n, _mv, _t in [(41, 200000, 20000, None), (42, 200000, 50, None), (43, 150000, 100000, -1)]:
+    _data = _SRS["sorted_data"](_n, _mv, _seed)
+    if _t is None:
+        _t = _data[len(_data) // 3]
+    _SR_PROBES.append((_n, _mv, _t, _seed, _range_brute(_data, _t)))
+_CPY_RAND = _rand_pairs(300)
+_LFU1 = _lfu_small(150, 3, 6)
+_LFU2 = _lfu_small(200, 1, 3)
+_LFU_BIG_ARGS = (77, 200000, 5000, 15000)
+_LFU_BIG_EXP = _lfu_digest(_lfu_ref(*_LFS["lfu_gen"](*_LFU_BIG_ARGS)))
+_RS_SMALL = _RSS["rs_gen"](12345, 120, 8)
+_RS_SMALL_EXP = _rs_ref(*_RS_SMALL)
+_RS_BIG_ARGS = (99, 600000, 200000)
+_RS_BIG_EXP = _rs_stress_ref(*_RS_BIG_ARGS)
+_BT_RAND = _rand_unique_tree(60)
+_BT_SKEW = _rand_unique_tree(500, skew="right")
+_BT_LSKEW = _rand_unique_tree(400, skew="left")
+_NP_IN = [[_RN.randint(1, 4) for _ in range(7)] for _ in range(6)]
+_FMP_IN = [[_RN.randint(-3, 12) for _ in range(_RN.randint(1, 12))] for _ in range(10)]
+_FMP_BIG = _SS["shuffled_range"](1, 100001, 47)
+_FMP_BIG_MISSING = _FMP_BIG.pop(12345)
+_CIRC_IN = [[_RN.randint(-10, 10) for _ in range(_RN.randint(1, 30))] for _ in range(10)]
+_CIRC_BIG = rand_ints(100000, -1000, 1000, 53)
+_CIRC_BIG_EXP = _circ_window_min(_CIRC_BIG)
+_KMP_IN = [("".join(_RN.choice("ab") for _ in range(60)), "".join(_RN.choice("ab") for _ in range(_RN.randint(1, 4)))) for _ in range(8)]
+_PI_IN = ["".join(_RN.choice("ab") for _ in range(25)) for _ in range(4)]
+_LDS_SMALL = ["".join(_RN.choice("ab") for _ in range(_RN.randint(2, 80))) for _ in range(6)]
+_LDS_3000 = rand_str(3000, "abc", 61)
+_LDS_BIG = rand_str(30000, "acgt", 67)
+_LDS_BIG_EXP = _lds_len_exact(_LDS_BIG)
+
+_SRC_NEETCODE = "https://neetcode.io/practice"
+_SRC_GRIND = "https://www.techinterviewhandbook.org/grind75?mode=all&grouping=topics"
+_SRC_FREQ = "https://github.com/liquidslr/leetcode-company-wise-problems"
+_LINK_NEETCODE = {"label": "Source: NeetCode 150", "url": _SRC_NEETCODE}
+_LINK_GRIND = {"label": "Source: Grind 169", "url": _SRC_GRIND}
+_LINK_FREQ = {"label": "Source: company-frequency lists", "url": _SRC_FREQ}
+
+NEW_CORE_ITEMS = [
+    # ============================== Prefix sums & range queries (new concept) ==============================
+    {
+        "id": "dsa-a-subarray-sum-k",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Prefix sums & range queries",
+        "title": "Count subarrays that sum to k (prefix sums + hash map)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_GRIND,
+        "prompt": r"""Implement `subarray_sum(nums: List[int], k: int) -> int`.
+
+Count the contiguous, non-empty subarrays `nums[i..j]` whose elements add up to exactly `k`. Values can be negative or zero, so a growing/shrinking window does not work.
+
+**Example**
+```
+subarray_sum([2, -1, 1, 2], 2)  ->  4    # [2], [2, -1, 1], [-1, 1, 2], [2]
+subarray_sum([0, 0], 0)         ->  3    # [0], [0], [0, 0]
+```
+
+**Constraints:** $1 \le n \le 10^5$, values in $[-1000, 1000]$, $k \in [-10^7, 10^7]$. Target $O(n)$; a hidden test with $n = 6\cdot 10^4$ is too slow for the $O(n^2)$ double loop.""",
+        "starter": "def subarray_sum(nums: List[int], k: int) -> int:\n    pass\n",
+        "setup": RAND_SETUP,
+        "solution": r'''def subarray_sum(nums: List[int], k: int) -> int:
+    seen = {0: 1}             # prefix-sum value -> how many earlier prefixes had it (empty prefix = 0)
+    pre = count = 0
+    for x in nums:
+        pre += x
+        count += seen.get(pre - k, 0)     # earlier prefix P[i] with P[j] - P[i] = k
+        seen[pre] = seen.get(pre, 0) + 1
+    return count
+''',
+        "tests": [
+            _tc("subarray_sum([2, -1, 1, 2], 2)", _subsum_brute([2, -1, 1, 2], 2)),
+            _tc("subarray_sum([0, 0], 0)", _subsum_brute([0, 0], 0)),
+            _tc("subarray_sum([1, 1, 1], 2)", _subsum_brute([1, 1, 1], 2), hidden=True),
+            _tc("subarray_sum([3, -1, 1, 2, -2], 2)", _subsum_brute([3, -1, 1, 2, -2], 2), hidden=True),
+            _tc("subarray_sum([0, 0, 0, 0], 0)", _subsum_brute([0, 0, 0, 0], 0), hidden=True),
+            _tc("subarray_sum([1, -1, 0], 0)", _subsum_brute([1, -1, 0], 0), hidden=True),
+            _tc(_c("subarray_sum", _SUBSUM_IN, 3), _subsum_brute(_SUBSUM_IN, 3), hidden=True),
+            _tc("subarray_sum(rand_ints(60000, -3, 3, 11), 0)", _subsum_zero_pairs(_SUBSUM_BIG), hidden=True),
+        ],
+        "answer": r"""**Approach.** With prefix sums $P_0 = 0$, $P_j = \sum_{t<j} a_t$, the subarray $a[i..j-1]$ sums to $k$ iff $P_j - P_i = k$. Scan once, keeping a hash map from each prefix value to how many times it has occurred so far. At each $j$, add `count[P_j - k]`, then record $P_j$.
+
+**Complexity.** $O(n)$ time and $O(n)$ space.
+
+**Pitfalls.**
+- Seed the map with `{0: 1}` (the empty prefix). Without it you miss every subarray that starts at index 0.
+- Look up before inserting. If you insert first and $k = 0$, every position also counts the empty subarray.
+- A sliding window needs non-negative values: with negatives, growing the window can lower the sum.
+
+**Same pattern.** Longest subarray with sum $k$: store each prefix value's *first* index. Equal 0s and 1s (LC 525): map 0 to -1, then use the same trick. Sums divisible by $m$ (LC 974): count prefixes by $P \bmod m$; Python's `%` is already non-negative. Submatrix sums: fix a pair of rows and run this on column sums, $O(R^2 C)$.""",
+        "hints": ["Write the subarray sum as a difference of two prefix sums.",
+                  "Walk left to right with a dict counting the prefix sums seen so far; seed it with {0: 1}."],
+        "links": [{"label": "LeetCode 560", "url": "https://leetcode.com/problems/subarray-sum-equals-k/"}, _LINK_GRIND],
+    },
+    {
+        "id": "dsa-a-shortest-subarray-at-least-k",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Prefix sums & range queries",
+        "title": "Shortest subarray with sum at least k (monotonic deque on prefix sums)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "prompt": r"""Implement `shortest_subarray(nums: List[int], k: int) -> int`.
+
+Return the length of the shortest contiguous, non-empty subarray whose sum is **at least** `k`, or `-1` if no such subarray exists. Values can be negative.
+
+**Example**
+```
+shortest_subarray([4, -10, 3, 3], 5)  ->  2     # [3, 3]
+shortest_subarray([3, -2, 1], 3)      ->  1     # [3]
+shortest_subarray([1, -1, 1], 3)      ->  -1
+```
+
+**Constraints:** $1 \le n \le 10^5$, values in $[-10^5, 10^5]$, $1 \le k \le 10^9$. Target $O(n)$.""",
+        "starter": "def shortest_subarray(nums: List[int], k: int) -> int:\n    pass\n",
+        "setup": RAND_SETUP,
+        "solution": r'''def shortest_subarray(nums: List[int], k: int) -> int:
+    n = len(nums)
+    pre = [0] * (n + 1)
+    for i, x in enumerate(nums):
+        pre[i + 1] = pre[i] + x
+    best = n + 1
+    dq = deque()                     # candidate start indices, prefix sums strictly increasing
+    for j in range(n + 1):
+        while dq and pre[j] - pre[dq[0]] >= k:
+            best = min(best, j - dq.popleft())   # the front can never do better later
+        while dq and pre[dq[-1]] >= pre[j]:
+            dq.pop()                 # j is a later and lower start: it dominates
+        dq.append(j)
+    return best if best <= n else -1
+''',
+        "tests": [
+            _tc("shortest_subarray([4, -10, 3, 3], 5)", _shortest_brute([4, -10, 3, 3], 5)),
+            _tc("shortest_subarray([3, -2, 1], 3)", _shortest_brute([3, -2, 1], 3)),
+            _tc("shortest_subarray([1, -1, 1], 3)", _shortest_brute([1, -1, 1], 3)),
+            _tc("shortest_subarray([2, -1, 2], 3)", _shortest_brute([2, -1, 2], 3), hidden=True),
+            _tc("shortest_subarray([1], 1)", _shortest_brute([1], 1), hidden=True),
+            _tc("shortest_subarray([84, -37, 32, 40, 95], 167)", _shortest_brute([84, -37, 32, 40, 95], 167), hidden=True),
+            _te("[shortest_subarray(a, k) for a, k in " + repr(_SHORT_IN) + "]", repr([_shortest_brute(a, k) for a, k in _SHORT_IN]), hidden=True),
+            _tc(f"shortest_subarray(rand_ints{_SHORT_BIG_ARGS!r}, {_SHORT_BIG_K})", _SHORT_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** Build prefix sums $P_0..P_n$. We want the smallest $j - i$ with $i < j$ and $P_j - P_i \ge k$. Keep a deque of candidate start indices whose prefix sums are strictly increasing.
+- **Front pops:** while $P_j - P_{\text{front}} \ge k$, record $j - \text{front}$ and pop it. Any later $j' > j$ would give that start a longer subarray, so it is finished.
+- **Back pops:** while $P_{\text{back}} \ge P_j$, pop it. Index $j$ is a later start with a lower or equal prefix sum, so it beats the old one for every future end.
+
+**Complexity.** $O(n)$ time, since each index enters and leaves the deque once; $O(n)$ space.
+
+**Pitfalls.**
+- A two-pointer window needs non-negative values. With negatives, shrinking the window from the left can *raise* its sum. That is exactly why this problem is hard.
+- Include $P_0 = 0$, or you miss every subarray that starts at index 0.
+- An $O(n\log n)$ alternative: binary search over a monotonic stack of prefix minima for each $j$.
+
+**Pattern.** The same as the sliding-window-maximum deque, but run over prefix sums. Constrained subsequence sum (LC 1425) uses the same deque to run a DP.""",
+        "hints": ["Rewrite as: for each end j, the latest start i with P[i] <= P[j] - k.",
+                  "Keep start indices in a deque with increasing prefix sums: pop the front while it satisfies the condition (record the length), pop the back while it is not lower than P[j]."],
+        "links": [{"label": "LeetCode 862", "url": "https://leetcode.com/problems/shortest-subarray-with-sum-at-least-k/"}, _LINK_FREQ],
+    },
+    {
+        "id": "dsa-a-count-smaller-after-self",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Prefix sums & range queries",
+        "title": "Count of smaller numbers after self (Fenwick tree)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "prompt": r"""Implement `count_smaller(nums: List[int]) -> List[int]`.
+
+Return `counts` where `counts[i]` is the number of indices `j > i` with `nums[j] < nums[i]` (strictly smaller, to the right).
+
+**Example**
+```
+count_smaller([3, 1, 2, 1])  ->  [3, 0, 1, 0]
+count_smaller([2, 2])        ->  [0, 0]       # equal values are not smaller
+```
+
+**Constraints:** $1 \le n \le 10^5$, values in $[-10^4, 10^4]$. Target $O(n \log n)$; the quadratic double loop is too slow.""",
+        "starter": "def count_smaller(nums: List[int]) -> List[int]:\n    pass\n",
+        "setup": RAND_SETUP,
+        "solution": r'''def count_smaller(nums: List[int]) -> List[int]:
+    rank = {v: i + 1 for i, v in enumerate(sorted(set(nums)))}   # 1-based ranks
+    m = len(rank)
+    tree = [0] * (m + 1)                 # Fenwick tree over ranks: how many seen so far
+    out = [0] * len(nums)
+    for i in range(len(nums) - 1, -1, -1):
+        r = rank[nums[i]]
+        j, s = r - 1, 0                  # prefix query: seen values with rank < r
+        while j > 0:
+            s += tree[j]
+            j -= j & -j
+        out[i] = s
+        j = r                            # point update: one more value of rank r
+        while j <= m:
+            tree[j] += 1
+            j += j & -j
+    return out
+''',
+        "tests": [
+            _tc("count_smaller([3, 1, 2, 1])", _count_smaller_brute([3, 1, 2, 1])),
+            _tc("count_smaller([2, 2])", _count_smaller_brute([2, 2])),
+            _tc("count_smaller([5, 2, 6, 1])", _count_smaller_brute([5, 2, 6, 1]), hidden=True),
+            _tc("count_smaller([-1])", _count_smaller_brute([-1])),
+            _tc("count_smaller([3, 3, 3, 1, 1])", _count_smaller_brute([3, 3, 3, 1, 1]), hidden=True),
+            _tc("count_smaller([5, 4, 3, 2, 1])", _count_smaller_brute([5, 4, 3, 2, 1]), hidden=True),
+            _tc(_c("count_smaller", _CS_IN), _count_smaller_brute(_CS_IN), hidden=True),
+            _te("(lambda c: sum((i % 1000 + 1) * v for i, v in enumerate(c)))(count_smaller(rand_ints(50000, -10000, 10000, 17)))", repr(_CS_BIG_W), hidden=True),
+        ],
+        "answer": r"""**Approach (Fenwick tree / BIT).** Scan from right to left and keep a frequency table over value ranks for everything already seen (the elements to the right). For `nums[i]` with rank $r$, the answer is the prefix count over ranks $1..r-1$; then add 1 at rank $r$. A Fenwick tree does both operations in $O(\log m)$:
+- query: `while j: s += t[j]; j -= j & -j`;
+- update: `while j <= m: t[j] += 1; j += j & -j`.
+
+Coordinate-compress the values first (or offset them, since they are bounded).
+
+**Complexity.** $O(n \log n)$ time, $O(n)$ space.
+
+**Alternatives.**
+- Merge sort on (value, index) pairs. While merging, each left element gains the number of right-half elements already placed before it. Also $O(n\log n)$, and it also counts inversions and reverse pairs (LC 493).
+- A segment tree supports the same queries, plus range updates.
+- `bisect.insort` into a sorted list is $O(n^2)$ worst case, though fast in practice.
+
+**Pitfalls.** Querying rank $r$ instead of $r-1$ counts equal values as smaller. Scanning left to right counts smaller elements *before* $i$. Fenwick trees are 1-indexed, and index 0 loops forever.""",
+        "hints": ["Process from the right; you need 'how many seen values are below x' plus 'insert x', both fast.",
+                  "Compress values to ranks 1..m and keep counts in a Fenwick tree: prefix-sum query, point update."],
+        "links": [{"label": "LeetCode 315", "url": "https://leetcode.com/problems/count-of-smaller-numbers-after-self/"}, _LINK_FREQ],
+    },
+    # ============================== Stack ==============================
+    {
+        "id": "dsa-a-sum-subarray-minimums",
+        "timeout": 20,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Stack",
+        "title": "Sum of subarray minimums (monotonic stack contribution counting)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "prompt": r"""Implement `sum_subarray_mins(arr: List[int]) -> int`.
+
+Over all contiguous non-empty subarrays of `arr`, add up each subarray's minimum. Return the total modulo $10^9 + 7$.
+
+**Example**
+```
+sum_subarray_mins([2, 4, 1])  ->  11
+# subarrays [2] [4] [1] [2,4] [4,1] [2,4,1] have minima 2, 4, 1, 2, 1, 1
+```
+
+**Constraints:** $1 \le n \le 3\cdot 10^4$, $1 \le$ `arr[i]` $\le 3\cdot 10^4$; values may repeat. Target $O(n)$ (the $O(n^2)$ loop times out on the largest hidden test).""",
+        "starter": "def sum_subarray_mins(arr: List[int]) -> int:\n    pass\n",
+        "setup": RAND_SETUP,
+        "solution": r'''def sum_subarray_mins(arr: List[int]) -> int:
+    MOD = 10 ** 9 + 7
+    n = len(arr)
+    left, right, st = [0] * n, [0] * n, []
+    for i in range(n):              # left[i]: choices of start (previous strictly smaller bounds it)
+        while st and arr[st[-1]] >= arr[i]:
+            st.pop()
+        left[i] = i - st[-1] if st else i + 1
+        st.append(i)
+    st = []
+    for i in range(n - 1, -1, -1):  # right[i]: choices of end (next smaller-or-equal bounds it)
+        while st and arr[st[-1]] > arr[i]:
+            st.pop()
+        right[i] = st[-1] - i if st else n - i
+        st.append(i)
+    return sum(a * l * r for a, l, r in zip(arr, left, right)) % MOD
+''',
+        "tests": [
+            _tc("sum_subarray_mins([2, 4, 1])", _sum_mins_brute([2, 4, 1])),
+            _tc("sum_subarray_mins([3, 1, 2, 4])", _sum_mins_brute([3, 1, 2, 4])),
+            _tc("sum_subarray_mins([11, 81, 94, 43, 3])", _sum_mins_brute([11, 81, 94, 43, 3]), hidden=True),
+            _tc("sum_subarray_mins([2, 2, 2])", _sum_mins_brute([2, 2, 2]), hidden=True),
+            _tc("sum_subarray_mins([7])", _sum_mins_brute([7]), hidden=True),
+            _tc(_c("sum_subarray_mins", _SM_IN), _sum_mins_brute(_SM_IN), hidden=True),
+            _tc("sum_subarray_mins(rand_ints(30000, 1, 30000, 23))", _SM_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach (contribution technique).** Count, for each $i$, the subarrays in which `arr[i]` is the minimum. Their starts lie between the previous smaller element and $i$, and their ends between $i$ and the next smaller element. So the contribution is `arr[i] * left[i] * right[i]`, and two monotonic-stack passes give every `left` and `right` in $O(n)$.
+
+**Ties.** With equal values, a subarray has several positions holding its minimum, and it must be counted exactly once. Make one side strict and the other non-strict: here the left boundary is the previous *strictly* smaller element and the right boundary is the next *smaller-or-equal* one. Each subarray is then credited to the leftmost occurrence of its minimum.
+
+**Complexity.** $O(n)$ time and space.
+
+**Pitfalls.**
+- Strict on both sides double-counts `[2, 2, 2]`, giving 20 instead of 12. Non-strict on both sides under-counts.
+- Reduce modulo $10^9+7$ (in fixed-width languages, cast before multiplying).
+- The $O(n^2)$ running-minimum loop is the baseline to state first.
+
+**Same template.** Sum of subarray ranges (LC 2104) is the max contribution minus the min contribution. Largest rectangle in a histogram uses the same pair of nearest-smaller boundaries.""",
+        "hints": ["Instead of enumerating subarrays, ask: in how many subarrays is arr[i] the minimum?",
+                  "That count is (distance to previous smaller) * (distance to next smaller); make exactly one side non-strict so ties are counted once."],
+        "links": [{"label": "LeetCode 907", "url": "https://leetcode.com/problems/sum-of-subarray-minimums/"}, _LINK_FREQ],
+    },
+    {
+        "id": "dsa-a-basic-calculator",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Stack",
+        "title": "Expression calculator: + - * /, parentheses, unary minus",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": _SRC_GRIND,
+        "prompt": r"""Implement `calculate(s: str) -> int` without `eval`/`exec`.
+
+`s` is a valid arithmetic expression containing non-negative integer literals (no leading zeros), the binary operators `+ - * /`, parentheses and spaces. `-` may also be **unary**, but only at the very start of the expression or right after `(`. `*` and `/` bind tighter than `+` and `-`; operators of equal precedence group left to right. Division is integer division that **truncates toward zero** (`-7 / 2 = -3`). No division by zero occurs.
+
+**Example**
+```
+calculate("1 + 2 * 3")             ->  7
+calculate(" 7 / 2 - (3 - 10) ")    ->  10
+calculate("-(4 + 6) / 4")          ->  -2      # -10 / 4 = -2.5 truncates to -2
+```
+
+**Constraints:** length up to $2\cdot 10^5$, parenthesis nesting depth at most 100, every intermediate value below $10^{12}$ in magnitude. Target $O(n)$.""",
+        "starter": "def calculate(s: str) -> int:\n    pass\n",
+        "solution": r'''def calculate(s: str) -> int:
+    tokens, i, n = [], 0, len(s)
+    while i < n:                              # tokenize: ints and single-char symbols
+        ch = s[i]
+        if ch.isdigit():
+            j = i
+            while j < n and s[j].isdigit():
+                j += 1
+            tokens.append(int(s[i:j]))
+            i = j
+        else:
+            if ch != " ":
+                tokens.append(ch)
+            i += 1
+    pos = 0
+
+    def peek():
+        return tokens[pos] if pos < len(tokens) else None
+
+    def expr():                               # term (('+' | '-') term)*
+        nonlocal pos
+        val = term()
+        while peek() in ("+", "-"):
+            op = tokens[pos]
+            pos += 1
+            rhs = term()
+            val = val + rhs if op == "+" else val - rhs
+        return val
+
+    def term():                               # factor (('*' | '/') factor)*
+        nonlocal pos
+        val = factor()
+        while peek() in ("*", "/"):
+            op = tokens[pos]
+            pos += 1
+            rhs = factor()
+            if op == "*":
+                val *= rhs
+            else:                             # truncate toward zero (// floors)
+                q = abs(val) // abs(rhs)
+                val = q if (val >= 0) == (rhs > 0) else -q
+        return val
+
+    def factor():                             # number | '(' expr ')' | '-' factor
+        nonlocal pos
+        tok = tokens[pos]
+        pos += 1
+        if tok == "(":
+            val = expr()
+            pos += 1                          # skip ')'
+            return val
+        if tok == "-":
+            return -factor()
+        return tok
+
+    return expr()
+''',
+        "tests": [
+            _tc('calculate("1 + 2 * 3")', _calc_ref("1 + 2 * 3")),
+            _tc('calculate(" 7 / 2 - (3 - 10) ")', _calc_ref(" 7 / 2 - (3 - 10) ")),
+            _tc('calculate("-(4 + 6) / 4")', _calc_ref("-(4 + 6) / 4")),
+            _tc('calculate("(-9)/2")', _calc_ref("(-9)/2"), hidden=True),
+            _tc('calculate("2-3-4")', _calc_ref("2-3-4"), hidden=True),
+            _tc('calculate("100 / 7 / 2 * 3")', _calc_ref("100 / 7 / 2 * 3"), hidden=True),
+            _tc('calculate("((((7))))")', 7, hidden=True),
+            _te("[calculate(e) for e in " + repr(_CALC_RAND) + "]", repr([_calc_ref(e) for e in _CALC_RAND]), hidden=True),
+            _tc('calculate("+".join(["3*4/5"] * 20000))', 20000 * (12 // 5), hidden=True),
+        ],
+        "answer": r"""**Approach (recursive descent).** Tokenize, then use one function per precedence level:
+- `expr  := term (('+'|'-') term)*`
+- `term  := factor (('*'|'/') factor)*`
+- `factor := number | '(' expr ')' | '-' factor`
+
+Each level loops over its operators, which makes them left-associative. Parentheses recurse back into `expr`, so recursion depth tracks nesting depth, not length.
+
+**One-stack alternative (LC 227 style, no parentheses).** Keep the last operator. `+x` pushes `x`, `-x` pushes `-x`, and `*` or `/` pops, combines and pushes. The answer is the stack's sum. Add parentheses by pushing the stack and the pending sign at `(` and folding at `)`. Shunting-yard (operator and operand stacks) is the general form.
+
+**Complexity.** $O(n)$ time; $O(n)$ space for tokens, $O(\text{depth})$ recursion.
+
+**Pitfalls.**
+- Python `//` floors: `-9 // 2 = -5`, but truncation gives `-4`. Use `int(a / b)` only when floats are exact, or sign-correct `abs(a) // abs(b)`.
+- Evaluating strictly left to right ignores precedence (`1+2*3` would give 9).
+- Right-associating `-` turns `2-3-4` into 3.
+- Multi-digit numbers must be read whole.
+- Unary minus: `-(...)` at the start or after `(`.""",
+        "hints": ["Give each precedence level its own function: expressions are sums of terms, terms are products of factors.",
+                  "A factor is a number, a parenthesised expression (recurse), or a unary minus applied to a factor. Remember // floors in Python."],
+        "links": [{"label": "LeetCode 224", "url": "https://leetcode.com/problems/basic-calculator/"},
+                  {"label": "LeetCode 227", "url": "https://leetcode.com/problems/basic-calculator-ii/"}, _LINK_GRIND],
+    },
+    # ============================== Sliding window ==============================
+    {
+        "id": "dsa-a-char-replacement",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Sliding window",
+        "title": "Longest repeating character replacement",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_NEETCODE,
+        "setup": STR_SETUP,
+        "prompt": r"""Implement `character_replacement(s: str, k: int) -> int`.
+
+`s` consists of uppercase letters. You may overwrite at most `k` characters with any letters. Return the length of the longest substring that can be made to consist of a single repeated letter.
+
+**Example**
+```
+character_replacement("BAAAB", 2)     ->  5      # repaint both B's
+character_replacement("AABCABBB", 2)  ->  6      # "BCABBB" -> "BBBBBB"
+```
+
+**Constraints:** $1 \le |s| \le 10^5$, $0 \le k \le |s|$. Target $O(n)$.""",
+        "starter": "def character_replacement(s: str, k: int) -> int:\n    pass\n",
+        "solution": r'''def character_replacement(s: str, k: int) -> int:
+    count = [0] * 26
+    left = maxf = 0                  # maxf: highest single-letter count seen in any window so far
+    for right, ch in enumerate(s):
+        c = ord(ch) - 65
+        count[c] += 1
+        maxf = max(maxf, count[c])
+        if right - left + 1 - maxf > k:    # too many letters to repaint: slide, never shrink
+            count[ord(s[left]) - 65] -= 1
+            left += 1
+    return len(s) - left
+''',
+        "tests": [
+            _tc('character_replacement("BAAAB", 2)', _char_rep_brute("BAAAB", 2)),
+            _tc('character_replacement("AABCABBB", 2)', _char_rep_brute("AABCABBB", 2)),
+            _tc('character_replacement("ABAB", 2)', _char_rep_brute("ABAB", 2), hidden=True),
+            _tc('character_replacement("AABABBA", 1)', _char_rep_brute("AABABBA", 1), hidden=True),
+            _tc('character_replacement("ABCDE", 0)', _char_rep_brute("ABCDE", 0), hidden=True),
+            _tc('character_replacement("AAAA", 2)', _char_rep_brute("AAAA", 2), hidden=True),
+            _tc('character_replacement("ABBBCCCCDA", 3)', _char_rep_brute("ABBBCCCCDA", 3), hidden=True),
+            _te("[character_replacement(s, k) for s, k in " + repr(_CHR_IN) + "]", repr([_char_rep_brute(s, k) for s, k in _CHR_IN]), hidden=True),
+            _tc('character_replacement(rand_str(100000, "ABCD", 29), 30)', _CHR_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** A window is fixable iff `length - (count of its most common letter) <= k`. Slide a window with letter counts, extending `right` each step. When the window becomes unfixable, move `left` forward by **one** step. The window never shrinks, so its size only grows when a strictly better answer appears, and the answer is the final window size.
+
+**The `maxf` trick.** `maxf` is the largest single-letter count ever seen, and it is not decreased when `left` moves. A stale, too-large `maxf` can keep an invalid window alive, but only at a size already achieved. The window grows only when some letter's count beats `maxf`, which is exactly when a longer valid window exists. Recomputing `max(count)` each step is also fine: $O(26n)$.
+
+**Complexity.** $O(n)$ time, $O(1)$ space (26 counters).
+
+**Pitfalls.**
+- Shrinking with `while` and recomputing the max is correct but easy to get subtly wrong.
+- Off by one in the test: valid means `len - maxf <= k`.
+- Per-letter two pointers (for each letter, the longest window with at most $k$ other letters) is a clean $O(26n)$ alternative. Use it when the alphabet is small.
+
+**Family.** Max consecutive ones III (LC 1004) is the same window with a single target symbol.""",
+        "hints": ["A window can be made uniform iff its length minus the count of its most frequent letter is at most k.",
+                  "Grow right every step; when the window breaks that rule, move left by one. You never need to shrink below the best size found."],
+        "links": [{"label": "LeetCode 424", "url": "https://leetcode.com/problems/longest-repeating-character-replacement/"}, _LINK_NEETCODE],
+    },
+    {
+        "id": "dsa-a-k-distinct-subarrays",
+        "timeout": 15,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Sliding window",
+        "title": "Subarrays with exactly k distinct values (at most k minus at most k-1)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "setup": RAND_SETUP,
+        "prompt": r"""Implement `subarrays_with_k_distinct(nums: List[int], k: int) -> int`.
+
+Count the contiguous subarrays of `nums` that contain **exactly** `k` distinct values.
+
+**Example**
+```
+subarrays_with_k_distinct([1, 2, 1, 3], 2)  ->  4
+# [1,2] [2,1] [1,3] [1,2,1]
+```
+
+**Constraints:** $1 \le n \le 1.5\cdot 10^5$, $1 \le$ `nums[i]`, $k \le n$. Target $O(n)$; a hidden test has windows thousands of elements long, so extending from every start is too slow.""",
+        "starter": "def subarrays_with_k_distinct(nums: List[int], k: int) -> int:\n    pass\n",
+        "solution": r'''def subarrays_with_k_distinct(nums: List[int], k: int) -> int:
+    def at_most(m):                  # number of subarrays with <= m distinct values
+        cnt = defaultdict(int)
+        left = distinct = total = 0
+        for right, x in enumerate(nums):
+            if cnt[x] == 0:
+                distinct += 1
+            cnt[x] += 1
+            while distinct > m:
+                y = nums[left]
+                cnt[y] -= 1
+                if cnt[y] == 0:
+                    distinct -= 1
+                left += 1
+            total += right - left + 1    # every start in [left, right] works for this end
+        return total
+
+    return at_most(k) - at_most(k - 1)
+''',
+        "tests": [
+            _tc("subarrays_with_k_distinct([1, 2, 1, 3], 2)", _k_distinct_brute([1, 2, 1, 3], 2)),
+            _tc("subarrays_with_k_distinct([1, 2, 1, 2, 3], 2)", _k_distinct_brute([1, 2, 1, 2, 3], 2)),
+            _tc("subarrays_with_k_distinct([1, 2, 1, 3, 4], 3)", _k_distinct_brute([1, 2, 1, 3, 4], 3), hidden=True),
+            _tc("subarrays_with_k_distinct([1, 1, 1], 1)", _k_distinct_brute([1, 1, 1], 1), hidden=True),
+            _tc("subarrays_with_k_distinct([1, 2], 3)", _k_distinct_brute([1, 2], 3), hidden=True),
+            _te("[subarrays_with_k_distinct(a, k) for a, k in " + repr(_KD_IN) + "]", repr([_k_distinct_brute(a, k) for a, k in _KD_IN]), hidden=True),
+            _tc("subarrays_with_k_distinct([6 if x == 1 else x % 5 + 1 for x in rand_ints(150000, 1, 3000, 31)], 5)", _KD_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** "Exactly $k$" is not monotone in the window: if you shrink a window with $k$ distinct values, it may still have $k$, or drop to $k-1$. "At most $m$" is monotone, so a standard two-pointer window counts it. For each `right`, take the smallest valid `left` and add `right - left + 1` subarrays ending at `right`. Then
+$$\#\{=k\} = \#\{\le k\} - \#\{\le k-1\}.$$
+
+**Complexity.** $O(n)$ time (two linear passes), $O(k)$ space for the counts.
+
+**One-pass variant.** Keep two left pointers: the leftmost start that still has $k$ distinct values, and the leftmost start that has fewer. Add their difference at each step.
+
+**Pitfalls.**
+- Adding 1 per valid window instead of `right - left + 1` counts windows, not subarrays.
+- Trying to count "exactly $k$" directly with one window misses subarrays whose start is inside a run of duplicates.
+- $k-1 = 0$ must give 0 (the empty window).
+
+**Where else.** Count subarrays with exactly $k$ odd numbers (LC 1248). Binary subarrays with sum $S$ (LC 930). Anywhere "exactly" breaks monotonicity but "at most" does not.""",
+        "hints": ["Counting 'at most m distinct' is easy with a window: each right end contributes right - left + 1.",
+                  "exactly(k) = atMost(k) - atMost(k - 1)."],
+        "links": [{"label": "LeetCode 992", "url": "https://leetcode.com/problems/subarrays-with-k-different-integers/"}, _LINK_FREQ],
+    },
+    # ============================== Binary search ==============================
+    {
+        "id": "dsa-a-search-range",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Binary search",
+        "title": "First and last position of a value (lower and upper bound)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_FREQ,
+        "setup": SEARCH_RANGE_SETUP,
+        "prompt": r"""Implement `search_range(nums, target: int) -> List[int]`.
+
+`nums` is sorted in non-decreasing order and may contain duplicates. Return `[first, last]`, the indices of the first and last occurrence of `target`, or `[-1, -1]` if it does not occur. Read only $O(\log n)$ elements.
+
+`nums` supports `len(nums)` and `nums[i]` only. Some hidden tests pass a read-counting sequence of $2\cdot 10^5$ elements and fail if you read more than about $4\log_2 n$ of them, so a linear scan, `in`, slicing or iteration will fail.
+
+**Example**
+```
+search_range([1, 3, 3, 3, 6, 9], 3)  ->  [1, 3]
+search_range([1, 3, 3, 3, 6, 9], 4)  ->  [-1, -1]
+search_range([], 0)                  ->  [-1, -1]
+```
+
+**Constraints:** $0 \le n \le 2\cdot 10^5$, integer values.""",
+        "starter": "def search_range(nums, target: int) -> List[int]:\n    pass\n",
+        "solution": r'''def search_range(nums, target: int) -> List[int]:
+    def lower_bound(x):                   # first index i with nums[i] >= x (len(nums) if none)
+        lo, hi = 0, len(nums)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if nums[mid] < x:
+                lo = mid + 1
+            else:
+                hi = mid
+        return lo
+
+    first = lower_bound(target)
+    if first == len(nums) or nums[first] != target:
+        return [-1, -1]
+    return [first, lower_bound(target + 1) - 1]
+''',
+        "tests": [
+            _tc("search_range([1, 3, 3, 3, 6, 9], 3)", _range_brute([1, 3, 3, 3, 6, 9], 3)),
+            _tc("search_range([1, 3, 3, 3, 6, 9], 4)", _range_brute([1, 3, 3, 3, 6, 9], 4)),
+            _te("[search_range(a, t) for a, t in [([5, 7, 7, 8, 8, 10], 10), ([2, 2, 2, 2], 2), ([1], 1), ([1], 0)]]",
+                repr([_range_brute(a, t) for a, t in [([5, 7, 7, 8, 8, 10], 10), ([2, 2, 2, 2], 2), ([1], 1), ([1], 0)]]), hidden=True),
+            _tc("search_range([], 0)", [-1, -1]),
+            _te("[search_range(" + repr(_SR_SMALL) + ", t) for t in range(-1, 12)]", repr([_range_brute(_SR_SMALL, t) for t in range(-1, 12)]), hidden=True),
+        ] + [
+            _tc(f"probe({n}, {mv}, {t}, {sd})", [exp, True], hidden=True) for n, mv, t, sd, exp in _SR_PROBES
+        ],
+        "answer": r"""**Approach.** Both ends are lower bounds. `first = lower_bound(target)` is the first index with `nums[i] >= target`. `last = lower_bound(target + 1) - 1`, or use an upper bound (the first index with `nums[i] > target`) minus one. Check `first < n and nums[first] == target` before trusting either.
+
+**Invariant (half-open).** `lo` starts at 0 and `hi` at `n`, and the answer always lies in `[lo, hi]`. If `nums[mid] < x`, then `lo = mid + 1`, else `hi = mid`. The loop stops when `lo == hi`. There are no `±1` fixes afterwards and no infinite loops, since `mid < hi` always holds.
+
+**Complexity.** $O(\log n)$ time, about $2\log_2 n$ element reads; $O(1)$ space.
+
+**Pitfalls.**
+- Finding any match and then walking outward is $O(n)$ on `[2, 2, ..., 2]`.
+- With `lo <= hi` / `hi = mid - 1` style code, mixing in `hi = mid` loops forever.
+- `target + 1` assumes integers; for floats, write the upper bound with `<=`.
+- In Python, `bisect_left` and `bisect_right` are exactly these two bounds.
+
+**Generalizes.** Every "first index where a monotone predicate turns true" search (Koko, ship capacity, first bad version) is this loop with `nums[mid] < x` replaced by `not pred(mid)`.""",
+        "hints": ["Write one function: the first index whose value is >= x.",
+                  "first = lower_bound(target); last = lower_bound(target + 1) - 1; check that nums[first] == target."],
+        "links": [{"label": "LeetCode 34", "url": "https://leetcode.com/problems/find-first-and-last-position-of-element-in-sorted-array/"}, _LINK_FREQ],
+    },
+    # ============================== Linked list ==============================
+    {
+        "id": "dsa-a-copy-random-list",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Linked list",
+        "title": "Copy a linked list with random pointers",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_NEETCODE,
+        "setup": RANDOM_LIST_SETUP,
+        "prompt": r"""Implement `copy_random_list(head: Optional[Node]) -> Optional[Node]`.
+
+Each `Node` has `val`, `next` and `random`; `random` may point to any node of the list or be `None`. The class is predefined:
+```
+class Node:
+    def __init__(self, val=0, next=None, random=None): ...
+```
+Return a **deep copy**: brand-new nodes whose `next` and `random` links mirror the original, with no pointer into the original list. Leave the original list unchanged when you return (temporary changes are fine). Values may repeat, so nodes must be matched by identity, not value.
+
+Tests describe a list as `[[val, random_index], ...]` (index of the node `random` points to, or `None`).
+
+**Example**
+```
+copy_case([[4, 2], [9, None], [4, 0]])  ->  [[4, 2], [9, None], [4, 0]]   # same shape, new nodes
+```
+
+**Constraints:** $0 \le n \le 1000$, values in $[-10^4, 10^4]$. Target $O(n)$ time; $O(1)$ extra space is possible.""",
+        "starter": "def copy_random_list(head):\n    pass\n",
+        "solution": r'''def copy_random_list(head):
+    if head is None:
+        return None
+    cur = head                         # 1) weave copies in: A -> A' -> B -> B' -> ...
+    while cur:
+        cur.next = Node(cur.val, cur.next)
+        cur = cur.next.next
+    cur = head                         # 2) A'.random = A.random's copy, which sits right after it
+    while cur:
+        if cur.random is not None:
+            cur.next.random = cur.random.next
+        cur = cur.next.next
+    new_head, cur = head.next, head    # 3) unweave, restoring the original next pointers
+    while cur:
+        copy = cur.next
+        cur.next = copy.next
+        copy.next = copy.next.next if copy.next else None
+        cur = cur.next
+    return new_head
+''',
+        "tests": [
+            _tc("copy_case([[4, 2], [9, None], [4, 0]])", [[4, 2], [9, None], [4, 0]]),
+            _tc("copy_case([[1, 1], [2, 1]])", [[1, 1], [2, 1]]),
+            _tc("copy_case([[7, None], [13, 0], [11, 4], [10, 2], [1, 0]])", [[7, None], [13, 0], [11, 4], [10, 2], [1, 0]], hidden=True),
+            _tc("copy_case([])", [], hidden=True),
+            _tc("copy_case([[3, None], [3, 0], [3, None], [3, 1]])", [[3, None], [3, 0], [3, None], [3, 1]], hidden=True),
+            _tc("copy_case([[5, 0]])", [[5, 0]], hidden=True),
+            _tc(_c("copy_case", _CPY_RAND), _CPY_RAND, hidden=True),
+        ],
+        "answer": r"""**Approach 1 (hash map).** In the first pass, map every original node to a fresh copy. In the second pass, set `copy[x].next = copy[x.next]` and `copy[x].random = copy[x.random]`, with `None` mapping to `None`. $O(n)$ time, $O(n)$ extra space.
+
+**Approach 2 (interleave, $O(1)$ extra).**
+1. Insert each copy right after its original: `A -> A' -> B -> B'`.
+2. Now `A.random.next` *is* the copy of `A.random`, so set `A'.random = A.random.next`.
+3. Unweave the two lists, restoring every original `next`.
+
+**Complexity.** $O(n)$ time; $O(n)$ or $O(1)$ extra space.
+
+**Pitfalls.**
+- Pointing `copy.random` at the *original* target makes a shallow copy.
+- Keying the map by value breaks when values repeat. Key by node (identity).
+- In the interleave method, wiring `random` during step 1 is too early, since later copies do not exist yet.
+- Forgetting to restore the original list.
+- A recursive DFS clone with memo also works, but recursion depth equals $n$.
+
+**Same idea.** Clone graph is approach 1 on a general graph. The map from old to new nodes is the whole trick.""",
+        "hints": ["You need a way to go from an original node to its copy in O(1).",
+                  "Either a dict old -> new, or splice each copy right after its original so that original.random.next is the copy of the random target."],
+        "links": [{"label": "LeetCode 138", "url": "https://leetcode.com/problems/copy-list-with-random-pointer/"}, _LINK_NEETCODE],
+    },
+    # ============================== Design (new concept; dsa-a-lru-cache relabelled here) ==============================
+    {
+        "id": "dsa-a-lfu-cache",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Design",
+        "title": "LFU cache (simulate operations)",
+        "difficulty": "hard",
+        "priority": 3,
+        "source": _SRC_FREQ,
+        "setup": LFU_SETUP,
+        "prompt": r"""Simulate a least-**frequently**-used cache with $O(1)$ average `get` and `put`.
+
+Implement `run_ops(ops: List[str], args: List[list]) -> list`, returning one output per operation:
+- `"LFUCache"`, `[capacity]`: create an empty cache → `None`
+- `"get"`, `[key]`: the value if present, else `-1`. A successful get is one **use** of the key.
+- `"put"`, `[key, value]`: if the key exists, overwrite its value (this is a use). Otherwise, if the cache already holds `capacity` keys, first evict the key with the **fewest uses**; ties go to the key whose last use is **oldest**. Then insert the new key with a use count of 1. → `None`
+
+**Example**
+```
+ops  = ["LFUCache", "put", "put", "get", "get", "put", "get", "get", "put", "get", "get", "get"]
+args = [[2], [5, 50], [6, 60], [5], [5], [7, 70], [6], [7], [8, 80], [7], [5], [8]]
+run_ops(ops, args)
+  ->  [None, None, None, 50, 50, None, -1, 70, None, -1, 50, 80]
+# put 7 evicts key 6 (1 use; key 5 has 3); put 8 then evicts key 7 (2 uses vs key 5's 3)
+```
+
+**Constraints:** $1 \le$ capacity $\le 10^4$, keys and values in $[0, 10^5]$, up to $2\cdot 10^5$ operations (a hidden test runs that many with capacity 5000, so scanning the cache to find the victim is too slow).""",
+        "starter": "def run_ops(ops: List[str], args: List[list]) -> list:\n    pass\n",
+        "solution": r'''def run_ops(ops: List[str], args: List[list]) -> list:
+    out = []
+    for op, a in zip(ops, args):
+        if op == "LFUCache":
+            cap = a[0]
+            val, uses = {}, {}                 # key -> value, key -> use count
+            buckets = defaultdict(dict)        # count -> keys in last-use order (dicts keep insertion order)
+            min_uses = 0
+            out.append(None)
+            continue
+        key = a[0]
+        if key in val:                         # a use: move key from bucket f to bucket f + 1
+            f = uses[key]
+            del buckets[f][key]
+            if not buckets[f]:
+                del buckets[f]
+                if min_uses == f:
+                    min_uses = f + 1
+            uses[key] = f + 1
+            buckets[f + 1][key] = None
+        if op == "get":
+            out.append(val.get(key, -1))
+            continue
+        if key in val:
+            val[key] = a[1]
+        else:
+            if len(val) == cap:                # evict the oldest key in the least-used bucket
+                victim = next(iter(buckets[min_uses]))
+                del buckets[min_uses][victim]
+                if not buckets[min_uses]:
+                    del buckets[min_uses]
+                del val[victim], uses[victim]
+            val[key], uses[key] = a[1], 1
+            buckets[1][key] = None
+            min_uses = 1
+        out.append(None)
+    return out
+''',
+        "tests": [
+            _tc(_ops_call(["LFUCache", "put", "put", "get", "get", "put", "get", "get", "put", "get", "get", "get"], [[2], [5, 50], [6, 60], [5], [5], [7, 70], [6], [7], [8, 80], [7], [5], [8]]), _lfu_ref(["LFUCache", "put", "put", "get", "get", "put", "get", "get", "put", "get", "get", "get"], [[2], [5, 50], [6, 60], [5], [5], [7, 70], [6], [7], [8, 80], [7], [5], [8]])),
+            _tc(_ops_call(["LFUCache", "put", "put", "put", "get", "put", "get", "get"],
+                          [[2], [1, 10], [1, 11], [2, 20], [2], [3, 30], [1], [2]]),
+                _lfu_ref(["LFUCache", "put", "put", "put", "get", "put", "get", "get"],
+                         [[2], [1, 10], [1, 11], [2, 20], [2], [3, 30], [1], [2]])),
+            _tc(_ops_call(["LFUCache", "put", "put", "get", "put", "get", "get", "put", "get", "get", "get"],
+                          [[2], [1, 1], [2, 2], [1], [3, 3], [2], [3], [4, 4], [1], [3], [4]]),
+                _lfu_ref(["LFUCache", "put", "put", "get", "put", "get", "get", "put", "get", "get", "get"],
+                         [[2], [1, 1], [2, 2], [1], [3, 3], [2], [3], [4, 4], [1], [3], [4]]), hidden=True),
+            _tc(_ops_call(["LFUCache", "put", "get", "put", "get", "get"], [[1], [2, 1], [2], [3, 2], [2], [3]]),
+                _lfu_ref(["LFUCache", "put", "get", "put", "get", "get"], [[1], [2, 1], [2], [3, 2], [2], [3]]), hidden=True),
+            _tc(_ops_call(*_LFU1[:2]), _LFU1[2], hidden=True),
+            _tc(_ops_call(*_LFU2[:2]), _LFU2[2], hidden=True),
+            _tc(f"lfu_stress{_LFU_BIG_ARGS!r}", _LFU_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** Three maps and one integer:
+- `key -> value` and `key -> use count`;
+- `count -> ordered set of keys` with that count, in last-use order. Use a doubly linked list per count, or an insertion-ordered dict or `OrderedDict` in Python;
+- `min_uses`, the smallest count that has a non-empty bucket.
+
+A **use** moves a key from bucket $f$ to the back of bucket $f+1$. If bucket $f$ empties and $f$ was `min_uses`, then `min_uses = f + 1`. To evict, pop the *front* (oldest) of bucket `min_uses`. Inserting a new key sets `min_uses = 1`. That reset is always correct, because the new key has count 1.
+
+**Why `min_uses` never needs a search.** It changes in only two ways. A use can raise it by exactly 1, and only when its bucket empties. An insert resets it to 1. Both are $O(1)$.
+
+**Complexity.** $O(1)$ average per operation; $O(\text{capacity})$ space.
+
+**Pitfalls.**
+- Overwriting an existing key with `put` is a use and must not evict.
+- Ties go to the least *recently* used key, so each bucket must keep order. `set.pop()` is wrong.
+- Evict before inserting the new key; otherwise the new key, at count 1, may be the victim.
+- A heap keyed by (count, time) with lazy deletion is $O(\log n)$. It is a fine baseline to mention, but not the $O(1)$ design.
+- Compare with LRU (`dsa-a-lru-cache`): LFU is LRU applied *inside* each frequency bucket.""",
+        "hints": ["Group keys by use count; inside a group, keep them in last-use order.",
+                  "Track the minimum non-empty count: a use can only raise it by one (when its bucket empties), and an insert resets it to 1."],
+        "links": [{"label": "LeetCode 460", "url": "https://leetcode.com/problems/lfu-cache/"}, _LINK_FREQ],
+    },
+    {
+        "id": "dsa-a-randomized-set",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Design",
+        "title": "Insert, delete, getRandom in O(1)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_GRIND,
+        "setup": RS_SETUP,
+        "prompt": r"""Implement the class `RandomizedSet` with $O(1)$ average-time methods:
+- `insert(val) -> bool`: add `val` if absent; return whether it was added.
+- `remove(val) -> bool`: delete `val` if present; return whether it was there.
+- `getRandom() -> int`: return a current element, each with **equal** probability. It is only called on a non-empty set. Use the `random` module.
+
+Tests drive the class through `rs_run(ops, args)`, which replaces each `getRandom` output by `True` if the value was in the set at that moment. Other tests check uniformity over 30,000 draws and run $6\cdot 10^5$ random operations with about $10^5$ live elements (an $O(n)$ `remove` is too slow).
+
+**Example**
+```
+ops  = ["RandomizedSet", "insert", "insert", "remove", "insert", "getRandom", "remove", "getRandom"]
+args = [[], [7], [7], [3], [4], [], [7], []]
+rs_run(ops, args)  ->  [None, True, False, False, True, True, True, True]
+```
+
+**Constraints:** values are integers in $[-2^{31}, 2^{31}-1]$.""",
+        "starter": "class RandomizedSet:\n    def __init__(self):\n        pass\n\n    def insert(self, val: int) -> bool:\n        pass\n\n    def remove(self, val: int) -> bool:\n        pass\n\n    def getRandom(self) -> int:\n        pass\n",
+        "solution": r'''class RandomizedSet:
+    def __init__(self):
+        self.vals = []                 # the elements, in arbitrary order
+        self.pos = {}                  # value -> its index in self.vals
+
+    def insert(self, val: int) -> bool:
+        if val in self.pos:
+            return False
+        self.pos[val] = len(self.vals)
+        self.vals.append(val)
+        return True
+
+    def remove(self, val: int) -> bool:
+        i = self.pos.pop(val, None)
+        if i is None:
+            return False
+        last = self.vals.pop()
+        if i < len(self.vals):         # val was not last: move the last element into its slot
+            self.vals[i] = last
+            self.pos[last] = i
+        return True
+
+    def getRandom(self) -> int:
+        return random.choice(self.vals)
+''',
+        "tests": [
+            _tc('rs_run(["RandomizedSet", "insert", "insert", "remove", "insert", "getRandom", "remove", "getRandom"], [[], [7], [7], [3], [4], [], [7], []])',
+                _rs_ref(["RandomizedSet", "insert", "insert", "remove", "insert", "getRandom", "remove", "getRandom"], [[], [7], [7], [3], [4], [], [7], []])),
+            _tc('rs_run(["RandomizedSet", "insert", "insert", "remove", "remove", "insert", "getRandom"], [[], [5], [5], [5], [5], [-3], []])',
+                _rs_ref(["RandomizedSet", "insert", "insert", "remove", "remove", "insert", "getRandom"], [[], [5], [5], [5], [5], [-3], []])),
+            _tc("rs_uniform(30000)", True, hidden=True),
+            _tc(_c("rs_run", *_RS_SMALL), _RS_SMALL_EXP, hidden=True),
+            _tc(f"rs_stress{_RS_BIG_ARGS!r}", _RS_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Approach.** Keep an array of the elements plus a hash map `value -> index in the array`.
+- `insert`: append the value and record its index.
+- `getRandom`: `random.choice(array)`, which is uniform and $O(1)$ because the array is dense.
+- `remove`: removing from the middle of an array is $O(n)$, so **move the last element into the hole**, update that element's index in the map, then pop the end.
+
+**Complexity.** $O(1)$ average per operation; $O(n)$ space.
+
+**Pitfalls.**
+- Forgetting to update the moved element's index. The next removal of it then deletes the wrong slot.
+- Removing the last element itself: do not write it back into the slot you just freed.
+- `list.remove(val)` is $O(n)$.
+- `random.choice(list(a_set))` is $O(n)$ per call.
+- Marking deleted slots and re-sampling until a live one is hit degrades as deletions pile up.
+
+**Follow-up.** With duplicates allowed (LC 381), map each value to a *set* of indices. Weighted sampling uses prefix sums plus binary search, or the alias method for $O(1)$ draws.""",
+        "hints": ["Uniform O(1) sampling needs a dense array; O(1) membership needs a hash map.",
+                  "To delete from the middle of the array, overwrite the slot with the last element and pop the end; fix that element's index in the map."],
+        "links": [{"label": "LeetCode 380", "url": "https://leetcode.com/problems/insert-delete-getrandom-o1/"}, _LINK_GRIND],
+    },
+    # ============================== Trees ==============================
+    {
+        "id": "dsa-a-build-tree-pre-in",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Trees",
+        "title": "Build a binary tree from preorder and inorder traversals",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_NEETCODE,
+        "setup": BUILD_TREE_SETUP,
+        "prompt": r"""Implement `build_from_traversals(preorder: List[int], inorder: List[int]) -> Optional[TreeNode]`.
+
+The two lists are the preorder and inorder traversals of a binary tree with **distinct** values. Rebuild the tree and return its root (`TreeNode(val, left, right)` is predefined). Tests compare the result in LeetCode level-order form.
+
+**Example**
+```
+preorder = [1, 2, 4, 5, 3]
+inorder  = [4, 2, 5, 1, 3]
+->  [1, 2, 3, 4, 5]          # 1 has children 2 and 3; 2 has children 4 and 5
+```
+
+**Constraints:** $0 \le n \le 3000$, tree height at most 600, values distinct in $[-3000, 3000]$. Target $O(n)$.""",
+        "starter": "def build_from_traversals(preorder, inorder):\n    pass\n",
+        "solution": r'''def build_from_traversals(preorder, inorder):
+    where = {v: i for i, v in enumerate(inorder)}   # value -> inorder index
+    nxt = iter(preorder)                            # preorder yields roots in recursion order
+
+    def build(lo, hi):                 # build the subtree whose inorder slice is inorder[lo:hi]
+        if lo >= hi:
+            return None
+        v = next(nxt)
+        m = where[v]
+        node = TreeNode(v)
+        node.left = build(lo, m)       # left subtree first: preorder lists it before the right
+        node.right = build(m + 1, hi)
+        return node
+
+    return build(0, len(inorder))
+''',
+        "tests": [
+            _tc("bt_case([1, 2, 4, 5, 3], [4, 2, 5, 1, 3])", [1, 2, 3, 4, 5]),
+            _tc("bt_case([3, 9, 20, 15, 7], [9, 3, 15, 20, 7])", [3, 9, 20, None, None, 15, 7], hidden=True),
+            _tc("bt_case([-1], [-1])", [-1]),
+            _tc("bt_case([], [])", [], hidden=True),
+            _tc("bt_case([1, 2, 3], [3, 2, 1])", [1, 2, None, 3], hidden=True),
+            _tc(_c("bt_case", _BT_RAND[1], _BT_RAND[2]), _BT_RAND[0], hidden=True),
+            _tc(_c("bt_case", _BT_SKEW[1], _BT_SKEW[2]), _BT_SKEW[0], hidden=True),
+            _tc(_c("bt_case", _BT_LSKEW[1], _BT_LSKEW[2]), _BT_LSKEW[0], hidden=True),
+        ],
+        "answer": r"""**Approach.** `preorder[0]` is the root. Its position `m` in `inorder` splits the inorder list into the left subtree (everything before `m`) and the right subtree (everything after). Recurse on those inorder ranges, consuming `preorder` left to right with a shared pointer. That works because preorder lists the root, then the whole left subtree, then the whole right subtree. A dict `value -> inorder index` makes each split $O(1)$.
+
+**Complexity.** $O(n)$ time and space; recursion depth equals tree height.
+
+**Pitfalls.**
+- `inorder.index(v)` inside the recursion and list slicing each cost $O(n)$, so a skewed tree becomes $O(n^2)$.
+- With a shared preorder pointer, build the **left** child before the right.
+- Values must be distinct, otherwise the split is ambiguous.
+- Preorder plus postorder does *not* determine a general binary tree (one child: left or right?), only a full one.
+
+**Iterative $O(n)$ variant.** Keep a stack of nodes and walk preorder. Attach each new value as the left child of the top until the top equals `inorder[j]`. Then pop while they match, advancing `j`, and attach the next value as a right child.""",
+        "hints": ["The first preorder value is the root; where it sits in inorder tells you the sizes of the two subtrees.",
+                  "Precompute value -> inorder index and recurse on inorder ranges, taking roots from preorder in order (left subtree first)."],
+        "links": [{"label": "LeetCode 105", "url": "https://leetcode.com/problems/construct-binary-tree-from-preorder-and-inorder-traversal/"}, _LINK_NEETCODE],
+    },
+    # ============================== Two pointers ==============================
+    {
+        "id": "dsa-a-next-permutation",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Two pointers",
+        "title": "Next permutation in place",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_GRIND,
+        "setup": NEXT_PERM_SETUP,
+        "prompt": r"""Implement `next_permutation(nums: List[int]) -> None`, rearranging `nums` **in place** into the next permutation in lexicographic order. If `nums` is the last permutation (non-increasing), rearrange it into the first (sorted ascending). Values may repeat; permutations are compared as sequences, so equal arrangements are not distinct. Use $O(1)$ extra space.
+
+**Example**
+```
+[1, 3, 2]    -> [2, 1, 3]
+[4, 3, 2, 1] -> [1, 2, 3, 4]     # last permutation wraps to the first
+[2, 2, 7]    -> [2, 7, 2]
+```
+
+**Constraints:** $1 \le n \le 100$, values in $[0, 100]$.""",
+        "starter": "def next_permutation(nums: List[int]) -> None:\n    pass\n",
+        "solution": r'''def next_permutation(nums: List[int]) -> None:
+    n = len(nums)
+    i = n - 2
+    while i >= 0 and nums[i] >= nums[i + 1]:   # longest non-increasing suffix starts at i + 1
+        i -= 1
+    if i >= 0:                                  # pivot nums[i]: swap with the rightmost larger value
+        j = n - 1
+        while nums[j] <= nums[i]:
+            j -= 1
+        nums[i], nums[j] = nums[j], nums[i]
+    lo, hi = i + 1, n - 1                       # suffix is still non-increasing: reverse it
+    while lo < hi:
+        nums[lo], nums[hi] = nums[hi], nums[lo]
+        lo, hi = lo + 1, hi - 1
+''',
+        "tests": [
+            _tc("np_case([1, 3, 2])", _next_perm_brute([1, 3, 2])),
+            _tc("np_case([4, 3, 2, 1])", _next_perm_brute([4, 3, 2, 1])),
+            _tc("np_case([2, 2, 7])", _next_perm_brute([2, 2, 7])),
+            _tc("np_case([1, 1, 5])", _next_perm_brute([1, 1, 5]), hidden=True),
+            _tc("np_case([1, 5, 1])", _next_perm_brute([1, 5, 1]), hidden=True),
+            _tc("np_case([2, 3, 1])", _next_perm_brute([2, 3, 1]), hidden=True),
+            _tc("np_case([7])", [7], hidden=True),
+            _te("[np_case(a) for a in " + repr(_NP_IN) + "]", repr([_next_perm_brute(a) for a in _NP_IN]), hidden=True),
+            _tc("np_cycle([1, 1, 2, 2, 3], 31)",
+                [list(p) for p in sorted(set(_permutations([1, 1, 2, 2, 3])))][1:] + [[1, 1, 2, 2, 3], [1, 1, 2, 3, 2]], hidden=True),
+        ],
+        "answer": r"""**Approach (three steps).**
+1. From the right, find the first index `i` with `nums[i] < nums[i+1]`. The suffix after `i` is non-increasing, so it is already the *largest* arrangement of those values, and `i` is the rightmost position that can grow.
+2. If such an `i` exists, swap `nums[i]` with the **rightmost** element of the suffix that is strictly greater than it. That is the smallest value larger than the pivot. The suffix stays non-increasing.
+3. Reverse the suffix to make it non-decreasing, the smallest arrangement. If there is no pivot, the whole array is reversed, which wraps around to the first permutation.
+
+**Complexity.** $O(n)$ time, $O(1)$ space.
+
+**Pitfalls.**
+- Use `>=` when scanning for the pivot and `<=` when scanning for the swap partner; strict comparisons break on duplicates (`[1, 5, 1]`).
+- Sorting the suffix also works but costs $O(n\log n)$ and misses that it is already in reverse order.
+- Generating all permutations is $O(n!)$.
+
+**Uses.** Enumerating permutations of a multiset in order (`itertools.permutations` does *not* skip duplicates). The previous permutation mirrors every comparison.""",
+        "hints": ["Scan from the right for the first position where the sequence increases (the pivot).",
+                  "Swap the pivot with the rightmost larger element to its right, then reverse everything after the pivot."],
+        "links": [{"label": "LeetCode 31", "url": "https://leetcode.com/problems/next-permutation/"}, _LINK_GRIND],
+    },
+    # ============================== Arrays & hashing ==============================
+    {
+        "id": "dsa-a-first-missing-positive",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Arrays & hashing",
+        "title": "First missing positive in O(n) time and O(1) extra space",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _SRC_GRIND,
+        "setup": RAND_SETUP,
+        "prompt": r"""Implement `first_missing_positive(nums: List[int]) -> int`.
+
+Return the smallest positive integer that does not occur in `nums`. Use $O(n)$ time and $O(1)$ extra space; you may modify `nums`.
+
+**Example**
+```
+first_missing_positive([2, 3, 1, 5])  ->  4
+first_missing_positive([0, -4, 2])    ->  1
+first_missing_positive([1, 1, 2])     ->  3
+```
+
+**Constraints:** $1 \le n \le 10^5$, values in $[-2^{31}, 2^{31} - 1]$, duplicates allowed.""",
+        "starter": "def first_missing_positive(nums: List[int]) -> int:\n    pass\n",
+        "solution": r'''def first_missing_positive(nums: List[int]) -> int:
+    n = len(nums)
+    for i in range(n):
+        # cyclic placement: send value v in 1..n to index v - 1 until slot i holds a useless value
+        while 1 <= nums[i] <= n and nums[nums[i] - 1] != nums[i]:
+            j = nums[i] - 1
+            nums[i], nums[j] = nums[j], nums[i]
+    for i in range(n):
+        if nums[i] != i + 1:
+            return i + 1
+    return n + 1
+''',
+        "tests": [
+            _tc("first_missing_positive([2, 3, 1, 5])", _first_missing_brute([2, 3, 1, 5])),
+            _tc("first_missing_positive([0, -4, 2])", _first_missing_brute([0, -4, 2])),
+            _tc("first_missing_positive([1, 1, 2])", _first_missing_brute([1, 1, 2])),
+            _tc("first_missing_positive([7, 8, 9, 11, 12])", _first_missing_brute([7, 8, 9, 11, 12]), hidden=True),
+            _tc("first_missing_positive([1, 1])", _first_missing_brute([1, 1]), hidden=True),
+            _tc("first_missing_positive([2, 2, 1, 1])", _first_missing_brute([2, 2, 1, 1]), hidden=True),
+            _te("[first_missing_positive(a) for a in " + repr(_FMP_IN) + "]", repr([_first_missing_brute(a) for a in _FMP_IN]), hidden=True),
+            _tc("(lambda a: first_missing_positive(a[:12345] + a[12346:]))(shuffled_range(1, 100001, 47))", _FMP_BIG_MISSING, hidden=True),
+            _tc("first_missing_positive(shuffled_range(1, 100001, 3))", 100001, hidden=True),
+        ],
+        "answer": r"""**Approach (use the array as its own hash table).** The answer is in $[1, n+1]$, because $n$ values can cover at most $1..n$. Values outside $[1, n]$ are irrelevant.
+- **Cyclic placement:** for each `i`, while `nums[i]` holds a value $v$ in $[1, n]$ that is not already at index $v-1$, swap it there. Then the first index with `nums[i] != i + 1` gives the answer `i + 1`, or $n+1$ if there is none.
+- **Sign marking (alternative):** replace values outside $[1,n]$ with $n+1$. For each $|v| \le n$, make `nums[|v|-1]` negative. The first positive slot is the answer.
+
+**Complexity.** $O(n)$ time: every swap puts one value in its final place, so there are at most $n$ swaps in total. $O(1)$ extra space.
+
+**Pitfalls.**
+- The guard `nums[v-1] != v` (not `nums[i] != i + 1`) is what stops an **infinite loop on duplicates**: `[1, 1]` would otherwise swap forever.
+- Use the swap index computed *before* swapping (`j = nums[i] - 1`). Python's tuple assignment evaluates `nums[nums[i]-1]` after `nums[i]` has changed.
+- Sorting is $O(n\log n)$; a hash set uses $O(n)$ space.
+
+**Same trick.** Find all duplicates or all missing numbers in $1..n$ (LC 442, 448), and the "set mismatch" problem.""",
+        "hints": ["The answer is between 1 and n + 1, so only values 1..n matter.",
+                  "Put each value v in 1..n at index v - 1 by swapping (guard against duplicates), then scan for the first slot that is wrong."],
+        "links": [{"label": "LeetCode 41", "url": "https://leetcode.com/problems/first-missing-positive/"}, _LINK_GRIND],
+    },
+    # ============================== Greedy ==============================
+    {
+        "id": "dsa-a-max-circular-subarray",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Greedy",
+        "title": "Maximum subarray sum, circular (Kadane twice)",
+        "difficulty": "medium",
+        "priority": 3,
+        "source": _SRC_NEETCODE,
+        "setup": RAND_SETUP,
+        "prompt": r"""Implement `max_subarray_circular(nums: List[int]) -> int`.
+
+Treat `nums` as circular (the element after the last is the first). Return the largest sum of a non-empty contiguous subarray, where a subarray may wrap around the end but may use each element at most once.
+
+**Example**
+```
+max_subarray_circular([6, -8, 4])    ->  10    # 4 + 6, wrapping around
+max_subarray_circular([2, -1, 3])    ->  5     # 3 + 2, wrapping around
+max_subarray_circular([-5, -1, -4])  ->  -1    # all negative: best single element
+```
+
+**Constraints:** $1 \le n \le 10^5$, values in $[-3\cdot 10^4, 3\cdot 10^4]$. Target $O(n)$ time, $O(1)$ space.""",
+        "starter": "def max_subarray_circular(nums: List[int]) -> int:\n    pass\n",
+        "solution": r'''def max_subarray_circular(nums: List[int]) -> int:
+    total = 0
+    cur_max = cur_min = 0
+    best_max, best_min = -inf, inf
+    for x in nums:
+        cur_max = max(cur_max + x, x)      # Kadane: best sum ending here
+        best_max = max(best_max, cur_max)
+        cur_min = min(cur_min + x, x)      # same for the most negative sum
+        best_min = min(best_min, cur_min)
+        total += x
+    if best_max < 0:                       # all negative: wrapping would mean the empty subarray
+        return best_max
+    return max(best_max, total - best_min) # a wrapping subarray = total minus a middle block
+''',
+        "tests": [
+            _tc("max_subarray_circular([6, -8, 4])", _circ_brute([6, -8, 4])),
+            _tc("max_subarray_circular([2, -1, 3])", _circ_brute([2, -1, 3])),
+            _tc("max_subarray_circular([-5, -1, -4])", _circ_brute([-5, -1, -4])),
+            _tc("max_subarray_circular([5, -3, 5])", _circ_brute([5, -3, 5]), hidden=True),
+            _tc("max_subarray_circular([1, -2, 3, -2])", _circ_brute([1, -2, 3, -2]), hidden=True),
+            _tc("max_subarray_circular([3, -1, 2, -1])", _circ_brute([3, -1, 2, -1]), hidden=True),
+            _tc("max_subarray_circular([-2])", _circ_brute([-2]), hidden=True),
+            _te("[max_subarray_circular(a) for a in " + repr(_CIRC_IN) + "]", repr([_circ_brute(a) for a in _CIRC_IN]), hidden=True),
+            _tc("max_subarray_circular(rand_ints(100000, -1000, 1000, 53))", _CIRC_BIG_EXP, hidden=True),
+        ],
+        "answer": r"""**Kadane (non-circular, LC 53).** Let `cur` be the best sum of a subarray ending at $i$: `cur = max(x, cur + x)`. Extend the previous run, or restart at $x$ when the run so far is negative. The answer is the max over $i$. It is DP with a rolling variable, $O(n)$ time and $O(1)$ space.
+
+**Circular.** A best subarray either does not wrap, which is plain Kadane, or it wraps. A wrapping subarray is everything *except* a contiguous middle block, so its best value is `total - (minimum subarray sum)`. Run Kadane for the max and for the min in the same pass, and return `max(best_max, total - best_min)`.
+
+**Edge case.** If every value is negative, `best_min` is the whole array, and `total - best_min = 0` corresponds to the *empty* subarray, which is not allowed. Return `best_max` when `best_max < 0`.
+
+**Complexity.** $O(n)$ time, $O(1)$ space.
+
+**Pitfalls.**
+- Initializing the best to 0 instead of $-\infty$ breaks all-negative inputs.
+- Doubling the array and running Kadane allows windows longer than $n$, which use elements twice.
+- The doubled array with prefix sums and a sliding-window minimum over windows of length $\le n$ is a correct $O(n)$ alternative.""",
+        "hints": ["Either the best subarray does not wrap (plain Kadane) or it does; a wrapping subarray is the total minus some middle block.",
+                  "Track both the max and the min subarray sum in one pass; watch the all-negative case."],
+        "links": [{"label": "LeetCode 918", "url": "https://leetcode.com/problems/maximum-sum-circular-subarray/"},
+                  {"label": "LeetCode 53", "url": "https://leetcode.com/problems/maximum-subarray/"}, _LINK_NEETCODE],
+    },
+    # ============================== String matching (new concept) ==============================
+    {
+        "id": "dsa-a-kmp-search",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "String matching",
+        "title": "KMP: prefix function and all occurrences of a pattern",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "prompt": r"""Implement two functions.
+
+1. `prefix_function(s: str) -> List[int]`: `pi[i]` is the length of the longest **proper** prefix of `s[:i+1]` that is also a suffix of it.
+2. `kmp_search(text: str, pattern: str) -> List[int]`: every start index where `pattern` occurs in `text`, in increasing order, overlaps included. `pattern` is non-empty.
+
+Run in $O(|text| + |pattern|)$ worst case; an index-by-index comparison is $O(nm)$ and will time out on the hidden tests.
+
+**Example**
+```
+prefix_function("aabaaab")       ->  [0, 1, 0, 1, 2, 2, 3]
+kmp_search("abababa", "aba")     ->  [0, 2, 4]
+```
+
+**Constraints:** $|text| \le 2\cdot 10^5$, $|pattern| \le 10^4$, lowercase letters.""",
+        "starter": "def prefix_function(s: str) -> List[int]:\n    pass\n\n\ndef kmp_search(text: str, pattern: str) -> List[int]:\n    pass\n",
+        "solution": r'''def prefix_function(s: str) -> List[int]:
+    pi = [0] * len(s)
+    k = 0                                   # length of the current matched border
+    for i in range(1, len(s)):
+        while k and s[i] != s[k]:
+            k = pi[k - 1]                   # fall back to the next shorter border
+        if s[i] == s[k]:
+            k += 1
+        pi[i] = k
+    return pi
+
+
+def kmp_search(text: str, pattern: str) -> List[int]:
+    pi = prefix_function(pattern)
+    m, j, out = len(pattern), 0, []
+    for i, ch in enumerate(text):
+        while j and ch != pattern[j]:
+            j = pi[j - 1]
+        if ch == pattern[j]:
+            j += 1
+        if j == m:                          # full match ending at i
+            out.append(i - m + 1)
+            j = pi[j - 1]                   # keep the border so overlapping matches are found
+    return out
+''',
+        "tests": [
+            _tc('prefix_function("aabaaab")', _pi_brute("aabaaab")),
+            _tc('kmp_search("abababa", "aba")', _occ_brute("abababa", "aba")),
+            _tc('kmp_search("hello", "ll")', _occ_brute("hello", "ll")),
+            _tc('kmp_search("aaaaa", "aa")', _occ_brute("aaaaa", "aa"), hidden=True),
+            _tc('kmp_search("ab", "abc")', [], hidden=True),
+            _te("[prefix_function(s) for s in " + repr(_PI_IN) + "]", repr([_pi_brute(s) for s in _PI_IN]), hidden=True),
+            _te("[kmp_search(t, p) for t, p in " + repr(_KMP_IN) + "]", repr([_occ_brute(t, p) for t, p in _KMP_IN]), hidden=True),
+            _te('kmp_search(("a" * 1999 + "b") * 100, "a" * 1999 + "b")', repr([2000 * i for i in range(100)]), hidden=True),
+            _te('len(kmp_search("a" * 200000, "a" * 5000))', repr(200000 - 5000 + 1), hidden=True),
+        ],
+        "answer": r"""**Prefix function.** `pi[i]` is the longest proper border of `s[:i+1]`, i.e. a prefix that is also a suffix. Extend the current border `k` if `s[i] == s[k]`. On a mismatch, fall back to the next shorter border, `k = pi[k-1]`. Borders of borders are borders, so this tries every candidate in decreasing order.
+
+**Search.** Run the same automaton over the text with `j` = matched pattern length. On a full match, record `i - m + 1` and set `j = pi[m-1]`, not 0, so overlapping occurrences are found. Equivalently, compute `prefix_function(pattern + "#" + text)` and report positions where `pi == m`.
+
+**Complexity.** $O(n + m)$ time. The amortized argument: `j` rises by at most 1 per character, and each fallback lowers it, so total fallbacks $\le$ total rises. $O(m)$ space.
+
+**Pitfalls.**
+- Falling back with `pi[k]` instead of `pi[k-1]`.
+- Resetting `j = 0` after a match, which misses overlaps (`"aaaaa"` / `"aa"`).
+- The naive scan is $O(nm)$ on inputs like `a…ab` inside `a…a`.
+
+**Uses.**
+- Shortest palindrome by prepending characters (LC 214): `pi` of `s + "#" + reverse(s)`.
+- Smallest period $p = n - \pi[n-1]$; the string is a repetition iff $p$ divides $n$.
+- The Z-function and rolling hashes (Rabin-Karp) are the alternatives.""",
+        "hints": ["pi[i]: longest proper prefix of s[:i+1] that is also its suffix. On a mismatch, the next candidate border is pi[k - 1].",
+                  "Search uses the same loop over the text; after a full match continue from pi[m - 1] so overlaps are found."],
+        "links": [{"label": "LeetCode 28", "url": "https://leetcode.com/problems/find-the-index-of-the-first-occurrence-in-a-string/"},
+                  {"label": "LeetCode 214 (application)", "url": "https://leetcode.com/problems/shortest-palindrome/"}, _LINK_FREQ],
+    },
+    {
+        "id": "dsa-a-longest-dup-substring",
+        "timeout": 40,
+        "type": "code",
+        "track": "dsa",
+        "concept": "String matching",
+        "title": "Longest duplicate substring (binary search + rolling hash)",
+        "difficulty": "hard",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "setup": LDS_SETUP,
+        "prompt": r"""Implement `longest_dup_substring(s: str) -> str`.
+
+Return a longest substring that occurs **at least twice** in `s` (the occurrences may overlap). If several have the maximum length, return any of them; if no substring repeats, return `""`.
+
+Tests call `lds_case(s)`, which returns `[len(answer), answer really occurs twice]`.
+
+**Example**
+```
+longest_dup_substring("abcabcx")  ->  "abc"
+longest_dup_substring("xyz")      ->  ""
+longest_dup_substring("aaaa")     ->  "aaa"      # occurrences at 0 and 1 overlap
+```
+
+**Constraints:** $2 \le |s| \le 3\cdot 10^4$, lowercase letters. Target about $O(n \log n)$; comparing all pairs of positions is too slow.""",
+        "starter": "def longest_dup_substring(s: str) -> str:\n    pass\n",
+        "solution": r'''def longest_dup_substring(s: str) -> str:
+    n = len(s)
+    MOD, BASE = (1 << 61) - 1, 911382323
+    codes = [ord(c) for c in s]
+
+    def find(L):                       # start of some repeated length-L substring, else -1
+        h = 0
+        for i in range(L):
+            h = (h * BASE + codes[i]) % MOD
+        top = pow(BASE, L, MOD)        # weight of the character that leaves the window
+        seen = {h: [0]}
+        for i in range(1, n - L + 1):
+            h = (h * BASE - codes[i - 1] * top + codes[i + L - 1]) % MOD
+            starts = seen.get(h)
+            if starts is None:
+                seen[h] = [i]
+                continue
+            piece = s[i:i + L]
+            for j in starts:           # verify: equal hashes may still be a collision
+                if s[j:j + L] == piece:
+                    return i
+            starts.append(i)
+        return -1
+
+    lo, hi, start = 0, n - 1, 0        # invariant: length lo repeats; lengths > hi do not
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        i = find(mid)
+        if i >= 0:
+            lo, start = mid, i
+        else:
+            hi = mid - 1
+    return s[start:start + lo]
+''',
+        "tests": [
+            _tc('lds_case("abcabcx")', [_lds_len_brute("abcabcx"), True]),
+            _tc('lds_case("xyz")', [_lds_len_brute("xyz"), True]),
+            _tc('lds_case("banana")', [_lds_len_brute("banana"), True], hidden=True),
+            _tc('lds_case("aaaaa")', [_lds_len_brute("aaaaa"), True], hidden=True),
+            _te("[lds_case(s) for s in " + repr(_LDS_SMALL) + "]", repr([[_lds_len_brute(s), True] for s in _LDS_SMALL]), hidden=True),
+            _tc('lds_case(rand_str(3000, "abc", 61))', [_lds_len_exact(_LDS_3000), True], hidden=True),
+            _tc('lds_case(rand_str(30000, "acgt", 67))', [_LDS_BIG_EXP, True], hidden=True),
+            _tc('lds_case("ab" * 15000)', [29998, True], hidden=True),
+        ],
+        "answer": r"""**Approach.** If a substring of length $L$ repeats, so does one of every shorter length (take its prefix). The predicate "some length-$L$ substring repeats" is therefore monotone, and you can **binary search $L$**. Check one $L$ with a **rolling hash** (Rabin-Karp): hash the first window, then slide in $O(1)$ per step:
+$$h' = (h\cdot B - c_{\text{out}} B^{L} + c_{\text{in}}) \bmod M.$$
+Store hash $\to$ start positions, and on a hash hit **compare the actual substrings**, so collisions can never produce a wrong answer.
+
+**Complexity.** $O(n \log n)$ expected: $\log n$ checks of $O(n)$ each, plus verification on real matches. $O(n)$ space.
+
+**Pitfalls.**
+- Removing the outgoing character with $B^{L-1}$ instead of $B^{L}$ (it depends on whether you multiply before or after removing it).
+- Trusting hashes without verification. A single 32-bit modulus collides around $\sqrt{2^{32}}$ windows.
+- Binary-search off by one: use `mid = (lo + hi + 1) // 2` with `lo = mid` on success.
+- Storing every substring in a set is exact but costs $O(nL)$ memory per check.
+
+**Optimal.** A suffix array with LCP gives the answer as the maximum adjacent LCP, in $O(n\log n)$ or $O(n)$. A suffix automaton also works. Mention them, but the hash version is what fits in an interview.""",
+        "hints": ["If length L repeats then every shorter length repeats too: binary search L.",
+                  "For a fixed L, slide a polynomial hash over all windows; on equal hashes, compare the substrings to rule out collisions."],
+        "links": [{"label": "LeetCode 1044", "url": "https://leetcode.com/problems/longest-duplicate-substring/"},
+                  {"label": "Rabin-Karp algorithm", "url": "https://en.wikipedia.org/wiki/Rabin%E2%80%93Karp_algorithm"}, _LINK_FREQ],
+    },
+]
+
+# Second batch from the same pass: two more gap-fillers (voting algorithms, range-of-states greedy).
+from itertools import product as _product
+
+_RN2 = random.Random(20261205)
+
+
+def _majority_brute(a):
+    return sorted(v for v, c in Counter(a).items() if c > len(a) // 3)
+
+
+def _maj_case(n, heavy):
+    """Random array of length n where each value in `heavy` gets just over n/3 copies (or not)."""
+    out = []
+    for v, c in heavy:
+        out += [v] * c
+    out += [_RN2.randint(-50, 50) for _ in range(n - len(out))]
+    _RN2.shuffle(out)
+    return out
+
+
+def _paren_brute(s):
+    # Exhaustive: try every replacement of each '*' by '(', ')' or nothing.
+    stars = [i for i, ch in enumerate(s) if ch == "*"]
+    for choice in _product(["(", ")", ""], repeat=len(stars)):
+        t = list(s)
+        for i, ch in zip(stars, choice):
+            t[i] = ch
+        bal = 0
+        for ch in "".join(t):
+            bal += 1 if ch == "(" else -1
+            if bal < 0:
+                break
+        else:
+            if bal == 0:
+                return True
+    return False
+
+
+def _paren_sets(s):
+    # Independent DP: the explicit set of reachable open-paren counts after each prefix.
+    reach = {0}
+    for ch in s:
+        nxt = set()
+        for b in reach:
+            if ch in "(*":
+                nxt.add(b + 1)
+            if ch in ")*" and b > 0:
+                nxt.add(b - 1)
+            if ch == "*":
+                nxt.add(b)
+        reach = nxt
+        if not reach:
+            return False
+    return 0 in reach
+
+
+_MAJ_RAND = [_maj_case(30, [(7, 11)]), _maj_case(31, [(-3, 11), (9, 11)]), _maj_case(30, [(5, 10), (6, 10)]),
+             _maj_case(12, []), _maj_case(9, [(1, 4), (2, 4)])]
+_MAJ_BIG = [1] * 33334 + [2] * 33333 + list(range(3, 33336))     # n = 100000: only 1 clears n/3
+_MAJ_BIG_EXP = _majority_brute(_MAJ_BIG)
+_PAREN_RAND = ["".join(_RN2.choice("((**))") for _ in range(_RN2.randint(1, 12))) for _ in range(12)]
+_PAREN_RAND = [s for s in _PAREN_RAND if s.count("*") <= 8]
+_PAREN_BIG_T = "(" * 1000 + "*" * 1500 + ")" * 400 + "(*)" * 30
+_PAREN_BIG_F = "(" * 1000 + "*" * 500 + ")" * 400 + "(" * 101
+_PAREN_BIG_R = "".join(_RN2.choice("(*)") for _ in range(3000))
+
+NEW_CORE_ITEMS += [
+    {
+        "id": "dsa-a-majority-elements",
+        "timeout": 30,
+        "type": "code",
+        "track": "dsa",
+        "concept": "Arrays & hashing",
+        "title": "Elements appearing more than n/3 times (Boyer-Moore voting)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": _SRC_FREQ,
+        "prompt": r"""Implement `majority_elements(nums: List[int]) -> List[int]`.
+
+Return every value that occurs **more than** $\lfloor n/3 \rfloor$ times in `nums`, in any order. Use $O(n)$ time and $O(1)$ extra space (no hash map of counts).
+
+**Example**
+```
+majority_elements([4, 1, 4, 2, 4])     ->  [4]        # n = 5: needs more than 1 copy
+majority_elements([5, 6, 5, 6, 7])     ->  [5, 6]
+majority_elements([1, 2, 3])           ->  []
+```
+
+**Constraints:** $1 \le n \le 10^5$, values in $[-10^9, 10^9]$.""",
+        "starter": "def majority_elements(nums: List[int]) -> List[int]:\n    pass\n",
+        "solution": r'''def majority_elements(nums: List[int]) -> List[int]:
+    c1, c2, n1, n2 = None, None, 0, 0        # two candidate slots with vote counts
+    for x in nums:
+        if x == c1:
+            n1 += 1
+        elif x == c2:
+            n2 += 1
+        elif n1 == 0:
+            c1, n1 = x, 1
+        elif n2 == 0:
+            c2, n2 = x, 1
+        else:                                  # x cancels one vote from each candidate
+            n1 -= 1
+            n2 -= 1
+    # candidates are only possibilities: verify with a second pass
+    return [c for c in (c1, c2) if c is not None and sum(1 for x in nums if x == c) > len(nums) // 3]
+''',
+        "tests": [
+            _tc("majority_elements([4, 1, 4, 2, 4])", _majority_brute([4, 1, 4, 2, 4]), unordered=True),
+            _tc("majority_elements([5, 6, 5, 6, 7])", _majority_brute([5, 6, 5, 6, 7]), unordered=True),
+            _tc("majority_elements([1, 2, 3])", _majority_brute([1, 2, 3]), unordered=True),
+            _tc("majority_elements([1])", _majority_brute([1]), hidden=True, unordered=True),
+            _tc("majority_elements([2, 2])", _majority_brute([2, 2]), hidden=True, unordered=True),
+            _tc("majority_elements([0, 3, 3, 0, 3, 0])", _majority_brute([0, 3, 3, 0, 3, 0]), hidden=True, unordered=True),
+            _tc("majority_elements([1, 2, 3, 2])", _majority_brute([1, 2, 3, 2]), hidden=True, unordered=True),
+            _te("[sorted(majority_elements(a)) for a in " + repr(_MAJ_RAND) + "]", repr([_majority_brute(a) for a in _MAJ_RAND]), hidden=True),
+            _tc("majority_elements([1] * 33334 + [2] * 33333 + list(range(3, 33336)))", _MAJ_BIG_EXP, hidden=True, unordered=True),
+        ],
+        "answer": r"""**Key fact.** At most two values can each occur more than $n/3$ times, since three such values would need more than $n$ elements.
+
+**Approach (Boyer-Moore voting, generalized).** Keep two candidate slots with counters. For each $x$:
+- if it matches a candidate, increment that candidate's counter;
+- else if a slot's counter is 0, put $x$ in that slot with count 1;
+- else decrement **both** counters.
+
+A decrement discards three distinct values at once: $x$ and one copy of each candidate. A value with more than $n/3$ copies cannot be fully cancelled this way, so it survives as a candidate. Survival does not imply majority, though, so a second pass must **verify** the counts.
+
+**Complexity.** $O(n)$ time (two passes), $O(1)$ extra space.
+
+**Pitfalls.**
+- Skipping the verification pass, which returns `[1, 2]` for `[1, 2, 3]`.
+- Checking "slot empty" before "matches the other candidate" can put the same value in both slots.
+- The threshold is strictly greater than $\lfloor n/3 \rfloor$.
+
+**Generalizes (Misra-Gries).** With $k-1$ counters you find every value above $n/k$: a one-pass *heavy hitters* sketch for streams. Each estimated count is low by at most $n/k$. Count-min sketch is the hashing alternative. The $k = 2$ case (single majority, LC 169) uses one counter.""",
+        "hints": ["How many values can each appear more than n/3 times?",
+                  "Keep two candidates with vote counters; a value matching neither cancels one vote from each. Verify the survivors with a second pass."],
+        "links": [{"label": "LeetCode 229", "url": "https://leetcode.com/problems/majority-element-ii/"},
+                  {"label": "Misra-Gries summary", "url": "https://en.wikipedia.org/wiki/Misra%E2%80%93Gries_summary"}, _LINK_FREQ],
+    },
+    {
+        "id": "dsa-a-valid-paren-wildcard",
+        "type": "code",
+        "track": "dsa",
+        "concept": "Greedy",
+        "title": "Valid parentheses with '*' wildcards (range of open counts)",
+        "difficulty": "medium",
+        "priority": 2,
+        "source": _SRC_NEETCODE,
+        "prompt": r"""Implement `check_valid_string(s: str) -> bool`.
+
+`s` contains only `'('`, `')'` and `'*'`. Each `'*'` may be read as `'('`, as `')'`, or as nothing. Return whether some reading makes `s` a balanced parenthesis string: every `')'` matches an earlier `'('`, and nothing is left open. The empty string is balanced.
+
+**Example**
+```
+check_valid_string("(*")      ->  True     # * = ')'
+check_valid_string("*)(")     ->  False    # the final '(' can never close
+check_valid_string("((*)")    ->  True     # * = '('
+```
+
+**Constraints:** $0 \le |s| \le 10^4$. Target $O(n)$ time, $O(1)$ space.""",
+        "starter": "def check_valid_string(s: str) -> bool:\n    pass\n",
+        "solution": r'''def check_valid_string(s: str) -> bool:
+    lo = hi = 0          # min and max possible number of unmatched '(' so far
+    for ch in s:
+        if ch == "(":
+            lo, hi = lo + 1, hi + 1
+        elif ch == ")":
+            lo, hi = lo - 1, hi - 1
+        else:            # '*' : close one, open one, or do nothing
+            lo, hi = lo - 1, hi + 1
+        if hi < 0:       # even reading every '*' as '(' leaves too many ')'
+            return False
+        lo = max(lo, 0)  # a negative count is not a real option: drop it
+    return lo == 0
+''',
+        "tests": [
+            _tc('check_valid_string("(*")', _paren_brute("(*")),
+            _tc('check_valid_string("*)(")', _paren_brute("*)(")),
+            _tc('check_valid_string("((*)")', _paren_brute("((*)")),
+            _tc('check_valid_string("")', True, hidden=True),
+            _tc('check_valid_string("(((**")', _paren_brute("(((**"), hidden=True),
+            _tc('check_valid_string(")(*")', _paren_brute(")(*"), hidden=True),
+            _tc('check_valid_string("(*)")', _paren_brute("(*)"), hidden=True),
+            _te("[check_valid_string(s) for s in " + repr(_PAREN_RAND) + "]", repr([_paren_brute(s) for s in _PAREN_RAND]), hidden=True),
+            _te("[check_valid_string(s) for s in " + repr([_PAREN_BIG_T, _PAREN_BIG_F, _PAREN_BIG_R]) + "]",
+                repr([_paren_sets(s) for s in (_PAREN_BIG_T, _PAREN_BIG_F, _PAREN_BIG_R)]), hidden=True),
+        ],
+        "answer": r"""**Approach (greedy over a range).** Instead of a single balance, track the *set* of balances (unmatched `'('` counts) that some reading could reach. That set is always a contiguous range `[lo, hi]`, so two integers describe it:
+- `'('` adds 1 to both ends; `')'` subtracts 1 from both;
+- `'*'` widens the range: `lo - 1`, `hi + 1`.
+
+If `hi < 0`, even the most optimistic reading has more `')'` than `'('`, so return False. Clamp `lo` at 0, since negative balances are invalid readings. At the end the string is valid iff `lo == 0` (balance 0 is in the range).
+
+**Why contiguous.** Each step maps every reachable balance to a contiguous set of neighbours. Clamping removes only the illegal negative values, so the range never develops gaps.
+
+**Complexity.** $O(n)$ time, $O(1)$ space.
+
+**Alternatives.**
+- DP over (index, balance): $O(n^2)$.
+- Two stacks of indices, one for `'('` and one for `'*'`. Match each `')'` with a `'('` first, else a `'*'`. Finally, every leftover `'('` needs a later `'*'`.
+- Brute force over all $3^k$ readings is the baseline.
+
+**Pitfalls.**
+- Not clamping `lo`, so `"(*)"` returns False.
+- Skipping the mid-string `hi < 0` check, so `")(*"` returns True.
+- Ending with `hi == 0`, which is too strict.""",
+        "hints": ["You do not need to choose what each '*' is; track the minimum and maximum possible open count.",
+                  "Fail as soon as the maximum goes negative; clamp the minimum at 0; accept iff the minimum ends at 0."],
+        "links": [{"label": "LeetCode 678", "url": "https://leetcode.com/problems/valid-parenthesis-string/"}, _LINK_NEETCODE],
+    },
+]
+
+ITEMS += NEW_CORE_ITEMS

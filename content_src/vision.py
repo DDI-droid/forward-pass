@@ -256,6 +256,130 @@ def _apply_H(H, p):
     return h[:, :2] / h[:, 2:3]
 '''
 
+_CONVT_REF = _RNG + '''
+def _conv2d_ref(z, w, s, p):
+    # plain cross-correlation, w: (C_out_conv, C_in_conv, k, k), z: (C_in_conv, H, W)
+    C, H, W = z.shape
+    O, _, k, _ = w.shape
+    zp = np.pad(z, ((0, 0), (p, p), (p, p)))
+    Ho = (H + 2 * p - k) // s + 1
+    Wo = (W + 2 * p - k) // s + 1
+    out = np.zeros((O, Ho, Wo))
+    for o in range(O):
+        for i in range(Ho):
+            for j in range(Wo):
+                out[o, i, j] = np.sum(w[o] * zp[:, i * s:i * s + k, j * s:j * s + k])
+    return out
+
+def _convT_gather(x, w, s, p, op):
+    # gather form: out[o, y, x] = sum over (c, i, j, a, b) with i*s + a - p == y and j*s + b - p == x
+    C, H, W = x.shape
+    _, O, k, _ = w.shape
+    Ho = (H - 1) * s - 2 * p + k + op
+    Wo = (W - 1) * s - 2 * p + k + op
+    out = np.zeros((O, Ho, Wo))
+    for yy in range(Ho):
+        for xx in range(Wo):
+            acc = np.zeros(O)
+            for a in range(k):
+                for b in range(k):
+                    i, ri = divmod(yy + p - a, s)
+                    j, rj = divmod(xx + p - b, s)
+                    if ri == 0 and rj == 0 and 0 <= i < H and 0 <= j < W:
+                        acc += x[:, i, j] @ w[:, :, a, b]
+            out[:, yy, xx] = acc
+    return out
+
+def _adjoint_gap(seed, Cin, Cout, H, W, k, s, p, op, f):
+    g = _rng(seed)
+    x = g.standard_normal((Cin, H, W))
+    w = g.standard_normal((Cin, Cout, k, k))
+    y = f(x, w, s, p, op)
+    z = g.standard_normal(y.shape)
+    return float(np.sum(_conv2d_ref(z, w, s, p) * x) - np.sum(z * y)), _conv2d_ref(z, w, s, p).shape == x.shape
+'''
+
+_SEG_REF = _RNG + '''
+def _seg_ref(preds, targets, n, ignore=255):
+    cm = [[0] * n for _ in range(n)]
+    for P, T in zip(preds, targets):
+        for p, t in zip(np.ravel(P), np.ravel(T)):
+            if t == ignore:
+                continue
+            cm[int(t)][int(p)] += 1
+    ious = []
+    for c in range(n):
+        tp = cm[c][c]
+        fn = sum(cm[c]) - tp
+        fp = sum(cm[r][c] for r in range(n)) - tp
+        ious.append(float('nan') if tp + fn + fp == 0 else tp / (tp + fn + fp))
+    tot = sum(sum(r) for r in cm)
+    valid = [v for v in ious if v == v]
+    return {"pixel_acc": sum(cm[c][c] for c in range(n)) / tot, "iou": np.array(ious),
+            "miou": sum(valid) / len(valid)}
+
+def _seg_case(seed, n, shapes, ignore_frac=0.1):
+    g = _rng(seed)
+    P, T = [], []
+    for sh in shapes:
+        t = g.integers(0, n, sh)
+        p = np.where(g.random(sh) < 0.6, t, g.integers(0, n, sh))
+        t = np.where(g.random(sh) < ignore_frac, 255, t)
+        P.append(p); T.append(t)
+    return P, T
+'''
+
+_FOCAL_REF = _RNG + '''
+def _focal_ref(x, y, alpha, gamma):
+    tot, npos = 0.0, 0.0
+    for xi, yi in zip(np.ravel(x), np.ravel(y)):
+        p = 1.0 / (1.0 + math.exp(-xi))
+        pt = p if yi == 1 else 1 - p
+        at = 1.0 if alpha is None else (alpha if yi == 1 else 1 - alpha)
+        tot += -at * (1 - pt) ** gamma * math.log(pt)
+        npos += yi
+    return tot / max(1.0, npos)
+'''
+
+_LK_REF = _RNG + '''
+def _quad(N, u=0.0, v=0.0, c=5):
+    X, Y = np.meshgrid(np.arange(N, dtype=float) - c, np.arange(N, dtype=float) - c)
+    return (X - u) ** 2 + (Y - v) ** 2
+
+def _blobs(N, u=0.0, v=0.0):
+    X, Y = np.meshgrid(np.arange(N, dtype=float), np.arange(N, dtype=float))
+    f = 0.0
+    for cx, cy, s, a in [(8., 9., 3.0, 1.0), (13., 11., 2.5, -0.7), (10., 15., 3.5, 0.8)]:
+        f = f + a * np.exp(-((X - u - cx) ** 2 + (Y - v - cy) ** 2) / (2 * s * s))
+    return f
+
+def _lk_ref(I0, I1, x, y, r):
+    rows, rhs = [], []
+    for yy in range(y - r, y + r + 1):
+        for xx in range(x - r, x + r + 1):
+            ix = (I0[yy, xx + 1] - I0[yy, xx - 1]) / 2
+            iy = (I0[yy + 1, xx] - I0[yy - 1, xx]) / 2
+            rows.append([ix, iy]); rhs.append(-(I1[yy, xx] - I0[yy, xx]))
+    A = np.array(rows)
+    sol = np.linalg.lstsq(A, np.array(rhs), rcond=None)[0]
+    return sol, float(np.linalg.eigvalsh(A.T @ A)[0])
+'''
+
+_DEPTH_REF = _RNG + '''
+def _ssi_ref(pred, target, mask):
+    p = pred[mask]; g = target[mask]
+    A = np.stack([p, np.ones_like(p)], axis=1)
+    (s, t), *_ = np.linalg.lstsq(A, g, rcond=None)
+    return float(s), float(t), float(np.mean((s * p + t - g) ** 2))
+
+def _depth_case(seed, H, W):
+    g = _rng(seed)
+    target = g.uniform(0.5, 5.0, (H, W))
+    pred = 0.3 * target - 0.2 + 0.05 * g.standard_normal((H, W))
+    mask = g.random((H, W)) < 0.7
+    return pred, target, mask
+'''
+
 ITEMS = [
     # ================================================================== CNNs & ResNets (code)
     {
@@ -515,6 +639,36 @@ Not built in: rotation and scale equivariance. You get them from augmentation, i
         ],
         "links": [{"label": "ResNet (arXiv 1512.03385)", "url": "https://arxiv.org/abs/1512.03385"},
                   {"label": "Identity mappings (arXiv 1603.05027)", "url": "https://arxiv.org/abs/1603.05027"}],
+    },
+    {
+        "id": "vis-efficient-cnns",
+        "type": "recall",
+        "track": "vision",
+        "concept": "CNNs & ResNets",
+        "title": "Modern CNN design: inverted residuals, SE, compound scaling, ConvNeXt",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Explain the design ideas behind efficient and modern CNNs: MobileNetV2's inverted residual with a linear bottleneck, squeeze-and-excitation, EfficientNet's compound scaling, and ConvNeXt's modernization of ResNet. What does each change, and why does it help?""",
+        "answer": r"""**MobileNetV2 inverted residual**: 1×1 conv **expands** a narrow tensor (factor $t = 6$), a 3×3 **depthwise** conv filters it, and a 1×1 conv **projects** back to narrow. The skip connects the narrow bottlenecks (the reverse of ResNet's wide-narrow-wide). The projection is **linear** (no ReLU): ReLU in a low-dimensional space destroys information, while in the expanded space it is cheap to keep. Depthwise convs cost $k^2C$ per pixel instead of $k^2C^2$, and only narrow tensors need to persist between blocks.
+
+**Squeeze-and-excitation**: global average pool each channel (squeeze), a bottleneck MLP (reduction $r = 16$) with a sigmoid output (excitation), then rescale the channels. Cheap, input-dependent channel attention; it won ILSVRC 2017 and became standard in mobile blocks (MBConv).
+
+**EfficientNet compound scaling**: scaling only depth, width or resolution saturates. Scale all three with one coefficient $\phi$: depth $\alpha^\phi$, width $\beta^\phi$, resolution $\gamma^\phi$, with $\alpha\beta^2\gamma^2\approx 2$ so FLOPs (∝ $d\,w^2r^2$) roughly double per unit of $\phi$; $\alpha = 1.2, \beta = 1.1, \gamma = 1.15$ were found by a small grid search on the NAS-designed B0.
+
+**ConvNeXt**: start from ResNet-50 and apply a modern training recipe (AdamW, long schedule, Mixup/CutMix/RandAugment, stochastic depth, label smoothing: about +2.7 points alone), then transformer-inspired design changes: stage ratio (3,3,9,3), a 4×4 stride-4 "patchify" stem, depthwise convs with wider stages, inverted bottlenecks, 7×7 kernels, GELU, fewer activations and norms, LayerNorm instead of BN, separate downsampling layers. The result matches Swin at equal FLOPs: much of the ViT-vs-CNN gap was recipe and macro design.
+
+**Caveat**: FLOPs and parameter counts are poor latency proxies; depthwise and SE operations are memory-bound on GPUs.""",
+        "key_points": [
+            "MobileNetV2: 1x1 expand -> 3x3 depthwise -> linear 1x1 projection, residual between narrow bottlenecks; no ReLU after the projection to avoid losing information",
+            "SE block: global average pool -> bottleneck MLP -> sigmoid channel weights that rescale the feature maps",
+            "EfficientNet: scale depth, width and resolution together (alpha^phi, beta^phi, gamma^phi with alpha*beta^2*gamma^2 ~ 2, FLOPs roughly double per phi)",
+            "ConvNeXt: modern training recipe plus patchify stem, stage ratios, large depthwise kernels, inverted bottleneck, GELU, LayerNorm lets a pure CNN match Swin",
+            "FLOPs/params are poor latency proxies: depthwise convs and SE are memory-bound",
+        ],
+        "links": [{"label": "MobileNetV2 (arXiv 1801.04381)", "url": "https://arxiv.org/abs/1801.04381"},
+                  {"label": "EfficientNet (arXiv 1905.11946)", "url": "https://arxiv.org/abs/1905.11946"},
+                  {"label": "ConvNeXt (arXiv 2201.03545)", "url": "https://arxiv.org/abs/2201.03545"}],
+        "source": "https://arxiv.org/abs/2201.03545",
     },
     # ================================================================== Vision Transformers
     {
@@ -863,7 +1017,7 @@ Lineage: MoCo v2 adds SimCLR's MLP head and augmentations; MoCo v3 (ViT) drops t
 
 **BYOL**: online = encoder + projector + **predictor** $q$; target = EMA of online encoder + projector; loss $\|\bar q(z_{\text{online}}) - \overline{\mathrm{sg}(z_{\text{target}})}\|^2$ (bars = normalization), symmetrized over the two views.
 
-**What is necessary** (SimSiam ablations): the **stop-gradient** on the target branch (remove it and the model collapses immediately) and the **predictor** (removing it, or fixing it at random init, also collapses). The **EMA target is not necessary**: a weight-shared target works, the EMA helps. BN in the heads helps, but the early hypothesis that BN leaks implicit negatives was refuted: BYOL also works with GroupNorm + weight standardization.
+**What is necessary** (SimSiam ablations): the **stop-gradient** on the target branch (remove it and the model collapses immediately) and a **trained predictor** (removing it collapses; fixing it at random init also fails, though by non-convergence rather than collapse). The **EMA target is not necessary**: a weight-shared target works, the EMA helps. BN in the heads helps, but the early hypothesis that BN leaks implicit negatives was refuted: BYOL also works with GroupNorm + weight standardization.
 
 **Intuition**: with stop-gradient the problem behaves like alternating optimization (SimSiam's EM / k-means view: the target is a per-step fixed estimate), and analyses of the linear dynamics show the predictor aligning with the representation correlation matrix, leaving non-collapsed fixed points stable.
 
@@ -877,6 +1031,37 @@ Lineage: MoCo v2 adds SimCLR's MLP head and augmentations; MoCo v3 (ViT) drops t
         ],
         "links": [{"label": "BYOL (arXiv 2006.07733)", "url": "https://arxiv.org/abs/2006.07733"},
                   {"label": "SimSiam (arXiv 2011.10566)", "url": "https://arxiv.org/abs/2011.10566"}],
+    },
+    {
+        "id": "vis-alignment-uniformity",
+        "type": "math",
+        "track": "vision",
+        "concept": "Self-supervised learning",
+        "title": "Contrastive learning as alignment + uniformity on the hypersphere",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""Wang & Isola (2020) argue that contrastive learning optimizes two properties of L2-normalized embeddings $f(x)\in S^{d-1}$. Define the alignment and uniformity losses, show how the InfoNCE loss with $M$ negatives behaves as $M\to\infty$ and how it splits into these two terms, and explain what each property prevents and what the temperature $\tau$ controls.""",
+        "answer": r"""**Definitions** (with positive pairs $(x, y)\sim p_\text{pos}$ and independent $x, x'\sim p_\text{data}$):
+$$\mathcal L_\text{align} = \mathbb E_{(x,y)}\lVert f(x) - f(y)\rVert_2^2,\qquad \mathcal L_\text{uniform} = \log\mathbb E_{x,x'}\,e^{-t\lVert f(x) - f(x')\rVert_2^2}\ (t = 2).$$
+Uniformity is the log of the average pairwise Gaussian potential; it is minimized by spreading the features uniformly over the sphere.
+
+**InfoNCE decomposition**: $\mathcal L = \mathbb E\Big[-\log\frac{e^{f(x)^\top f(y)/\tau}}{e^{f(x)^\top f(y)/\tau} + \sum_{i=1}^{M} e^{f(x)^\top f(x_i^-)/\tau}}\Big]$. Split the log of the ratio and subtract $\log M$; as $M\to\infty$,
+$$\mathcal L - \log M \;\to\; -\frac1\tau\,\mathbb E\big[f(x)^\top f(y)\big] + \mathbb E_x\Big[\log\mathbb E_{x^-}e^{f(x)^\top f(x^-)/\tau}\Big].$$
+On the sphere $\lVert f(x) - f(y)\rVert^2 = 2 - 2f(x)^\top f(y)$, so the first term is alignment (up to constants) and the second pushes every embedding away from the whole data distribution: a uniformity term (same idea, with the log inside the outer expectation).
+
+**What each prevents**: alignment alone is minimized by a constant map (complete collapse); uniformity alone spreads points without regard to semantics. Together, positives cluster while the dataset fills the sphere, preserving information. Both metrics correlate with downstream linear-probe accuracy, and optimizing them directly works about as well as InfoNCE.
+
+**Temperature**: small $\tau$ makes the softmax over negatives peaky, so the gradient concentrates on the hardest (most similar) negatives and uniformity is enforced locally; large $\tau$ treats negatives evenly. Too small a $\tau$ can push apart semantically similar images (false negatives). The number of negatives matters because the finite-$M$ loss is a noisy estimate of the uniformity term, which is why SimCLR needs large batches and MoCo a queue.""",
+        "key_points": [
+            "alignment = E over positive pairs of ||f(x) - f(y)||^2 on the unit sphere",
+            "uniformity = log E over independent pairs of exp(-t ||f(x) - f(x')||^2), minimized by spreading features uniformly on the sphere",
+            "as M -> infinity, InfoNCE - log M -> -(1/tau) E[f(x).f(y)] + E_x log E_{x-} exp(f(x).f(x-)/tau): alignment term + uniformity term",
+            "||f(x) - f(y)||^2 = 2 - 2 f(x).f(y) on the sphere links the dot-product and distance forms",
+            "alignment alone collapses, uniformity alone ignores semantics; small tau focuses the gradient on the hardest negatives",
+        ],
+        "links": [{"label": "Alignment and uniformity (arXiv 2005.10242)", "url": "https://arxiv.org/abs/2005.10242"},
+                  {"label": "Lilian Weng: contrastive representation learning", "url": "https://lilianweng.github.io/posts/2021-05-31-contrastive/"}],
+        "source": "https://lilianweng.github.io/posts/2021-05-31-contrastive/",
     },
     {
         "id": "vis-dino-dinov2",
@@ -1305,6 +1490,65 @@ TP/FP = T F F T T; precision = 1, 1/2, 1/3, 1/2, 3/5; recall = 1/3, 1/3, 1/3, 2/
 
 Details that change numbers: (1) the VOC rule matches each detection to its **max-IoU** GT and calls it FP if that GT is taken; COCO instead matches to the best *unmatched* GT above threshold (the hidden two-box test gives 0.5 under VOC, 1.0 under COCO). (2) Interpolation: VOC2007 11-point, VOC2010+ all-point, COCO 101-point. (3) Duplicates of a matched object are FPs, which is why NMS quality affects AP. (4) Monotone envelope: AP integrates the max precision achievable at recall $\ge r$, so a late burst of TPs lifts earlier precision. (5) mAP = mean over classes; COCO AP averages over IoU thresholds 0.50:0.05:0.95 (rewarding localization), with up to 100 detections per image and size breakdowns AP$_S$/AP$_M$/AP$_L$. VOC "difficult" boxes (ignored, neither TP nor FP) are omitted here.""",
     },
+    {
+        "id": "vis-focal-loss",
+        "type": "code",
+        "track": "vision",
+        "concept": "Detection",
+        "title": "Sigmoid focal loss (RetinaNet), stable and normalized by positives",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement RetinaNet's sigmoid focal loss for dense classification.
+
+`focal_loss(logits, targets, alpha=0.25, gamma=2.0) -> float`
+
+- `logits`, `targets`: same shape (any), targets in $\{0, 1\}$ (one binary problem per anchor and class).
+- With $p = \sigma(x)$: $p_t = p$ if $y = 1$ else $1 - p$; $\alpha_t = \alpha$ if $y = 1$ else $1-\alpha$ (if `alpha is None`, $\alpha_t = 1$).
+- $\mathrm{FL} = -\alpha_t\,(1-p_t)^{\gamma}\log p_t$ per element; return the **sum** over all elements divided by $\max(1, \#\{y = 1\})$.
+- Must be stable for $|x| = 1000$ (no `log(sigmoid(x))`).
+
+**Example**
+```
+focal_loss([0.], [1.])  ->  0.25 * 0.5**2 * log 2 = 0.0433217...
+```""",
+        "starter": "def focal_loss(logits, targets, alpha=0.25, gamma=2.0):\n    import numpy as np\n    pass\n",
+        "solution": '''def focal_loss(logits, targets, alpha=0.25, gamma=2.0):
+    import numpy as np
+    x = np.asarray(logits, dtype=float)
+    y = np.asarray(targets, dtype=float)
+    ce = np.logaddexp(0.0, x) - y * x        # -log p_t, computed stably
+    p_t = np.exp(-ce)
+    loss = ce * (1.0 - p_t) ** gamma
+    if alpha is not None:
+        loss = loss * (y * alpha + (1.0 - y) * (1.0 - alpha))
+    return float(loss.sum() / max(1.0, y.sum()))
+''',
+        "setup": _FOCAL_REF,
+        "tests": [
+            {"call": "focal_loss(np.array([0.]), np.array([1.]))", "expect": "0.0625 * np.log(2.)"},
+            {"call": "focal_loss(np.array([2., -1., 0.5]), np.array([1., 0., 0.]), alpha=None, gamma=0.0)",
+             "expect": "np.log1p(np.exp(-2.)) + np.log1p(np.exp(-1.)) + np.log1p(np.exp(0.5))"},
+            {"call": "focal_loss(np.array([-1000., -1000., 1000.]), np.array([1., 0., 0.]))", "expect": "1000.0", "tol": 1e-9, "hidden": True},
+            {"call": "focal_loss(_rng(0).uniform(-5, 5, (4, 6)), (_rng(1).random((4, 6)) < 0.3).astype(float))",
+             "expect": "_focal_ref(_rng(0).uniform(-5, 5, (4, 6)), (_rng(1).random((4, 6)) < 0.3).astype(float), 0.25, 2.0)", "tol": 1e-9, "hidden": True},
+            {"call": "focal_loss(np.array([1.5, -0.3, 2.0]), np.zeros(3), alpha=0.5, gamma=1.0)",
+             "expect": "_focal_ref(np.array([1.5, -0.3, 2.0]), np.zeros(3), 0.5, 1.0)", "tol": 1e-9, "hidden": True},
+            {"call": "focal_loss(_rng(2).uniform(-4, 4, 50), (_rng(3).random(50) < 0.5).astype(float), alpha=None, gamma=3.0)",
+             "expect": "_focal_ref(_rng(2).uniform(-4, 4, 50), (_rng(3).random(50) < 0.5).astype(float), None, 3.0)", "tol": 1e-9, "hidden": True},
+        ],
+        "answer": r"""Compute the per-element BCE from logits stably, $\mathrm{ce} = \mathrm{softplus}(x) - yx = -\log p_t$, recover $p_t = e^{-\mathrm{ce}}$, multiply by the modulating factor $(1-p_t)^\gamma$ and $\alpha_t$, sum, divide by the number of positives. $O(n)$.
+
+Why it works: a dense detector scores ~100K anchors per image, almost all easy background. With plain CE their many small losses swamp the few positives. $(1-p_t)^\gamma$ shrinks the loss of well-classified examples (with $\gamma = 2$, an example at $p_t = 0.9$ gets $100\times$ less loss, at $0.968$ about $1000\times$), so training focuses on hard examples without sampling heuristics (OHEM, 1:3 sampling).
+
+RetinaNet details interviewers ask about:
+- **Normalize by the number of positive anchors**, not all anchors: the easy negatives contribute almost nothing, so dividing by 100K would shrink the gradient.
+- $\alpha = 0.25$ *down*-weights positives. That looks backwards, but it interacts with $\gamma$, which already removes most of the negatives' loss; the pair ($\gamma=2, \alpha=0.25$) was tuned jointly.
+- **Prior init**: set the final classification bias to $b = -\log\frac{1-\pi}{\pi}$ with $\pi = 0.01$, so every anchor starts predicting foreground with probability 0.01. Otherwise the background loss explodes in the first iterations.
+
+Pitfalls: using $(1-p)^\gamma$ instead of $(1-p_t)^\gamma$ for negatives, applying $\alpha$ to both classes, `log(sigmoid(x))` at $|x| = 1000$.""",
+        "links": [{"label": "Focal loss / RetinaNet (arXiv 1708.02002)", "url": "https://arxiv.org/abs/1708.02002"}],
+        "source": "https://arxiv.org/abs/1708.02002",
+    },
     # ================================================================== Detection (recall)
     {
         "id": "vis-detection-families",
@@ -1448,6 +1692,146 @@ bilinear_sample([[4, 8]], [-0.5, 1.5], [0, 0])          -> [2, 4]     (half weig
         "answer": r"""Gather the four neighbors with clipped indices, multiply each by its weight times an in-bounds mask, and sum. $O(MC)$. Bilinear interpolation reproduces any function linear in $x$ and $y$ exactly, a good unit test; it is differentiable in both the image values and the coordinates (piecewise linear), which is what makes spatial transformers, deformable conv/attention and learned warps trainable.
 
 Conventions that bite: PyTorch `grid_sample` takes normalized coordinates in $[-1, 1]$; with `align_corners=True`, $x_{pix} = (x+1)(W-1)/2$ (the convention here), with `False`, $x_{pix} = ((x+1)W - 1)/2$ (pixel edges at $\pm1$). Padding modes: zeros (here), border (clamp coordinates), reflection. RoIAlign samples a few regular points per bin with exactly this function and averages them, with no rounding of RoI coordinates; RoIPool's two quantizations caused the misalignment that hurt masks.""",
+    },
+    {
+        "id": "vis-transposed-conv",
+        "type": "code",
+        "track": "vision",
+        "concept": "Segmentation",
+        "title": "Transposed convolution (stride, padding, output_padding) and checkerboard overlap",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Implement a 2-D transposed convolution ("deconvolution"), the learned upsampling layer of FCN/U-Net decoders, with PyTorch's `ConvTranspose2d` semantics (no bias, no dilation, one image).
+
+`conv_transpose2d(x, w, stride=1, padding=0, output_padding=0) -> out`
+
+- `x`: `(C_in, H, W)`; `w`: `(C_in, C_out, k, k)` (PyTorch's layout for transposed convs: input channels first).
+- Scatter view: every input pixel $(i, j)$ adds `x[:, i, j]`-weighted copies of the kernel into a buffer at rows $is..is+k-1$, columns $js..js+k-1$: $\text{buf}[o, is+a, js+b] \mathrel{+}= \sum_c x[c,i,j]\,w[c,o,a,b]$.
+- Output size $H_{out} = (H-1)s - 2p + k + \text{output\_padding}$ (same for $W$); the output is the buffer with $p$ rows/columns removed at the top/left, then the first $H_{out}\times W_{out}$ entries (zeros beyond the buffer count as part of `output_padding`). `0 <= output_padding < stride`.
+- Return `(C_out, H_out, W_out)`.
+
+**Examples**
+```
+x = [[[1, 2], [3, 4]]], w = ones((1, 1, 2, 2)), stride 2
+-> [[[1,1,2,2], [1,1,2,2], [3,3,4,4], [3,3,4,4]]]
+x = [[[1, 2]]], w = [[[[1, 10], [100, 1000]]]], stride 1
+-> [[[1, 12, 20], [100, 1200, 2000]]]
+```""",
+        "starter": "def conv_transpose2d(x, w, stride=1, padding=0, output_padding=0):\n    import numpy as np\n    pass\n",
+        "solution": '''def conv_transpose2d(x, w, stride=1, padding=0, output_padding=0):
+    import numpy as np
+    x = np.asarray(x, dtype=float)
+    w = np.asarray(w, dtype=float)
+    C, H, W = x.shape
+    _, O, k, _ = w.shape
+    s, p, op = stride, padding, output_padding
+    Hb = (H - 1) * s + k + op
+    Wb = (W - 1) * s + k + op
+    buf = np.zeros((O, Hb, Wb))
+    for i in range(H):
+        for j in range(W):
+            buf[:, i * s:i * s + k, j * s:j * s + k] += np.einsum("c,cokl->okl", x[:, i, j], w)
+    Ho = (H - 1) * s - 2 * p + k + op
+    Wo = (W - 1) * s - 2 * p + k + op
+    return buf[:, p:p + Ho, p:p + Wo]
+''',
+        "setup": _CONVT_REF,
+        "tests": [
+            {"call": "conv_transpose2d(np.array([[[1., 2.], [3., 4.]]]), np.ones((1, 1, 2, 2)), stride=2)",
+             "expect": "np.array([[[1., 1, 2, 2], [1, 1, 2, 2], [3, 3, 4, 4], [3, 3, 4, 4]]])"},
+            {"call": "conv_transpose2d(np.array([[[1., 2.]]]), np.array([[[[1., 10.], [100., 1000.]]]]))",
+             "expect": "np.array([[[1., 12., 20.], [100., 1200., 2000.]]])"},
+            {"call": "conv_transpose2d(np.array([[[1., 2.], [3., 4.]]]), np.ones((1, 1, 2, 2)), stride=2, padding=1)",
+             "expect": "np.array([[[1., 2.], [3., 4.]]])", "hidden": True},
+            {"call": "conv_transpose2d(np.ones((1, 3, 3)), np.ones((1, 1, 3, 3)), stride=2)",
+             "expect": "np.outer([1., 1, 2, 1, 2, 1, 1], [1., 1, 2, 1, 2, 1, 1])[None]", "hidden": True},
+            {"call": "(lambda g: conv_transpose2d(g.standard_normal((3, 4, 5)), g.standard_normal((3, 2, 3, 3)), 2, 1, 1))(_rng(0))",
+             "expect": "(lambda g: _convT_gather(g.standard_normal((3, 4, 5)), g.standard_normal((3, 2, 3, 3)), 2, 1, 1))(_rng(0))", "hidden": True},
+            {"call": "_adjoint_gap(1, 2, 3, 4, 3, 4, 2, 1, 1, conv_transpose2d)",
+             "check": "abs(out[0]) < 1e-9 and out[1]", "hidden": True},
+            {"call": "_adjoint_gap(2, 3, 2, 5, 5, 3, 3, 2, 2, conv_transpose2d)",
+             "check": "abs(out[0]) < 1e-9 and out[1]", "hidden": True},
+            {"call": "conv_transpose2d(_rng(3).standard_normal((2, 3, 3)), _rng(4).standard_normal((2, 4, 3, 3)), 2, 1, 1).shape",
+             "expect": "(4, 6, 6)", "hidden": True},
+        ],
+        "answer": r"""Scatter-add one weighted kernel per input pixel into a buffer of size $(H-1)s + k + \text{op}$, then crop $p$ from the top/left. Cost $O(C_{in}C_{out}HWk^2)$, the same as the matching convolution. Equivalently: insert $s-1$ zeros between input pixels, pad by $k-1-p$, and run an ordinary convolution with the spatially flipped, channel-transposed kernel.
+
+**What it is**: the adjoint (transpose) of a strided convolution: $\langle \mathrm{conv}(z), x\rangle = \langle z, \mathrm{conv}^\top(x)\rangle$. So it is exactly the gradient of `conv2d` with respect to its input, which is how frameworks implement it. `output_padding` exists because several input sizes map to the same strided-conv output size; it picks the larger one (e.g. $k=3, s=2, p=1, \text{op}=1$ gives exact 2× upsampling).
+
+**Checkerboard artifacts**: when $k$ is not divisible by $s$, output pixels receive unequal numbers of kernel contributions (the `[1,1,2,1,2,1,1]` pattern above), so even a constant input produces a periodic pattern that the network must learn to cancel. Fixes: $k$ divisible by $s$, resize (nearest/bilinear) then conv, or sub-pixel convolution (pixel shuffle) with ICNR init. FCN initializes its upsampling deconvs to bilinear interpolation.
+
+Pitfalls: the weight layout is `(C_in, C_out, k, k)`, the reverse of `Conv2d`; padding *removes* border rows (it is the padding of the forward conv being transposed); overlapping windows must be accumulated, not assigned.""",
+        "links": [{"label": "Convolution arithmetic (arXiv 1603.07285)", "url": "https://arxiv.org/abs/1603.07285"},
+                  {"label": "Distill: deconvolution and checkerboard artifacts", "url": "https://distill.pub/2016/deconv-checkerboard/"}],
+        "source": "https://arxiv.org/abs/1603.07285",
+    },
+    {
+        "id": "vis-segmentation-miou",
+        "type": "code",
+        "track": "vision",
+        "concept": "Segmentation",
+        "title": "Semantic segmentation metrics: confusion matrix, per-class IoU, mIoU",
+        "difficulty": "easy",
+        "priority": 3,
+        "prompt": r"""Compute dataset-level semantic segmentation metrics.
+
+`seg_metrics(preds, targets, num_classes, ignore_index=255) -> dict`
+
+- `preds`, `targets`: lists of integer arrays (one pair per image; shapes may differ between images). Target pixels equal to `ignore_index` are excluded everywhere; all other values are in `[0, num_classes)`.
+- Accumulate **one** confusion matrix over the whole dataset (rows = ground truth, columns = prediction), then:
+  - `"iou"`: array `(num_classes,)`, $\mathrm{IoU}_c = \frac{TP_c}{TP_c + FP_c + FN_c}$; `nan` for a class that appears in neither predictions nor ground truth.
+  - `"miou"`: mean of the non-`nan` IoUs (float).
+  - `"pixel_acc"`: correct / counted pixels (float).
+- Vectorize per image (no Python loop over pixels).
+
+**Example**
+```
+target = [[0, 0, 1], [1, 2, 255]]; pred = [[0, 1, 1], [1, 0, 2]]; num_classes = 3
+-> pixel_acc = 3/5, iou = [1/3, 2/3, 0], miou = 1/3
+```""",
+        "starter": "def seg_metrics(preds, targets, num_classes, ignore_index=255):\n    import numpy as np\n    pass\n",
+        "solution": '''def seg_metrics(preds, targets, num_classes, ignore_index=255):
+    import numpy as np
+    n = num_classes
+    cm = np.zeros((n, n), dtype=np.int64)
+    for p, t in zip(preds, targets):
+        p = np.asarray(p).ravel().astype(np.int64)
+        t = np.asarray(t).ravel().astype(np.int64)
+        keep = t != ignore_index
+        cm += np.bincount(n * t[keep] + p[keep], minlength=n * n).reshape(n, n)
+    tp = np.diag(cm).astype(float)
+    union = cm.sum(axis=0) + cm.sum(axis=1) - tp
+    iou = np.full(n, np.nan)
+    ok = union > 0
+    iou[ok] = tp[ok] / union[ok]
+    return {"pixel_acc": float(tp.sum() / max(cm.sum(), 1)), "iou": iou, "miou": float(np.nanmean(iou))}
+''',
+        "setup": _SEG_REF,
+        "tests": [
+            {"call": "seg_metrics([np.array([[0, 1, 1], [1, 0, 2]])], [np.array([[0, 0, 1], [1, 2, 255]])], 3)",
+             "expect": "{'pixel_acc': 0.6, 'iou': np.array([1/3, 2/3, 0.]), 'miou': 1/3}"},
+            {"call": "seg_metrics([np.array([[0, 1, 1], [1, 0, 2]])], [np.array([[0, 0, 1], [1, 2, 255]])], 4)",
+             "expect": "{'pixel_acc': 0.6, 'iou': np.array([1/3, 2/3, 0., np.nan]), 'miou': 1/3}"},
+            {"call": "seg_metrics([np.array([0, 0, 0, 1]), np.array([1, 1])], [np.array([0, 0, 0, 0]), np.array([1, 1])], 2)",
+             "expect": "{'pixel_acc': 5/6, 'iou': np.array([0.75, 2/3]), 'miou': (0.75 + 2/3) / 2}", "hidden": True},
+            {"call": "seg_metrics(*_seg_case(0, 5, [(6, 7), (4, 9), (3, 3)]), 5)",
+             "expect": "_seg_ref(*_seg_case(0, 5, [(6, 7), (4, 9), (3, 3)]), 5)", "hidden": True},
+            {"call": "seg_metrics([np.array([[2, 2], [1, 1]])], [np.array([[2, 2], [1, 1]])], 3)",
+             "expect": "{'pixel_acc': 1.0, 'iou': np.array([np.nan, 1., 1.]), 'miou': 1.0}", "hidden": True},
+            {"call": "seg_metrics([np.array([3, 3, 1])], [np.array([1, 255, 1])], 4)",
+             "expect": "{'pixel_acc': 0.5, 'iou': np.array([np.nan, 0.5, np.nan, 0.]), 'miou': 0.25}", "hidden": True},
+        ],
+        "answer": r"""Encode each (target, prediction) pair as one integer `n*t + p` and `bincount` it into an $n\times n$ confusion matrix, after dropping ignored pixels. Then $TP$ is the diagonal, $TP+FN$ the row sums and $TP+FP$ the column sums. $O(\text{pixels} + n^2)$.
+
+Details that change reported numbers:
+- **Accumulate over the dataset**, then compute IoU (Cityscapes, VOC, ADE20K protocol). Averaging per-image mIoU weights images and rare classes differently. Example: image A has 4 class-0 pixels with one predicted as class 1; image B has 2 correct class-1 pixels. Dataset-level mIoU is (3/4 + 2/3)/2 = 0.708; the mean of per-image mIoUs is (0.375 + 1)/2 = 0.6875.
+- **Absent classes**: a class with empty union is `nan` and excluded; a class that is only *predicted* (never in ground truth) has IoU 0 and counts.
+- **Ignore label** (255 for boundaries/void) must be removed before `bincount`, or the index overflows the matrix.
+- **mIoU vs pixel accuracy**: pixel accuracy is dominated by large "stuff" classes (road, sky); mIoU weights every class equally, so small classes matter. Frequency-weighted IoU sits in between.
+
+Related: per-class Dice $= 2\,\mathrm{IoU}/(1+\mathrm{IoU})$ (F1 on pixels). Training losses that target these metrics (soft Dice, Lovász-softmax) help with heavy class imbalance, usually combined with cross-entropy.""",
+        "links": [{"label": "FCN (arXiv 1411.4038)", "url": "https://arxiv.org/abs/1411.4038"}],
+        "source": "https://arxiv.org/abs/1411.4038",
     },
     {
         "id": "vis-segmentation-unet-maskrcnn-sam",
@@ -1733,6 +2117,95 @@ $$N = \left\lceil\frac{\log(1-p)}{\log(1 - w^s)}\right\rceil = \left\lceil\frac{
 
 Compare: the 5-point essential-matrix solver needs $\lceil 145.05\rceil = 146$, the 4-point homography 72. The count is exponential in $s$, which is why minimal solvers matter (and why the 7-point algorithm beats 8-point inside RANSAC even though it returns up to 3 solutions). In practice $w$ is unknown, so the bound is updated adaptively from the best inlier ratio found so far; LO-RANSAC, PROSAC (sample high-quality matches first) and MAGSAC++ are the modern variants.""",
     },
+    # ================================================================== Depth estimation
+    {
+        "id": "vis-depth-ssi-loss",
+        "type": "code",
+        "track": "vision",
+        "concept": "Depth estimation",
+        "title": "Monocular depth losses: scale-and-shift alignment (MiDaS) and scale-invariant log loss",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Monocular depth is only defined up to scale (and, across datasets, up to scale and shift of inverse depth). Implement the two standard invariant losses.
+
+**1.** `ssi_align(pred, target, mask) -> (s, t, mse)`: over pixels where the boolean `mask` is true, find $(s, t) = \arg\min\sum (s\,\hat d + t - d)^2$ in closed form (2×2 normal equations), and return `mse` = mean of $(s\hat d + t - d)^2$ over the masked pixels. If `pred` is constant on the mask, return $s = 0$, $t = \text{mean}(d)$.
+
+**2.** `si_log_loss(pred_log, target_log, mask, lam=0.5) -> float` (Eigen et al.): with $g = (\log\hat d - \log d)$ on the masked pixels and $n$ their count, $\;\frac1n\sum g^2 - \frac{\lambda}{n^2}\big(\sum g\big)^2$.
+
+All inputs are float arrays of the same shape `(H, W)`.
+
+**Example**
+```
+pred = 2 * target + 3 (all pixels)       -> ssi_align = (0.5, -1.5, 0.0)
+si_log_loss(target + 0.7, target, m, 1.0) -> 0.0     (lam = 0 gives 0.49)
+```""",
+        "starter": "def ssi_align(pred, target, mask):\n    import numpy as np\n    pass\n\n\ndef si_log_loss(pred_log, target_log, mask, lam=0.5):\n    import numpy as np\n    pass\n",
+        "solution": '''def ssi_align(pred, target, mask):
+    import numpy as np
+    p = np.asarray(pred, dtype=float)[mask]
+    g = np.asarray(target, dtype=float)[mask]
+    n = p.size
+    spp, sp, spg, sg = (p * p).sum(), p.sum(), (p * g).sum(), g.sum()
+    det = n * spp - sp * sp
+    if det <= 1e-12 * max(1.0, n * spp):
+        s, t = 0.0, sg / n
+    else:
+        s = (n * spg - sp * sg) / det
+        t = (spp * sg - sp * spg) / det
+    return float(s), float(t), float(np.mean((s * p + t - g) ** 2))
+
+
+def si_log_loss(pred_log, target_log, mask, lam=0.5):
+    import numpy as np
+    g = (np.asarray(pred_log, dtype=float) - np.asarray(target_log, dtype=float))[mask]
+    n = g.size
+    return float((g ** 2).sum() / n - lam * g.sum() ** 2 / n ** 2)
+''',
+        "setup": _DEPTH_REF,
+        "tests": [
+            {"call": "(lambda T: ssi_align(2 * T + 3, T, np.ones_like(T, dtype=bool)))(_rng(0).uniform(1, 4, (5, 6)))",
+             "expect": "(0.5, -1.5, 0.0)", "tol": 1e-9},
+            {"call": "(lambda T: (si_log_loss(T + 0.7, T, np.ones_like(T, dtype=bool), 1.0), si_log_loss(T + 0.7, T, np.ones_like(T, dtype=bool), 0.0)))(_rng(1).standard_normal((4, 4)))",
+             "expect": "(0.0, 0.49)", "tol": 1e-9},
+            {"call": "ssi_align(*_depth_case(2, 8, 9))", "expect": "_ssi_ref(*_depth_case(2, 8, 9))", "tol": 1e-9, "hidden": True},
+            {"call": "(lambda P, T, M: ssi_align(np.where(M, P, 1e6), np.where(M, T, -1e6), M))(*_depth_case(3, 6, 6))",
+             "expect": "_ssi_ref(*_depth_case(3, 6, 6))", "tol": 1e-9, "hidden": True},
+            {"call": "ssi_align(np.full((3, 3), 2.0), np.arange(9.).reshape(3, 3), np.ones((3, 3), dtype=bool))",
+             "expect": "(0.0, 4.0, np.var(np.arange(9.)))", "tol": 1e-9, "hidden": True},
+            {"call": "si_log_loss(np.array([[1., -1.], [2., 9.]]), np.zeros((2, 2)), np.array([[True, True], [True, False]]))",
+             "expect": "16 / 9", "tol": 1e-12, "hidden": True},
+        ],
+        "answer": r"""**Alignment**: least squares for an affine fit of the prediction to the target, $\begin{bmatrix}\sum\hat d^2 & \sum\hat d\\ \sum\hat d & n\end{bmatrix}\begin{bmatrix}s\\t\end{bmatrix} = \begin{bmatrix}\sum\hat d d\\ \sum d\end{bmatrix}$, solved by Cramer's rule on the masked pixels only, then the residual is the loss. $O(n)$. Because the optimal $(s,t)$ is recomputed per image, the network is free to predict relative depth in any affine frame; gradients flow through the residual (the alignment can be treated as a function of the prediction or detached, both are used).
+
+**Why**: one image cannot fix absolute scale (a toy car vs a real car), and mixed datasets (stereo films with unknown baseline, SfM with arbitrary scale, laser scans) only agree up to an affine map of **inverse depth**. MiDaS aligns in disparity space with this loss (plus a robust median/MAD variant and a gradient-matching term), which is what made training on many datasets possible; Depth Anything scaled the same affine-invariant objective with pseudo-labeled data.
+
+**Eigen's scale-invariant log loss**: in log space a global scale is an additive constant $c$; with $\lambda = 1$ the loss is the variance of $g$, exactly invariant to $c$; $\lambda = 0$ is plain log-MSE; Eigen used $\lambda = 0.5$ to keep some absolute-scale signal.
+
+**Metric depth** needs extra information: known intrinsics (focal length sets scale), camera-conditioned models, or metric fine-tuning. Evaluation aligns first, then reports AbsRel and $\delta < 1.25$. Pitfalls: fitting scale only (misses the shift), including invalid pixels (sky, missing LiDAR) in the fit, dividing the second term by $n$ instead of $n^2$.""",
+        "links": [{"label": "MiDaS (arXiv 1907.01341)", "url": "https://arxiv.org/abs/1907.01341"},
+                  {"label": "Eigen et al. 2014 (arXiv 1406.2283)", "url": "https://arxiv.org/abs/1406.2283"}],
+        "source": "https://arxiv.org/abs/1907.01341",
+    },
+    {
+        "id": "vis-stereo-depth-error",
+        "type": "puzzle",
+        "track": "vision",
+        "concept": "Depth estimation",
+        "title": "Stereo depth from disparity and its error at range",
+        "difficulty": "easy",
+        "priority": 2,
+        "prompt": r"""A rectified stereo rig has focal length $f = 700$ px and baseline $B = 12$ cm. A point is matched with disparity $d = 14$ px, and the matcher's disparity error is $\pm 0.25$ px. To first order, what is the depth uncertainty of this point, in **centimeters** (one decimal)?""",
+        "final_answer": "10.7",
+        "accept": ["10.7", "10.71", "10.714"],
+        "answer_tol": 0.06,
+        "answer": r"""Rectified stereo: similar triangles give $Z = \frac{fB}{d} = \frac{700\cdot 0.12}{14} = 6$ m.
+
+Differentiate: $\left|\frac{\partial Z}{\partial d}\right| = \frac{fB}{d^2} = \frac{Z^2}{fB}$, so
+$$\delta Z = \frac{Z^2}{fB}\,\delta d = \frac{36}{84}\cdot 0.25 \approx 0.107\ \text{m} = \mathbf{10.7}\ \text{cm}.$$
+
+Depth error grows **quadratically** with distance (and the relative error $\delta Z/Z = \delta d/d$ grows linearly), so a rig that is accurate to millimeters at 1 m is off by decimeters at 6 m and by meters at 20 m. Levers: longer baseline (but more occlusion and a harder matching search), longer focal length (narrower field of view), sub-pixel disparity estimation. The same $Z^2$ law governs triangulation accuracy in SfM (small triangulation angles) and is why monocular depth networks are evaluated with relative metrics (AbsRel).""",
+        "source": "https://www.cs.ubc.ca/~lsigal/425_2025W2/Assignment5.html",
+    },
     # ================================================================== Neural rendering
     {
         "id": "vis-nerf-volume-rendering",
@@ -1842,5 +2315,99 @@ stopping when accumulated opacity saturates. The same compositing equation as Ne
         "links": [{"label": "TimeSformer (arXiv 2102.05095)", "url": "https://arxiv.org/abs/2102.05095"},
                   {"label": "ViViT (arXiv 2103.15691)", "url": "https://arxiv.org/abs/2103.15691"},
                   {"label": "VideoMAE (arXiv 2203.12602)", "url": "https://arxiv.org/abs/2203.12602"}],
+    },
+    # ================================================================== Motion & optical flow
+    {
+        "id": "vis-lucas-kanade",
+        "type": "code",
+        "track": "vision",
+        "concept": "Motion & optical flow",
+        "title": "Lucas-Kanade flow for one window, with the aperture check",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Estimate the optical flow of one window with Lucas-Kanade.
+
+`lucas_kanade(I0, I1, x, y, r) -> (flow, lam_min)`
+
+- `I0`, `I1`: float images `(H, W)`; content moves by $(u, v)$ from `I0` to `I1` ($u$ along columns/x, $v$ along rows/y).
+- Window: rows `y-r..y+r`, columns `x-r..x+r` (it never touches the border, so central differences are defined).
+- Gradients from `I0` by **central differences**: $I_x[i,j] = (I_0[i,j+1] - I_0[i,j-1])/2$, $I_y[i,j] = (I_0[i+1,j] - I_0[i-1,j])/2$; temporal $I_t = I_1 - I_0$.
+- Solve the 2×2 least-squares system from $I_x u + I_y v + I_t = 0$ over the window.
+- `lam_min`: smaller eigenvalue of $M = \sum \begin{bmatrix} I_x^2 & I_xI_y\\ I_xI_y & I_y^2\end{bmatrix}$ (float). If $\lambda_{\max} \le 0$ or $\lambda_{\min} < 10^{-8}\lambda_{\max}$, return `flow = [nan, nan]` (the aperture problem); otherwise `flow = np.array([u, v])`.
+
+**Example**
+```
+X, Y = coordinates centered at pixel (5, 5) of an 11x11 grid
+I0 = X**2 + Y**2;  I1 = (X - 0.3)**2 + (Y + 0.2)**2
+lucas_kanade(I0, I1, 5, 5, 2) -> (array([0.3, -0.2]), 200.0)     # exact for a quadratic and a symmetric window
+```""",
+        "starter": "def lucas_kanade(I0, I1, x, y, r):\n    import numpy as np\n    pass\n",
+        "solution": '''def lucas_kanade(I0, I1, x, y, r):
+    import numpy as np
+    I0 = np.asarray(I0, dtype=float)
+    I1 = np.asarray(I1, dtype=float)
+    ys, xs = slice(y - r, y + r + 1), slice(x - r, x + r + 1)
+    Ix = (I0[ys, x - r + 1:x + r + 2] - I0[ys, x - r - 1:x + r]) / 2
+    Iy = (I0[y - r + 1:y + r + 2, xs] - I0[y - r - 1:y + r, xs]) / 2
+    It = I1[ys, xs] - I0[ys, xs]
+    M = np.array([[np.sum(Ix * Ix), np.sum(Ix * Iy)], [np.sum(Ix * Iy), np.sum(Iy * Iy)]])
+    b = -np.array([np.sum(Ix * It), np.sum(Iy * It)])
+    lam = np.linalg.eigvalsh(M)
+    if lam[1] <= 0 or lam[0] < 1e-8 * lam[1]:
+        return np.array([np.nan, np.nan]), float(lam[0])
+    return np.linalg.solve(M, b), float(lam[0])
+''',
+        "setup": _LK_REF,
+        "tests": [
+            {"call": "lucas_kanade(_quad(11), _quad(11, 0.3, -0.2), 5, 5, 2)", "expect": "(np.array([0.3, -0.2]), 200.0)", "tol": 1e-9},
+            {"call": "(lambda X, Y: lucas_kanade(3 * X + 2 * Y, 3 * X + 2 * Y - 0.5, 5, 5, 2))(*np.meshgrid(np.arange(11.), np.arange(11.)))",
+             "check": "bool(np.all(np.isnan(out[0]))) and abs(out[1]) < 1e-6"},
+            {"call": "lucas_kanade(_quad(11), _quad(11, 0.3, -0.2), 3, 6, 1)",
+             "expect": "_lk_ref(_quad(11), _quad(11, 0.3, -0.2), 3, 6, 1)", "tol": 1e-9, "hidden": True},
+            {"call": "lucas_kanade(_blobs(24), _blobs(24, 0.4, -0.25), 10, 11, 3)[0]",
+             "check": "np.all(np.abs(out - np.array([0.4, -0.25])) < 0.05)", "hidden": True},
+            {"call": "(lambda A, B: lucas_kanade(A, B, 6, 7, 3))(_rng(0).standard_normal((15, 15)), _rng(1).standard_normal((15, 15)))",
+             "expect": "(lambda A, B: _lk_ref(A, B, 6, 7, 3))(_rng(0).standard_normal((15, 15)), _rng(1).standard_normal((15, 15)))", "tol": 1e-9, "hidden": True},
+            {"call": "lucas_kanade(np.ones((9, 9)), np.ones((9, 9)), 4, 4, 2)",
+             "check": "bool(np.all(np.isnan(out[0]))) and out[1] == 0.0", "hidden": True},
+        ],
+        "answer": r"""Slice the window, form $I_x, I_y, I_t$, build the 2×2 normal equations $M\,[u, v]^\top = -[\sum I_xI_t, \sum I_yI_t]^\top$ and solve. $O(r^2)$ per window.
+
+The eigenvalue check *is* the aperture problem: on a straight edge or a linear ramp every gradient points the same way, $M$ is rank 1, and only the normal flow is determined; on flat regions both eigenvalues are ~0. Requiring a large $\lambda_{\min}$ is exactly the Shi-Tomasi "good features to track" criterion (Harris uses a related corner score on the same matrix), which is why KLT tracks corners.
+
+Limits: the linearization assumes motion of about a pixel or less, so real implementations run **coarse-to-fine** on an image pyramid, warp `I1` by the current estimate and iterate (iterative LK); Gaussian-weighted windows reduce the influence of far pixels. The quadratic example is exact because central differences differentiate quadratics exactly and the symmetric window cancels the $u^2 + v^2$ term; off-center windows or real images give small biases. Pitfalls: the sign of $I_t$, swapping rows/columns ($u$ is along x), forward differences (biased by half a pixel), and solving a singular $M$.""",
+        "links": [{"label": "CS231A notes: optical and scene flow", "url": "https://stanford.edu/class/cs231a/course_notes/09-optical-flow.pdf"}],
+        "source": "https://stanford.edu/class/cs231a/course_notes/09-optical-flow.pdf",
+    },
+    {
+        "id": "vis-optical-flow",
+        "type": "math",
+        "track": "vision",
+        "concept": "Motion & optical flow",
+        "title": "Optical flow: brightness constancy, aperture problem, Lucas-Kanade, RAFT",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Derive the optical-flow constraint from brightness constancy and explain why a single pixel cannot determine its flow. Derive the Lucas-Kanade least-squares solution, state when it is well-posed, and say how large motions are handled. How do learned methods such as RAFT differ?""",
+        "answer": r"""**Constraint**: brightness constancy $I(x+u, y+v, t+1) = I(x, y, t)$; a first-order Taylor expansion (small motion) gives
+$$I_x u + I_y v + I_t = 0.$$
+One equation, two unknowns: only the **normal flow**, the component along $\nabla I$, equals $-I_t/\lVert\nabla I\rVert$. Motion along an edge is invisible locally: the **aperture problem**.
+
+**Lucas-Kanade**: assume the flow is constant over a small window (spatial coherence). Stack the constraints, $A\,[u, v]^\top = -b$, and solve the normal equations
+$$\underbrace{\sum\begin{bmatrix} I_x^2 & I_xI_y\\ I_xI_y & I_y^2\end{bmatrix}}_{M}\begin{bmatrix}u\\v\end{bmatrix} = -\begin{bmatrix}\sum I_xI_t\\ \sum I_yI_t\end{bmatrix}.$$
+$M$ is the structure tensor. Well-posed when **both eigenvalues are large** (corners, texture); one large eigenvalue = edge (aperture), both small = flat region. This is the same matrix and criterion as Harris / Shi-Tomasi corners, which is why sparse trackers (KLT) track corners.
+
+**Large motions** break the linearization (roughly 1 px): coarse-to-fine **image pyramids**, warping by the current estimate, and iterating. Dense global methods (Horn-Schunck) add a smoothness prior instead of a window. Failure modes: occlusions, illumination change, motion boundaries.
+
+**Learned flow**: FlowNet regresses flow with a correlation layer; PWC-Net uses a pyramid, warping and a local cost volume. **RAFT** extracts per-pixel features, builds an **all-pairs 4-D correlation volume** (pooled into a pyramid), and keeps one high-resolution flow field that a recurrent (GRU) update operator refines iteratively by looking up correlations around the current estimate. Trained on synthetic data (FlyingChairs/Things, Sintel) and evaluated by end-point error; unsupervised variants use a photometric loss with occlusion masks, i.e. brightness constancy again.""",
+        "key_points": [
+            "brightness constancy plus a first-order Taylor expansion gives I_x u + I_y v + I_t = 0",
+            "one equation per pixel: only the normal flow along the gradient is determined (aperture problem)",
+            "Lucas-Kanade: constant flow over a window, least squares with the structure tensor M = sum [[Ix^2, IxIy], [IxIy, Iy^2]]; solution -M^-1 [sum IxIt, sum IyIt]",
+            "well-posed only if both eigenvalues of M are large (corners/texture), the Harris / Shi-Tomasi criterion",
+            "large motion: coarse-to-fine pyramids with warping and iteration; RAFT uses an all-pairs correlation volume and iterative recurrent (GRU) flow updates",
+        ],
+        "links": [{"label": "CS231A notes: optical and scene flow", "url": "https://stanford.edu/class/cs231a/course_notes/09-optical-flow.pdf"},
+                  {"label": "RAFT (arXiv 2003.12039)", "url": "https://arxiv.org/abs/2003.12039"}],
+        "source": "https://stanford.edu/class/cs231a/course_notes/09-optical-flow.pdf",
     },
 ]

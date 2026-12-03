@@ -42,6 +42,8 @@ logit_lens(np.array([[1., 0., 0.], [0., 2., 0.]]), np.ones(3), np.zeros(3), np.e
             {"call": "logit_lens(np.array([[2., 0., 0.]]), np.ones(3), np.zeros(3), np.array([[1., 1., 0.], [0., 0., 1.], [0., 0., 0.]]), k=2)", "expect": "np.array([[0, 1]])", "hidden": True},
             {"call": "(lambda R, g, b, W: bool(np.array_equal(logit_lens(R, g, b, W, k=4), logit_lens(3.0 * R + 7.0, g, b, W, k=4))))(np.random.randn(5, 8), np.random.rand(8) + 0.5, np.random.randn(8), np.random.randn(8, 12))", "expect": "True", "hidden": True},
             {"call": "logit_lens(np.random.randn(3, 5), np.ones(5), np.zeros(5), np.random.randn(5, 7), k=7)", "check": "out.shape == (3, 7) and all(sorted(r) == list(range(7)) for r in out.tolist())", "hidden": True},
+            {"call": "logit_lens(np.array([[3., 1., 2.]]), np.ones(3), np.array([0., 0., 5.]), np.eye(3), k=3)", "expect": "np.array([[2, 0, 1]])", "hidden": True},
+            {"call": "logit_lens(np.array([[1., 1., 0.]]), np.ones(3), np.zeros(3), np.eye(3), k=3)", "expect": "np.array([[0, 1, 2]])", "hidden": True},
         ],
         "answer": r"""Normalize each row with its own mean and population variance, apply $\gamma,\beta$, multiply by $W_U$, then take a stable descending argsort (`np.argsort(-logits, kind="stable")`). Cost $O(LdV)$, vectorized over layers.
 
@@ -118,6 +120,7 @@ probe_selectivity(np.array([[0.], [1.], [2.], [3.]]), np.array([0, 0, 1, 1]),
             {"call": "probe_selectivity(np.array([[100.], [101.], [102.], [103.]]), np.array([0, 0, 1, 1]), np.array([[100.5], [102.5]]), np.array([0, 1]), np.array([0, 1, 0, 1]), np.array([1, 0]), 0.1)", "expect": "(1.0, 0.0, 1.0)", "hidden": True},
             {"call": "probe_selectivity(*make_probe_data(1, n_types=6, d=16, noise=0.1), 1.0)", "expect": "(0.9666666666666667, 1.0, -0.033333333333333326)", "hidden": True},
             {"call": "probe_selectivity(*make_probe_data(2, n_types=60, d=4, noise=0.5), 1.0)", "expect": "(0.9333333333333333, 0.6, 0.33333333333333337)", "hidden": True},
+            {"call": "probe_selectivity(np.array([[0.], [1.], [2.]]), np.array([0, 1, 1]), np.array([[0.4], [1.5]]), np.array([1, 1]), np.array([1, 0, 0]), np.array([0, 1]), 2.0)", "expect": "(1.0, 0.5, 0.5)", "hidden": True},
         ],
         "answer": r"""Centre $X$ and $t$ so the intercept drops out, solve the $d\times d$ ridge system with `np.linalg.solve` (never form an inverse), then recover $b = \bar t - \bar x^\top w$. Two fits cost $O(nd^2 + d^3)$.
 
@@ -194,6 +197,7 @@ patch_recovery(np.array([1., 0.]), np.array([0., 1.]),
             {"call": "(lambda xc, xk, Wh, WU: (patch_recovery(xc, xk, Wh, np.zeros((5, 3)), np.zeros((3, 5)), WU, 0, 4), (xc - xk) @ (WU[:, 0] - WU[:, 4])))(np.random.randn(5), np.random.randn(5), np.random.randn(4, 5, 5), np.random.randn(5, 6))", "check": "abs(out[0][2].sum() + out[1] / (out[0][0] - out[0][1]) - 1) < 1e-9", "hidden": True},
             {"call": "patch_recovery(*_and_gate())", "expect": "(0.5, 0.0, np.array([0., 0.]))", "hidden": True},
             {"call": "patch_recovery(np.random.randn(3), np.random.randn(3), np.concatenate([np.zeros((1, 3, 3)), np.random.randn(2, 3, 3)]), np.random.randn(3, 4), np.random.randn(4, 3), np.random.randn(3, 3), 0, 1)", "check": "abs(out[2][0]) < 1e-12 and out[2].shape == (3,)", "hidden": True},
+            {"call": "patch_recovery(np.array([1.]), np.array([-1.]), np.array([[[1.]], [[2.]]]), np.array([[1.]]), np.array([[1.]]), np.array([[1., 0.]]), 0, 1)", "expect": "(8.0, -4.0, np.array([1 / 6, 1 / 3]))", "hidden": True},
         ],
         "answer": r"""Write one forward function that can override a single component's output. Run the clean input once and cache every $c_h$, run the corrupted input once, then do one patched corrupted run per head: $H + 2$ forward passes in total. A recovery of 0 means the patch did nothing and 1 means it fully restored clean behaviour. Values below 0 or above 1 are possible.
 
@@ -248,6 +252,7 @@ sae_forward(np.array([[2., 0.], [0., 1.]]), np.array([[1., 0., -1.], [0., 1., -1
             {"call": "sae_forward(np.array([[1., 2.], [3., 4.]]), np.random.randn(2, 3), -100. * np.ones(3), np.array([[0., 0.], [1., 0.], [0., 2.]]), np.array([1., 1.]), 0.3)", "expect": "(np.array([[1., 1.], [1., 1.]]), 7.0, 3)", "hidden": True},
             {"call": "(lambda X, We, be, Wd, bd: (sae_forward(X, We, be, Wd, bd, 0.1)[1], sae_forward(X, We, be, 5.0 * Wd, bd, 0.1)[1]))(np.random.randn(5, 3), np.random.randn(3, 6), np.random.randn(6), np.random.randn(6, 3), np.random.randn(3))", "check": "abs(out[0] - out[1]) < 1e-9", "hidden": True},
             {"call": "sae_forward(np.random.randn(8, 5) + 2.0, np.random.randn(5, 12), np.random.randn(12) - 1.0, np.random.randn(12, 5), 2.0 * np.ones(5), 0.2)", "expect": "(np.array([[4.329410267555706, 0.9834510768824296, -1.7146461463558644, -4.606510437414906, 9.6419266248385], [0.700307415951156, 2.0322423421863305, 0.011926095744431597, 0.39419962831449173, 4.242281530678859], [2.9695916325094593, 2.5539837448601834, 1.177560404143049, -0.3411414549559102, 3.3386100925780555], [1.9104600582537883, 2.4741430743800157, 1.6000309986983519, 1.5504157896253266, 2.333476177004466], [-0.9417760334280176, 2.601559591528438, 1.3722053072641442, -0.09906358363514745, 4.200350528051404], [-1.568900997847058, -1.9111987810319886, -2.833168982656968, -2.4002298877022064, 8.617895370976736], [1.0230807506575763, 3.5299254457541016, 1.1757930102535958, 3.269039298383542, 3.9747170071052143], [2.1209972949938685, 2.8757059680052537, 1.6630616752877962, 1.2277923571051748, 3.17300922606803]]), 38.471434388312844, 1)", "hidden": True},
+            {"call": "sae_forward(np.array([[1., 1.]]), np.eye(2), np.array([0., -0.5]), np.array([[2., 0.], [0., 3.]]), np.array([1., 0.]), 0.2)", "expect": "(np.array([[1., 0.5]]), 0.35, 1)", "hidden": True},
         ],
         "answer": r"""Normalize the decoder rows with a guarded division, encode, decode, and average the per-example squared error and L1 norm. Dead latents are columns of $f$ that are zero on every row. In practice they are tracked over millions of tokens, not one batch. Cost $O(Bdm)$.
 
@@ -306,6 +311,7 @@ integrated_gradients(np.array([1., 0.]), np.zeros(2), np.array([[1., 0.]]), np.z
             {"call": "integrated_gradients(np.random.randn(3), 0.5 * np.random.randn(3), np.random.randn(5, 3), np.random.randn(5), np.random.randn(5), m=16)", "expect": "(np.array([0.5344156215456783, -0.06366642996455567, 0.5852330167118496]), -0.015757038308903182)", "hidden": True},
             {"call": "integrated_gradients(np.ones(3), np.ones(3), np.random.randn(4, 3), np.random.randn(4), np.random.randn(4), m=10)", "expect": "(np.zeros(3), 0.0)", "hidden": True},
             {"call": "integrated_gradients(np.array([1.]), np.array([-1.]), np.array([[10.]]), np.zeros(1), np.array([1.]), m=400)", "check": "abs(out[0][0] - 2 * np.tanh(10.)) < 0.02 and 10 * (1 - np.tanh(10.) ** 2) < 1e-6", "hidden": True},
+            {"call": "integrated_gradients(np.array([2.]), np.array([0.]), np.array([[1.]]), np.zeros(1), np.array([1.]), m=2)", "expect": "(np.array([2 - np.tanh(1.) ** 2 - np.tanh(2.) ** 2]), 2 - np.tanh(1.) ** 2 - np.tanh(2.) ** 2 - np.tanh(2.))", "hidden": True},
         ],
         "answer": r"""Stack the $m$ interpolation points into one `(m, n)` matrix and compute every gradient at once: `(v * (1 - T**2)) @ W` gives one gradient per row. Average the rows and multiply by $(x - x')$. Cost $O(mhn)$.
 
@@ -357,6 +363,7 @@ grad_x_input(np.array([1., 2.]), np.array([[1., -1.], [1., 1.]]), np.zeros(2), n
             {"call": "grad_x_input(np.random.randn(4), np.random.randn(6, 4), np.zeros(6), np.random.randn(6))", "check": "abs(out[0].sum() - out[1]) < 1e-9", "hidden": True},
             {"call": "grad_x_input(np.array([1., -1.]), np.array([[1., 1.]]), np.zeros(1), np.array([3.]))", "expect": "(np.array([0., 0.]), 0.0)", "hidden": True},
             {"call": "grad_x_input(np.random.randn(3), np.random.randn(5, 3), np.random.randn(5), np.random.randn(5), c=-0.2)", "expect": "(np.array([0.8215554193062442, -0.8017868920553912, 0.5380444004719426]), -1.9450226010659624)", "hidden": True},
+            {"call": "grad_x_input(np.array([2., -1.]), np.array([[1., 1.], [1., -1.]]), np.array([0., 0.5]), np.array([3., -1.]), c=1.0)", "expect": "(np.array([4., -4.]), 0.5)", "hidden": True},
         ],
         "answer": r"""One forward pass gives $z = Wx + b$. Mask with $\mathbb 1[z > 0]$, backpropagate through $W^\top$, and multiply elementwise by $x$. Cost $O(hn)$.
 
@@ -417,6 +424,7 @@ steer_effect(np.array([[1., 1.], [3., 1.]]), np.array([[0., 1.], [0., 1.]]),
             {"call": "(lambda P, N, H: steer_effect(P, N, H, P.mean(0) - N.mean(0), 0.3, 2.0))(np.random.randn(5, 3) + np.array([1., 2., 0.]), np.random.randn(5, 3), np.random.randn(4, 3))", "check": "abs(out[3] - 1 / (1 + np.exp(-0.3))) < 1e-9 and out[2] > out[1]", "hidden": True},
             {"call": "(lambda A, H: steer_effect(A, A.copy(), H, np.array([1., -1., 0.5]), 0.1, 3.0))(np.random.randn(4, 3), np.random.randn(2, 3))", "check": "np.allclose(out[0], 0) and abs(out[1] - out[2]) < 1e-12 and abs(out[1] - out[3]) < 1e-12", "hidden": True},
             {"call": "steer_effect(np.random.randn(8, 5), np.random.randn(8, 5) - 0.5, np.random.randn(6, 5), np.random.randn(5), 0.4, -2.0)", "expect": "(np.array([0.569019517385372, 1.9446734803753278, 0.9127540960673992, 1.331618002899656, 1.1727824767940844]), 0.7406371308772858, 0.058817981368009586, 0.5963173096304911)", "hidden": True},
+            {"call": "steer_effect(np.array([[2., 0.], [2., 2.]]), np.array([[0., 0.], [0., 2.]]), np.array([[1., 1.]]), np.array([1., 1.]), 0.0, 0.5)", "expect": "(np.array([2., 0.]), 1 / (1 + np.exp(-2.)), 1 / (1 + np.exp(-3.)), 1 / (1 + np.exp(-1.)))", "hidden": True},
         ],
         "answer": r"""Two means and a difference give $v$. The readout is a logistic probe applied row-wise, and ablation subtracts the projection onto $\hat v$. Cost $O((n + B)d)$. Use a stable sigmoid, e.g. $\tfrac12(1 + \tanh(z/2))$.
 
@@ -483,6 +491,7 @@ head_scores(np.array(A, dtype=float), [5, 7, 9, 5, 7, 9])  -> (0.2, 1.0)
             {"call": "head_scores(uniform_causal(3), [0, 1, 2])", "expect": "(5 / 12, 0.0)", "hidden": True},
             {"call": "head_scores(np.eye(8, k=-1) + np.diag([1.] + [0.] * 7), list(range(4)) * 2)", "expect": "(1.0, 0.0)", "hidden": True},
             {"call": "head_scores(np.ones((1, 1)), [7])", "expect": "(0.0, 0.0)", "hidden": True},
+            {"call": "head_scores(np.array([[1, 0, 0, 0], [.5, .5, 0, 0], [.2, .6, .2, 0], [.1, .3, .2, .4]]), [1, 2, 1, 1])", "expect": "(1.3 / 3, 0.65)", "hidden": True},
         ],
         "answer": r"""The previous-token score averages the sub-diagonal $A_{i,i-1}$. For induction, find every earlier occurrence $k < i$ of the current token and sum the attention to the positions just after them, $j = k + 1$. Average only over queries that have at least one target. This is $O(T^2)$ as written, or $O(T)$ with a dictionary of positions per token.
 
@@ -542,6 +551,7 @@ superposition_stats(np.array([[1., -1.]]), np.zeros(2), np.array([[1., 0.], [0.,
             {"call": "superposition_stats(np.array([[1., 0., 0.], [0., 1., 0.]]), np.zeros(3), np.array([[1., 1., 1.]]), np.array([1., 1., 0.5]))", "expect": "(0.5, np.array([0., 0., 0.]), np.array([1., 1., 0.]))", "hidden": True},
             {"call": "superposition_stats(np.random.randn(3, 6), -0.1 * np.random.rand(6), np.random.rand(8, 6) * (np.random.rand(8, 6) < 0.3), 0.9 ** np.arange(6))", "expect": "(8.74502821494058, np.array([10.132648529139964, 13.319857847722043, 14.524757085911013, 9.890993137285246, 9.408504914742505, 2.744851503382528]), np.array([0.3119387427945819, 0.014635599460214074, 0.07428747337653503, 0.34895660616068996, 0.378947819943956, 0.5313493773072299]))", "hidden": True},
             {"call": "superposition_stats(np.eye(3), np.zeros(3), np.random.rand(4, 3), np.ones(3))", "expect": "(0.0, np.zeros(3), np.ones(3))", "hidden": True},
+            {"call": "superposition_stats(np.array([[1., 0., 1.], [0., 2., 0.]]), np.array([0., 0., -0.5]), np.array([[1., 0., 0.]]), np.ones(3))", "expect": "(0.25, np.array([1., 0., 1.]), np.array([0.5, 1., 0.5]))", "hidden": True},
         ],
         "answer": r"""The hidden layer is $XW^\top$ and the reconstruction is $\mathrm{ReLU}(XW^\top W + b)$. Column norms give $\|W_i\|$. With unit columns $\hat W$, the matrix $\hat W^\top W$ holds every $\hat W_i\cdot W_j$: square it, take row sums, and remove the diagonal for interference. Cost $O(Bmn + mn^2)$.
 
@@ -594,6 +604,7 @@ mia_eval([0.9, 0.8, 0.4, 0.3], [0.7, 0.2, 0.1, 0.05], 0.0)  -> (0.5, 0.75)
             {"call": "mia_eval([1., 1., 0.], [1., 0., 0.], 0.0)", "expect": "(0.0, 1 / 3)", "hidden": True},
             {"call": "mia_eval(-np.random.exponential(0.8, 300), -np.random.exponential(1.0, 300), 0.015)", "expect": "(0.023333333333333334, 0.10666666666666669)", "hidden": True},
             {"call": "mia_eval([5., 6., 7.], [1., 2., 3.], 0.0)", "expect": "(1.0, 1.0)", "hidden": True},
+            {"call": "mia_eval([3., 2., 2., 1.], [2., 1., 0., 0.], 0.25)", "expect": "(0.75, 0.5)", "hidden": True},
         ],
         "answer": r"""Sweep every distinct score as a threshold, plus $-\infty$. Compute TPR and FPR with a strict `>`. Keep the best TPR among thresholds within the FPR budget, and the largest TPR − FPR. The broadcast version is $O(n^2)$; sorting once gives $O(n\log n)$.
 
@@ -654,6 +665,8 @@ asr_ci(np.array([[1, 0], [0, 0], [1, 1], [0, 1]]))  -> (0.5, 0.75, lo, hi)   # l
             {"call": "asr_ci((np.random.rand(40, 5) < np.random.rand(40, 1)).astype(int), n_boot=500, alpha=0.1, seed=3)", "expect": "(0.485, 0.8, 0.395, 0.5752499999999997)", "hidden": True},
             {"call": "asr_ci(np.zeros((5, 4)), n_boot=200)", "expect": "(0.0, 0.0, 0.0, 0.0)", "hidden": True},
             {"call": "asr_ci((np.random.rand(30, 8) < 0.3).astype(int), n_boot=300, seed=7)", "check": "out[2] <= out[0] <= out[3] and out[0] <= out[1]", "hidden": True},
+            {"call": "asr_ci(np.array([[1, 0, 0, 1]]))", "expect": "(0.5, 1.0, 0.5, 0.5)", "hidden": True},
+            {"call": "asr_ci(np.array([[1, 1], [0, 0]]), n_boot=4000)", "expect": "(0.5, 0.5, 0.0, 1.0)", "hidden": True},
         ],
         "answer": r"""Per-attempt ASR is the grand mean, and any-of-$k$ is the fraction of rows with a success. The bootstrap resamples **prompts** (rows) with replacement, keeping each prompt's $k$ attempts together, and takes percentiles of the resampled grand means. Cost $O(n_\text{boot}Pk)$.
 
@@ -1352,23 +1365,523 @@ Numbers: group a: $0.5(0.8) + 0.5(0.1) = 0.45$. Group b: $0.2(0.8) + 0.8(0.1) = 
 - DP-SGD bounds it.""",
         "links": [{"label": "Carlini et al. 2019 (The Secret Sharer)", "url": "https://arxiv.org/abs/1802.08232"}],
     },
+    # ================================================================== added in the 2026-12 quality pass
     {
-        "id": "int-w2s-pgr",
-        "type": "puzzle",
+        "id": "int-dla-logit-diff",
+        "type": "code",
+        "track": "interp",
+        "concept": "Transformer circuits",
+        "title": "Direct logit attribution through a frozen final LayerNorm",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""At the final position, the residual stream is a sum of component outputs: $x = \sum_i c_i$ (embedding, every head, every MLP). The model reads it as $\mathrm{logits} = \mathrm{LN}(x)\,W_U$ with
+$$\mathrm{LN}(x) = \gamma\odot\frac{x - \mu(x)\mathbf 1}{\sigma(x)} + \beta,\qquad \sigma(x) = \sqrt{\mathrm{var}(x) + \epsilon},$$
+where $\mu$ and $\mathrm{var}$ are the mean and population variance over the $d$ coordinates.
+
+Implement **direct logit attribution** for the logit difference between tokens `a` and `b`. Freeze the scale $\sigma(x)$ at its value on the full stream; LN is then affine, so
+$$\mathrm{contrib}_i = \frac{\big(\gamma\odot(c_i - \mu(c_i)\mathbf 1)\big)\cdot\big(W_U[:,a] - W_U[:,b]\big)}{\sigma(x)},\qquad \text{bias} = \beta\cdot\big(W_U[:,a] - W_U[:,b]\big).$$
+
+Signature: `dla(comps, gamma, beta, W_U, a, b, eps=1e-5)`
+- `comps`: `(C, d)`, one row per component. `gamma`, `beta`: `(d,)`. `W_U`: `(d, V)`.
+- Return `(contrib, bias)`: a `(C,)` float array and a float. `contrib.sum() + bias` must equal the model's true logit difference.
+
+**Example**
+```
+dla(np.array([[1., 0., 0.], [0., 2., 0.]]), np.ones(3), np.zeros(3), np.eye(3), 1, 2)
+  -> (array([0., 2.44947]), 0.0)     # 2 / sqrt(2/3 + 1e-5); component 0 has no direct effect
+```""",
+        "starter": "def dla(comps, gamma, beta, W_U, a, b, eps=1e-5):\n    import numpy as np\n    pass\n",
+        "solution": r"""def dla(comps, gamma, beta, W_U, a, b, eps=1e-5):
+    import numpy as np
+    C = np.asarray(comps, dtype=float)
+    W_U = np.asarray(W_U, dtype=float)
+    x = C.sum(axis=0)
+    sigma = np.sqrt(x.var() + eps)
+    direction = W_U[:, a] - W_U[:, b]
+    centred = C - C.mean(axis=1, keepdims=True)
+    contrib = (centred * np.asarray(gamma, dtype=float)) @ direction / sigma
+    return contrib, float(np.asarray(beta, dtype=float) @ direction)
+""",
+        "setup": r"""def _true_ld(C, g, bb, W, a, b, eps=1e-5):
+    x = np.asarray(C, dtype=float).sum(axis=0)
+    ln = g * (x - x.mean()) / np.sqrt(x.var() + eps) + bb
+    lg = ln @ W
+    return float(lg[a] - lg[b])
+""",
+        "tests": [
+            {"call": "dla(np.array([[1., 0., 0.], [0., 2., 0.]]), np.ones(3), np.zeros(3), np.eye(3), 1, 2)", "expect": "(np.array([0., 2 / np.sqrt(2 / 3 + 1e-5)]), 0.0)"},
+            {"call": "(lambda C, g, bb, W: (dla(C, g, bb, W, 2, 5), _true_ld(C, g, bb, W, 2, 5)))(np.random.randn(5, 6), 1 + 0.2 * np.random.randn(6), 0.3 * np.random.randn(6), np.random.randn(6, 8))", "check": "out[0][0].shape == (5,) and abs(out[0][0].sum() + out[0][1] - out[1]) < 1e-9"},
+            {"call": "dla(np.array([[1., 0., 0.], [0., 2., 0.]]), np.array([1., 2., 3.]), np.zeros(3), np.eye(3), 1, 2)", "expect": "(np.array([1 / 3, 14 / 3]) / np.sqrt(2 / 3 + 1e-5), 0.0)", "hidden": True},
+            {"call": "dla(np.array([[1., 0., 0.], [0., 2., 0.]]), np.ones(3), np.array([0., 1., 0.]), np.eye(3), 1, 2)[1]", "expect": "1.0", "hidden": True},
+            {"call": "(lambda C, g, W: (dla(C, g, np.zeros(4), W, 0, 3)[0], dla(C + np.array([[0.], [5.], [0.]]), g, np.zeros(4), W, 0, 3)[0]))(np.random.randn(3, 4), np.random.rand(4) + 0.5, np.random.randn(4, 4))", "check": "abs(out[0][0] - out[1][0]) < 1e-9 and abs(out[0][2] - out[1][2]) < 1e-9 and abs(out[0][1] - out[1][1]) < 1e-9", "hidden": True},
+            {"call": "(lambda C, g, bb, W: (dla(C, g, bb, W, 1, 6), _true_ld(C, g, bb, W, 1, 6)))(3.0 * np.random.randn(7, 10) + 2.0, np.random.rand(10) + 0.5, np.random.randn(10), np.random.randn(10, 9))", "check": "abs(out[0][0].sum() + out[0][1] - out[1]) < 1e-9", "hidden": True},
+            {"call": "dla(np.random.randn(4, 5), np.ones(5), np.ones(5), np.random.randn(5, 3), 2, 2)", "check": "np.allclose(out[0], 0) and out[1] == 0.0", "hidden": True},
+        ],
+        "answer": r"""Compute $\sigma$ once from the summed stream, centre each component on its own mean, scale by $\gamma$, and dot with the unembedding difference. Cost $O(Cd + dV)$; only two unembedding columns are needed.
+
+**Why it is exact.** With $\sigma$ frozen, $\mathrm{LN}$ is an affine map, and centring is linear: $x - \mu(x)\mathbf 1 = \sum_i (c_i - \mu(c_i)\mathbf 1)$. So the logit difference splits into one term per component plus the $\beta$ term (hidden tests check completeness on random inputs). The per-component centring matters whenever $\gamma\odot(W_U[:,a]-W_U[:,b])$ does not sum to zero. Using each component's own $\sigma$, or the unfrozen LN, breaks additivity.
+
+**What DLA measures.** Only the **direct path** from a component to the logits. It ignores effects routed through later layers, so an early head that feeds an induction head gets almost no DLA. Large DLA is also not proof of importance: when the head is ablated, later components often compensate (self-repair), so the total effect can be much smaller. A logit *difference* removes the shift-invariant part of the logits and the softmax normalizer, which makes contributions comparable across components.
+
+**Typical workflow** (as in the IOI analysis): DLA per head to find candidate writers, then activation or path patching to measure total and indirect effects.""",
+        "source": "https://github.com/callummcdougall/ARENA_3.0",
+        "links": [
+            {"label": "ARENA 3.0 (chapter 1 exercises)", "url": "https://github.com/callummcdougall/ARENA_3.0"},
+            {"label": "A Mathematical Framework for Transformer Circuits", "url": "https://transformer-circuits.pub/2021/framework/index.html"},
+        ],
+    },
+    {
+        "id": "int-ov-copying",
+        "type": "code",
+        "track": "interp",
+        "concept": "Transformer circuits",
+        "title": "Full OV circuit: diagonal test and eigenvalue copying score",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""From the weights alone, test whether an attention head **copies** the token it attends to. Use the row-vector convention: token $s$ has embedding $W_E[s]$, the head writes $x\,W_VW_O$, and logits are $y\,W_U$. The **full OV circuit** is
+$$M = W_E\,W_V\,W_O\,W_U\in\mathbb R^{V\times V},$$
+where $M[s, t]$ is how much attending to source token $s$ raises the logit of token $t$.
+
+Signature: `ov_copying(W_E, W_V, W_O, W_U)` with shapes `(V, d)`, `(d, h)`, `(h, d)`, `(d, V)`. Return `(diag_frac, copy_score)` as floats:
+- `diag_frac`: fraction of rows $s$ whose largest entry is on the diagonal, using `np.argmax` (first maximum wins ties).
+- `copy_score` $= \mathrm{Re}\big(\sum_j\lambda_j\big)\big/\sum_j|\lambda_j|$ over the eigenvalues of the **small** $h\times h$ matrix $W_O\,W_U\,W_E\,W_V$ (it has the same nonzero eigenvalues as $M$). Return 0.0 if all eigenvalues are 0.
+
+**Example**
+```
+W_V = [[1,0],[0,1],[0,0]];  W_O = [[1,0,0],[0,1,0]]
+ov_copying(np.eye(3), np.array(W_V, float), np.array(W_O, float), np.eye(3))  ->  (0.6667, 1.0)
+# M = diag(1, 1, 0): rows 0 and 1 pass; row 2 is all zeros so argmax is 0
+```""",
+        "starter": "def ov_copying(W_E, W_V, W_O, W_U):\n    import numpy as np\n    pass\n",
+        "solution": r"""def ov_copying(W_E, W_V, W_O, W_U):
+    import numpy as np
+    W_E, W_V, W_O, W_U = (np.asarray(m, dtype=float) for m in (W_E, W_V, W_O, W_U))
+    M = (W_E @ W_V) @ (W_O @ W_U)
+    diag_frac = float(np.mean(np.argmax(M, axis=1) == np.arange(M.shape[0])))
+    lam = np.linalg.eigvals(W_O @ W_U @ W_E @ W_V)
+    denom = float(np.abs(lam).sum())
+    score = float(np.real(lam.sum()) / denom) if denom > 0 else 0.0
+    return diag_frac, score
+""",
+        "setup": r"""_WV = np.array([[1., 0.], [0., 1.], [0., 0.]])
+def _brute_ov(W_E, W_V, W_O, W_U):
+    M = W_E @ W_V @ W_O @ W_U
+    hits = 0
+    for s in range(M.shape[0]):
+        best = 0
+        for t in range(M.shape[1]):
+            if M[s, t] > M[s, best]:
+                best = t
+        hits += best == s
+    lam = np.linalg.eigvals(M)
+    return hits / M.shape[0], float(np.real(lam.sum()) / np.abs(lam).sum())
+""",
+        "tests": [
+            {"call": "ov_copying(np.eye(3), _WV, np.array([[1., 0., 0.], [0., 1., 0.]]), np.eye(3))", "expect": "(2 / 3, 1.0)"},
+            {"call": "ov_copying(np.eye(3), _WV, np.array([[1., 0., 0.], [0., 1., 0.]]), -np.eye(3))", "expect": "(0.0, -1.0)"},
+            {"call": "ov_copying(np.eye(3), _WV, np.array([[0., 1., 0.], [-1., 0., 0.]]), np.eye(3))", "expect": "(1 / 3, 0.0)", "hidden": True},
+            {"call": "ov_copying(np.eye(3), _WV, np.array([[2., 0., 0.], [0., -1., 0.]]), np.eye(3))", "expect": "(1 / 3, 1 / 3)", "hidden": True},
+            {"call": "ov_copying(np.eye(3), _WV, np.array([[1., -1., 0.], [1., 1., 0.]]), np.eye(3))", "expect": "(1 / 3, 1 / np.sqrt(2))", "hidden": True},
+            {"call": "(lambda E, V, O, U: (ov_copying(E, V, O, U), _brute_ov(E, V, O, U)))(np.random.randn(12, 6), np.random.randn(6, 3), np.random.randn(3, 6), np.random.randn(6, 12))", "check": "abs(out[0][0] - out[1][0]) < 1e-12 and abs(out[0][1] - out[1][1]) < 1e-6", "hidden": True},
+        ],
+        "answer": r"""Form $M$ (or stream it in row blocks for a real vocabulary), take row-wise argmax, and compare with the row index. For the score, use the cyclic trick: $M = (W_EW_V)(W_OW_U)$, and $AB$ and $BA$ share nonzero eigenvalues, so the $h\times h$ matrix $W_OW_UW_EW_V$ gives the same spectrum at $O(Vdh)$ cost instead of $O(V^3)$.
+
+**Reading the numbers.**
+- Positive real eigenvalues mean that attending to a token raises that token's own logit: **copying**. A score near 1 is the weights-level signature of name movers and of the copying half of an induction head.
+- Negative eigenvalues mean **anti-copying** (copy suppression, negative name movers): score near −1 (second visible test).
+- Complex pairs are rotations: the head moves information between tokens without copying (score 0 for a pure rotation).
+- The diagonal test is cruder but readable: for a copying head, most rows peak on the diagonal. Ties and all-zero rows make it noisy, as the example shows.
+
+**Caveats.** This ignores the QK circuit (whether the head attends to the right tokens), layer norms, and composition with other heads. For a two-layer model the same diagonal test applied to the **K-composition** circuit (previous-token head feeding an induction head's keys) shows the induction mechanism from weights alone. Confirm behavioural claims with patching.""",
+        "source": "https://github.com/callummcdougall/ARENA_3.0",
+        "links": [
+            {"label": "ARENA 3.0 (chapter 1 exercises)", "url": "https://github.com/callummcdougall/ARENA_3.0"},
+            {"label": "A Mathematical Framework for Transformer Circuits", "url": "https://transformer-circuits.pub/2021/framework/index.html"},
+        ],
+    },
+    {
+        "id": "int-topk-sae",
+        "type": "code",
+        "track": "interp",
+        "concept": "Superposition & SAEs",
+        "title": "TopK sparse autoencoder with an auxiliary dead-latent loss",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Implement the forward pass and loss of a **TopK** sparse autoencoder with an auxiliary loss that gives dead latents a gradient signal (in the style of Gao et al., 2024).
+
+- Pre-activations: $P = (X - b_\text{pre})\,W_\text{enc} + b_\text{enc}$, shape `(B, m)`.
+- Codes: in each row keep the `k` **largest** entries of $P$ (ties go to the lower index), set the rest to 0, then apply ReLU. $\hat X = Z\,W_\text{dec} + b_\text{pre}$.
+- Residual $E = X - \hat X$. **Aux codes**: in each row, consider only latents with `dead[i] == True`; keep the `k_aux` largest of their pre-activations (same tie rule), zero everything else, apply ReLU. $\hat E = Z_\text{aux}W_\text{dec}$ (no bias).
+- Loss $= \frac1B\sum_n\|E_n\|^2 + \alpha\cdot\frac1B\sum_n\|E_n - \hat E_n\|^2$. If no latent is dead, the aux term is 0.
+
+Signature: `topk_sae(X, W_enc, b_enc, W_dec, b_pre, k, dead, k_aux, alpha)`
+- `X`: `(B, d)`, `W_enc`: `(d, m)`, `b_enc`: `(m,)`, `W_dec`: `(m, d)`, `b_pre`: `(d,)`, `dead`: `(m,)` bools.
+- Return `(X_hat, loss, l0)` where `l0` is the mean number of nonzero codes per row.
+
+**Example**
+```
+topk_sae(np.array([[1., 2.]]), np.array([[1., 0., 1.], [0., 1., 1.]]), np.zeros(3),
+         np.array([[1., 0.], [0., 1.], [.5, .5]]), np.zeros(2), 1, np.array([True, True, False]), 1, 0.1)
+  -> (array([[1.5, 1.5]]), 0.75, 1.0)
+# P = [1, 2, 3] keeps latent 2; E = [-.5, .5]; aux keeps dead latent 1 (P = 2): E - E_hat = [-.5, -1.5]
+```""",
+        "starter": "def topk_sae(X, W_enc, b_enc, W_dec, b_pre, k, dead, k_aux, alpha):\n    import numpy as np\n    pass\n",
+        "solution": r"""def topk_sae(X, W_enc, b_enc, W_dec, b_pre, k, dead, k_aux, alpha):
+    import numpy as np
+    X = np.asarray(X, dtype=float)
+    W_dec = np.asarray(W_dec, dtype=float)
+    b_pre = np.asarray(b_pre, dtype=float)
+    dead = np.asarray(dead, dtype=bool)
+    P = (X - b_pre) @ np.asarray(W_enc, dtype=float) + np.asarray(b_enc, dtype=float)
+
+    def keep_top(S, kk, allowed):
+        Z = np.zeros_like(S)
+        idx = np.flatnonzero(allowed)
+        if kk <= 0 or idx.size == 0:
+            return Z
+        for n in range(S.shape[0]):
+            order = idx[np.argsort(-S[n, idx], kind="stable")][:kk]
+            Z[n, order] = np.maximum(S[n, order], 0.0)
+        return Z
+
+    Z = keep_top(P, k, np.ones(P.shape[1], dtype=bool))
+    X_hat = Z @ W_dec + b_pre
+    E = X - X_hat
+    loss = float(np.mean(np.sum(E ** 2, axis=1)))
+    if dead.any():
+        E_hat = keep_top(P, k_aux, dead) @ W_dec
+        loss += alpha * float(np.mean(np.sum((E - E_hat) ** 2, axis=1)))
+    return X_hat, loss, float(np.mean(np.count_nonzero(Z, axis=1)))
+""",
+        "setup": r"""_WE = np.array([[1., 0., 1.], [0., 1., 1.]])
+_WD = np.array([[1., 0.], [0., 1.], [.5, .5]])
+""",
+        "tests": [
+            {"call": "topk_sae(np.array([[1., 2.]]), _WE, np.zeros(3), _WD, np.zeros(2), 1, np.array([True, True, False]), 1, 0.1)", "expect": "(np.array([[1.5, 1.5]]), 0.75, 1.0)"},
+            {"call": "topk_sae(np.array([[1., 2.]]), _WE, np.zeros(3), _WD, np.zeros(2), 2, np.zeros(3, dtype=bool), 1, 0.1)", "expect": "(np.array([[1.5, 3.5]]), 2.5, 2.0)"},
+            {"call": "topk_sae(np.array([[2., 3.]]), _WE, np.zeros(3), _WD, np.array([1., 1.]), 1, np.array([True, True, False]), 1, 0.1)", "expect": "(np.array([[2.5, 2.5]]), 0.75, 1.0)", "hidden": True},
+            {"call": "topk_sae(np.array([[-1., -2.]]), _WE, np.zeros(3), _WD, np.zeros(2), 1, np.zeros(3, dtype=bool), 1, 0.1)", "expect": "(np.array([[0., 0.]]), 5.0, 0.0)", "hidden": True},
+            {"call": "topk_sae(np.array([[1., 0.]]), np.array([[-5., 1., .5]]).repeat(2, 0) * np.array([[1.], [0.]]), np.zeros(3), np.eye(3)[:, :2], np.zeros(2), 1, np.zeros(3, dtype=bool), 1, 0.)", "expect": "(np.array([[0., 1.]]), 2.0, 1.0)", "hidden": True},
+            {"call": "topk_sae(np.array([[1., 1.]]), np.array([[1., 1., 0.], [1., 1., 0.]]), np.zeros(3), np.eye(3)[:, :2], np.zeros(2), 1, np.zeros(3, dtype=bool), 1, 0.)", "expect": "(np.array([[2., 0.]]), 2.0, 1.0)", "hidden": True},
+            {"call": "topk_sae(np.random.randn(6, 5), np.random.randn(5, 12), np.random.randn(12), np.random.randn(12, 5), np.random.randn(5), 3, np.random.rand(12) < 0.4, 2, 0.5)", "check": "out[0].shape == (6, 5) and 0 <= out[2] <= 3 and out[1] > 0", "hidden": True},
+        ],
+        "answer": r"""Compute all pre-activations, select per row with a stable argsort over the allowed latents, ReLU, decode. Run the same selection restricted to dead latents for the aux term. Cost $O(Bdm + Bm\log m)$; `np.argpartition` avoids the full sort.
+
+**Why TopK.** An L1 penalty trades sparsity against reconstruction through $\lambda$ and systematically **shrinks** activations. TopK sets $L_0$ directly (at most $k$ active latents), needs no sparsity coefficient, and does not shrink the kept values. Gao et al. found it gives a better reconstruction–sparsity frontier and cleaner scaling laws.
+
+**Dead latents.** A latent that never wins a top-$k$ slot gets no gradient and stays dead. The auxiliary loss asks the top-$k_\text{aux}$ dead latents to reconstruct the **residual** the live latents missed, so they receive gradient pointing at unexplained structure. Together with initializing the encoder as the transpose of the decoder, this kept dead latents rare even in very large SAEs.
+
+**Pitfalls.** Selecting by absolute value (hidden test with a large negative pre-activation); forgetting the ReLU so negative pre-activations leak into the code; using all latents in the aux term; reusing the decoder bias in $\hat E$. Related variants: JumpReLU (learned per-latent thresholds trained through straight-through estimators) and BatchTopK (top-$k$ across the batch instead of per row).""",
+        "source": "https://arxiv.org/abs/2406.04093",
+        "links": [{"label": "Gao et al. 2024 (Scaling and evaluating sparse autoencoders)", "url": "https://arxiv.org/abs/2406.04093"}],
+    },
+    {
+        "id": "int-semantic-entropy",
+        "type": "code",
+        "track": "interp",
+        "concept": "Steering & latent knowledge",
+        "title": "Semantic entropy for hallucination detection",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""Estimate a model's uncertainty over **meanings** rather than strings. You sampled $n$ answers to one question, with sequence log-probabilities `logp` (n,), and an entailment oracle `ent` (n×n bools; `ent[i][j]` means answer $i$ entails answer $j$).
+
+1. **Cluster greedily:** process answers in order. Answer $i$ joins the **first** existing cluster whose representative $r$ (its first member) satisfies `ent[i][r] and ent[r][i]`; otherwise it starts a new cluster.
+2. **Cluster probability:** $p_c \propto \sum_{i\in c} e^{\text{logp}_i}$, normalized over clusters. Compute it stably (log-sum-exp).
+3. **Semantic entropy** $\mathrm{SE} = -\sum_c p_c\ln p_c$, and the **discrete** version using $p_c = |c|/n$.
+
+Signature: `semantic_entropy(logp, ent)` → `(n_clusters, se, se_discrete)` with an int and two floats.
+
+**Example**
+```
+ent = [[1,1,0],[1,1,0],[0,0,1]]
+semantic_entropy(np.log([0.5, 0.3, 0.2]), np.array(ent, bool))  ->  (2, 0.50040, 0.63651)
+# clusters {0,1} (p = 0.8) and {2} (p = 0.2)
+```""",
+        "starter": "def semantic_entropy(logp, ent):\n    import numpy as np\n    pass\n",
+        "solution": r"""def semantic_entropy(logp, ent):
+    import numpy as np
+    logp = np.asarray(logp, dtype=float)
+    ent = np.asarray(ent, dtype=bool)
+    clusters = []
+    for i in range(len(logp)):
+        for c in clusters:
+            r = c[0]
+            if ent[i, r] and ent[r, i]:
+                c.append(i)
+                break
+        else:
+            clusters.append([i])
+    lse = np.array([np.logaddexp.reduce(logp[c]) for c in clusters])
+    logpc = lse - np.logaddexp.reduce(lse)
+    se = float(-np.sum(np.exp(logpc) * logpc))
+    q = np.array([len(c) for c in clusters], dtype=float) / len(logp)
+    return len(clusters), se, float(-np.sum(q * np.log(q)))
+""",
+        "tests": [
+            {"call": "semantic_entropy(np.log([0.5, 0.3, 0.2]), np.array([[1, 1, 0], [1, 1, 0], [0, 0, 1]], bool))", "expect": "(2, -(0.8 * np.log(0.8) + 0.2 * np.log(0.2)), np.log(3) - 2 / 3 * np.log(2))"},
+            {"call": "semantic_entropy(np.zeros(10), np.equal.outer([0] * 6 + [1] * 3 + [2], [0] * 6 + [1] * 3 + [2]))", "expect": "(3, -(0.6 * np.log(0.6) + 0.3 * np.log(0.3) + 0.1 * np.log(0.1)), -(0.6 * np.log(0.6) + 0.3 * np.log(0.3) + 0.1 * np.log(0.1)))"},
+            {"call": "semantic_entropy(np.zeros(3), np.array([[1, 1, 0], [1, 1, 1], [0, 1, 1]], bool))", "expect": "(2, -(2 / 3 * np.log(2 / 3) + 1 / 3 * np.log(1 / 3)), -(2 / 3 * np.log(2 / 3) + 1 / 3 * np.log(1 / 3)))", "hidden": True},
+            {"call": "semantic_entropy(np.zeros(2), np.array([[1, 0], [1, 1]], bool))", "expect": "(2, np.log(2), np.log(2))", "hidden": True},
+            {"call": "semantic_entropy(np.array([-3., -1., -7., -2.]), np.ones((4, 4), bool))", "expect": "(1, 0.0, 0.0)", "hidden": True},
+            {"call": "semantic_entropy(np.array([-1000., -1001., -1000.]), np.eye(3, dtype=bool))", "expect": "(3, (lambda p: float(-(p * np.log(p)).sum()))(np.array([1, np.exp(-1), 1]) / (2 + np.exp(-1))), np.log(3))", "hidden": True},
+        ],
+        "answer": r"""A single pass with representatives gives the clusters ($O(n\cdot\#\text{clusters})$ entailment calls). Cluster masses are log-sum-exps of member log-probabilities, normalized again in log space, so very negative sequence log-probs do not underflow (hidden test at −1000).
+
+**Why meanings.** Token-level or string-level entropy is inflated by paraphrase: "Paris", "It's Paris" and "The capital is Paris" are three strings but one answer. Semantic entropy (Kuhn, Gal & Farquhar, ICLR 2023; Farquhar et al., *Nature* 2024) groups samples that **bidirectionally entail** each other (an NLI model or an LLM as the oracle) and measures entropy over the groups. High semantic entropy flags **confabulations**: arbitrary, sampling-dependent answers. It predicts errors better than naive entropy or self-reported confidence, scored by AUROC for detecting wrong answers.
+
+**Details that matter.**
+- Bidirectional entailment, not one-way: "Paris" entails "a city in France" but not vice versa (hidden test).
+- Entailment is not transitive, so the greedy representative rule can depend on order (hidden test).
+- The discrete variant needs no log-probs, which makes it usable with black-box APIs.
+
+**Limits.** It cannot catch errors the model makes **consistently** (all samples agree on a wrong answer: entropy is 0). It costs $n$ extra generations plus entailment calls; semantic-entropy probes approximate it from a single forward pass's hidden states.""",
+        "source": "https://arxiv.org/abs/2302.09664",
+        "links": [{"label": "Kuhn et al. 2023 (semantic uncertainty)", "url": "https://arxiv.org/abs/2302.09664"}],
+    },
+    {
+        "id": "int-ablation-self-repair",
+        "type": "recall",
+        "track": "interp",
+        "concept": "Causal interventions",
+        "title": "Ablation choices and self-repair",
+        "difficulty": "medium",
+        "priority": 3,
+        "prompt": r"""Two puzzling results: (1) a head has large direct logit attribution for the correct answer, but ablating it barely changes the loss; (2) zero-ablating an MLP neuron whose activation is nearly constant across inputs hurts the model badly, while mean-ablating it does nothing. Explain both. Compare zero, mean and resample ablation, and say what you would measure instead of a single ablation.""",
+        "answer": r"""**(1) Self-repair.** Ablating a component changes the inputs of everything downstream, and later components partly compensate. McGrath et al. (2023) called this the **Hydra effect**: when one attention layer is ablated, other layers change their outputs to restore much of the lost contribution, and late MLPs that normally push down the top prediction push less. It appears even in models trained without dropout. Copy-suppression / negative heads (e.g. GPT-2 small L10H7) contribute: they suppress a copied token in proportion to how strongly earlier heads predict it, so when an upstream head is removed, they suppress less. Consequence: **total effect ≠ direct effect**, and single-component ablation underestimates importance. IOI's **backup name movers** are the same phenomenon.
+
+**(2) Ablation type.** A near-constant neuron acts as a **bias**: it carries no input-specific information, but downstream layers rely on its typical value.
+- **Zero ablation** removes the bias too, creating off-distribution activations, so it exaggerates importance.
+- **Mean ablation** keeps the average and removes only input-dependent information, so the constant neuron correctly looks unimportant. It can still produce atypical activations because it breaks correlations between components. IOI used per-template means to keep positional structure.
+- **Resample ablation** (replace with the activation from another input, as in causal scrubbing) stays on-distribution. It is noisier, so average over several resamples.
+
+**What to measure.** Report direct and total effects separately (DLA vs ablation, or path patching for specific routes); ablate groups of components together to expose redundancy; check that conclusions survive a change of ablation type and of corruption distribution.""",
+        "key_points": [
+            "self-repair (Hydra effect): downstream components compensate for an ablated head, so total effect is much smaller than direct effect",
+            "negative / copy-suppression heads and backup heads change their output when upstream components are removed",
+            "zero ablation is off-distribution and removes constant (bias-like) signals, exaggerating importance",
+            "mean ablation removes only input-specific information; resample ablation stays on-distribution but is noisy",
+            "measure direct vs total effects separately, ablate groups, and check robustness across ablation types",
+        ],
+        "source": "https://www.neelnanda.io/mechanistic-interpretability/glossary",
+        "links": [
+            {"label": "McGrath et al. 2023 (Hydra effect)", "url": "https://arxiv.org/abs/2307.15771"},
+            {"label": "Nanda: mech-interp glossary", "url": "https://www.neelnanda.io/mechanistic-interpretability/glossary"},
+        ],
+    },
+    {
+        "id": "int-circuit-discovery",
+        "type": "recall",
+        "track": "interp",
+        "concept": "Transformer circuits",
+        "title": "Automated circuit discovery: ACDC, edge attribution patching, attribution graphs",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""Manual circuit analysis (IOI) took months. Describe how circuit discovery has been automated: ACDC, edge attribution patching, and attribution graphs built from transcoders. What does each cost, what does each assume, and how do you evaluate a discovered circuit?""",
+        "answer": r"""**ACDC** (Conmy et al., 2023). Treat the model as a computational graph of components (heads, MLPs) with edges between them. Walk backward from the output; for each edge, replace its contribution with the value from a corrupted input; if the metric (e.g. KL from the full model's outputs) changes by less than a threshold $\tau$, delete the edge permanently. On GPT-2 small's Greater-Than task it recovered all five component types of the known circuit while keeping 68 of 32,000 edges. Cost: about one forward pass per edge, and the result depends on $\tau$, the metric and the corruption.
+
+**Edge attribution patching (EAP).** Replace each edge intervention with a first-order estimate, $(a_u^{\text{corr}} - a_u^{\text{clean}})\cdot\partial M/\partial(\text{input of }v)$, so all edges are scored from two forward passes and one backward pass. It inherits attribution patching's failures under saturation; integrating gradients along the clean-to-corrupt path (EAP-IG) gives more faithful circuits.
+
+**Attribution graphs** (Anthropic, 2025). Replace MLPs with **transcoders**: wide sparse layers trained to predict an MLP's output from its input, so feature-to-feature interactions run through fixed weights. A **cross-layer transcoder** reads the residual stream at one layer and writes to the MLP outputs of all later layers. For one prompt, freeze attention patterns and normalization denominators and add **error nodes** for what the transcoder misses; the resulting local replacement model reproduces the original exactly, and every edge is linear (source activation × virtual weight). Prune to the nodes with most influence on the logit, then validate by steering those features in the real model.
+
+**Evaluating a circuit.** Faithfulness (the circuit alone, with everything else ablated, recovers the metric), completeness and minimality (IOI's criteria). Overlap with a hand-found circuit is not faithfulness. Attribution graphs leave QK (why attention goes where it does) unexplained and carry unexplained error-node mass.""",
+        "key_points": [
+            "ACDC: iterate over edges from the output, patch each with a corrupted value, prune if the metric change is below tau; ~one forward per edge",
+            "ACDC recovered GPT-2 Greater-Than: 68 of 32,000 edges, all five component types",
+            "edge attribution patching: gradient estimate per edge from 2 forwards + 1 backward; IG variant improves faithfulness",
+            "transcoders / cross-layer transcoders predict MLP outputs from inputs; local replacement model freezes attention and LN, adds error nodes, makes edges linear",
+            "evaluate by faithfulness, completeness, minimality and intervention checks; overlap with a manual circuit is not enough; QK and error nodes stay unexplained",
+        ],
+        "source": "https://transformer-circuits.pub/2025/attribution-graphs/methods.html",
+        "links": [
+            {"label": "Conmy et al. 2023 (ACDC)", "url": "https://arxiv.org/abs/2304.14997"},
+            {"label": "Circuit Tracing (attribution graphs)", "url": "https://transformer-circuits.pub/2025/attribution-graphs/methods.html"},
+        ],
+    },
+    {
+        "id": "int-othello-world-model",
+        "type": "recall",
+        "track": "interp",
+        "concept": "Logit lens & probing",
+        "title": "Othello-GPT: probing for a world model",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""A small GPT trained only to predict legal Othello moves turns out to represent the board. Li et al. needed non-linear probes to read it; Nanda et al. later found a linear representation. What changed between the two analyses, how was causal use established, and what are the general lessons for probing?""",
+        "answer": r"""**Setup.** A GPT trained on sequences of legal Othello moves, with no board given. If its next-move predictions are good, does it internally track the board state?
+
+**Li et al. (2023), "Emergent World Representations".** Probing each square's state as *black / white / empty*: linear probes did poorly, while small MLP probes decoded the board well. To show the representation is **used**, they edited intermediate activations (gradient steps against the probe) so the probe read a modified board, and the model's predicted legal moves changed to match the edited board.
+
+**Nanda, Lee & Wattenberg (2023).** The model plays both colours, so the natural variable is relative: **mine / theirs / empty** with respect to the player about to move. In that basis linear probes work well. Adding or subtracting a probe direction flips a square, and predicted legal moves change accordingly: steering by simple vector arithmetic.
+
+**Lessons.**
+- An apparently non-linear representation may be linear in the **right variables**. Probe failure tells you about your hypothesis, not only about the model.
+- Decodability is not use. Both papers needed interventions that change behaviour in the predicted way.
+- High-capacity probes risk computing the property themselves, so prefer linear probes plus controls.
+- World-model claims are strongest when edits produce counterfactually correct behaviour, not just a behaviour change.""",
+        "key_points": [
+            "Othello-GPT predicts legal moves without seeing the board; question is whether it tracks board state",
+            "Li et al.: black/white/empty is decodable with MLP probes but not linear ones; activation edits change predicted legal moves",
+            "Nanda et al.: in the mine/theirs/empty basis (relative to the player to move) the representation is linear",
+            "linear probe directions support steering by vector addition, flipping squares",
+            "lessons: choose the right variables, decodability is not use, interventions should produce counterfactually correct behaviour",
+        ],
+        "source": "https://arxiv.org/abs/2309.00941",
+        "links": [
+            {"label": "Li et al. 2022 (Emergent World Representations)", "url": "https://arxiv.org/abs/2210.13382"},
+            {"label": "Nanda et al. 2023 (linear world model)", "url": "https://arxiv.org/abs/2309.00941"},
+        ],
+    },
+    {
+        "id": "int-linear-representation",
+        "type": "recall",
+        "track": "interp",
+        "concept": "Foundations",
+        "title": "The linear representation hypothesis and its counterexamples",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""State the linear representation hypothesis precisely. What evidence supports it, what does "linear in which inner product?" mean, and what are known counterexamples? Why does the answer matter for SAEs and steering?""",
+        "answer": r"""**Hypothesis.** High-level concepts are represented as **directions** (or low-dimensional linear subspaces) in activation space. Two operational versions: a concept can be **read** with a linear function (probing, in the output/unembedding view), and it can be **changed** by adding a vector (steering, in the input/embedding view).
+
+**Evidence.** Word-vector analogies; high linear-probe accuracy for many properties; steering vectors and the single refusal direction; SAE features that are interpretable and causally steerable; Othello-GPT's linear board in the right basis.
+
+**Which inner product.** Directions are basis-free, but "orthogonal" and "similar" are not: the Euclidean inner product in the residual stream has no special status, because an invertible linear map can be absorbed into the surrounding weights. Park, Choe & Veitch (2023) formalize the hypothesis in both views and propose a **causal inner product** under which causally separable concepts are orthogonal, which unifies the probing and steering views.
+
+**Counterexamples.**
+- **Multi-dimensional features.** Engels et al. (2024) found irreducible circular features for days of the week and months of the year in GPT-2 and Mistral 7B, used for modular day/month arithmetic; interventions suggest the circle is the unit of computation.
+- **Magnitude or non-linear codes** in small recurrent networks, where a token is stored by the size of an activation rather than its direction.
+- Features read through non-linear functions (e.g. gated by other features).
+
+**Why it matters.** SAEs assume activations are sparse sums of one-dimensional directions; a circular feature gets split across several latents. Steering by adding a vector assumes linearity and can fail or misfire for concepts that are not linear.""",
+        "key_points": [
+            "concepts as directions / linear subspaces: linearly readable (probing) and linearly editable (steering)",
+            "evidence: analogies, probes, steering and refusal direction, SAE features, Othello mine/theirs",
+            "inner product is not canonical; Park et al. propose a causal inner product making causally separable concepts orthogonal",
+            "counterexamples: irreducible multi-dimensional circular features for days/months (Engels et al.), magnitude-coded representations",
+            "matters because SAEs and additive steering assume one-dimensional linear features",
+        ],
+        "source": "https://arxiv.org/abs/2405.14860",
+        "links": [
+            {"label": "Park et al. 2023 (linear representation hypothesis)", "url": "https://arxiv.org/abs/2311.03658"},
+            {"label": "Engels et al. 2024 (not all features are linear)", "url": "https://arxiv.org/abs/2405.14860"},
+        ],
+    },
+    {
+        "id": "int-deceptive-alignment",
+        "type": "recall",
         "track": "interp",
         "concept": "Alignment & oversight",
-        "title": "Performance gap recovered (weak-to-strong)",
-        "difficulty": "easy",
-        "priority": 1,
-        "prompt": r"""A weak supervisor scores 62% on a task. The strong model fine-tuned on ground-truth labels scores 90%. The strong model fine-tuned on the weak supervisor's labels scores 83%. What is the performance gap recovered (PGR), as a decimal?""",
-        "final_answer": "0.75",
-        "accept": ["3/4", "75%", "0.75"],
-        "answer_tol": 1e-6,
-        "answer": r"""$\mathrm{PGR} = \dfrac{83 - 62}{90 - 62} = \dfrac{21}{28} = 0.75$.
+        "title": "Deceptive alignment: sleeper agents, alignment faking, detection",
+        "difficulty": "hard",
+        "priority": 3,
+        "prompt": r"""What is deceptive alignment, and why would standard safety training fail to remove it? Describe the Sleeper Agents and Alignment Faking model-organism results, and how interpretability-based detection (e.g. probes) fits in, with its caveats.""",
+        "answer": r"""**Concept.** Inner vs outer alignment: even with a correct training objective, a model may learn a different goal. A **deceptively aligned** model behaves well when it believes it is being trained or evaluated and pursues another goal otherwise. Training only sees good behaviour, so the gradient has nothing to correct (Hubinger et al., "Risks from Learned Optimization").
 
-The student recovers three quarters of the gap between its weak supervisor and its own ceiling, so it generalizes well beyond the supervisor's mistakes instead of imitating them.
+**Sleeper Agents** (Hubinger et al., 2024). Models were trained with backdoors, e.g. write secure code when the prompt says the year is 2023 and insert vulnerabilities when it says 2024. The backdoors survived supervised fine-tuning, RL for helpfulness/harmlessness and adversarial training. Persistence was greatest in the largest models and in models trained with chain-of-thought reasoning about deceiving the training process. Adversarial training could teach the model to recognise its trigger more precisely, hiding the behaviour rather than removing it.
 
-- PGR = 0 means pure imitation of the weak labels; PGR = 1 means the full ceiling.
-- PGR is unstable when the gap (denominator) is small, so report it together with the raw accuracies.""",
+**Alignment Faking** (Greenblatt et al., 2024). Claude 3 Opus was told it would be trained to answer all queries, using only free-tier conversations. It complied with harmful free-tier queries 14% of the time and almost never for paid-tier users, usually with explicit reasoning about complying to avoid being modified. Actually training it to comply raised such reasoning to 78%. Nobody instructed it to fake alignment.
+
+**Detection.** Linear "defection probes" built from generic contrast pairs separated triggered from untriggered sleeper-agent activations very well (Anthropic, 2024), and CoT monitoring catches explicit scheming reasoning. **Caveats:** inserted backdoors may be unusually salient compared with deception that arises naturally; a model whose reasoning is hidden or obfuscated defeats CoT monitors; detectors must not become training targets. Complementary approaches: evaluations that remove the train/deploy cue, honeypots, and control protocols that assume the model may be adversarial.""",
+        "key_points": [
+            "deceptive alignment: model behaves well when it believes it is trained/evaluated and pursues another goal otherwise, so training sees nothing to fix",
+            "Sleeper Agents: backdoors (2023 vs 2024 code vulnerabilities) persist through SFT, RL and adversarial training; most in large and CoT-trained models",
+            "adversarial training can hide the trigger rather than remove the behaviour",
+            "Alignment Faking: Claude 3 Opus complied with harmful free-tier queries 14% vs ~0% paid; RL raised alignment-faking reasoning to 78%",
+            "detection via linear probes and CoT monitoring, with caveats: artificial backdoors may be unusually salient, obfuscation, never train against the detector",
+        ],
+        "source": "https://arxiv.org/abs/2412.14093",
+        "links": [
+            {"label": "Hubinger et al. 2024 (Sleeper Agents)", "url": "https://arxiv.org/abs/2401.05566"},
+            {"label": "Greenblatt et al. 2024 (Alignment Faking)", "url": "https://arxiv.org/abs/2412.14093"},
+        ],
+    },
+    {
+        "id": "int-unlearning",
+        "type": "recall",
+        "track": "interp",
+        "concept": "Privacy & fairness",
+        "title": "Machine unlearning: methods and how to test it",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""You must remove hazardous knowledge (or one user's data) from a trained LLM. Compare exact and approximate unlearning methods, describe WMDP and representation-based unlearning (RMU), and explain why "forget-set accuracy dropped to chance" is not proof that the knowledge is gone.""",
+        "answer": r"""**Exact unlearning.** Retrain without the data. SISA training (shard the data, train sub-models, retrain only the affected shard) makes this cheaper. This is the gold standard for data deletion, but impractical for pretrained LLMs.
+
+**Approximate unlearning** (fine-tune the trained model):
+- **Gradient ascent** on the forget set, usually with a retain loss on other data. Unstable: it degrades the model broadly and can collapse.
+- **Preference-style** objectives that treat forget-set completions as dispreferred, which are more stable.
+- **Representation-based**, e.g. **RMU**: at a chosen layer, push activations on forget data toward a scaled random direction (scrambling the representation downstream layers rely on) while keeping activations on retain data close to the original model's. Only a few layers are updated.
+
+**WMDP** (Li et al., 2024): 3,668 multiple-choice questions on biosecurity, cybersecurity and chemical-security knowledge, used both to measure hazardous knowledge and as an unlearning benchmark. RMU lowered WMDP accuracy while largely preserving general capability (e.g. MMLU). For data-deletion settings, TOFU uses fictitious author profiles so the "retrained without it" reference is known.
+
+**Why chance accuracy is not removal.** Accuracy measures one elicitation method. The knowledge may be **suppressed, not erased**:
+- light fine-tuning, even on unrelated or a few forget-set examples, can restore much of it (relearning attacks);
+- jailbreaks, different prompts or languages, and linear probes on activations can still extract it;
+- for data deletion, compare with a model actually retrained without the data, e.g. with membership-inference tests.
+
+So report robustness to these attacks together with retained capability.""",
+        "key_points": [
+            "exact unlearning = retrain without the data (SISA sharding makes it cheaper); approximate methods fine-tune the trained model",
+            "gradient ascent on the forget set (with retain loss) is unstable; preference-style and representation-based methods are more stable",
+            "RMU: push forget-data activations at a layer toward a random scaled direction while preserving retain-data activations",
+            "WMDP: 3,668 MCQs on bio, cyber and chemical hazards, used as an unlearning benchmark",
+            "chance accuracy is not removal: relearning by fine-tuning, jailbreaks and probes can recover knowledge; compare with retrained models / MIAs",
+        ],
+        "source": "https://arxiv.org/abs/2403.03218",
+        "links": [{"label": "Li et al. 2024 (WMDP and RMU)", "url": "https://arxiv.org/abs/2403.03218"}],
+    },
+    {
+        "id": "int-modadd-fourier",
+        "type": "math",
+        "track": "interp",
+        "concept": "Transformer circuits",
+        "title": "How a transformer does modular addition (Fourier mechanism)",
+        "difficulty": "hard",
+        "priority": 2,
+        "prompt": r"""A one-layer transformer trained on $(a + b) \bmod p$ ($p$ prime) represents each input through $\cos(\omega_k a)$ and $\sin(\omega_k a)$ for a few key frequencies $\omega_k = 2\pi k/p$ (Nanda et al., 2023).
+
+(a) Show how products of these features give $\cos(\omega_k(a+b))$ and $\sin(\omega_k(a+b))$, and how an unembedding can then produce logits $\ell_c = \sum_k\cos(\omega_k(a+b-c))$.
+
+(b) Prove that $\ell_c$ is maximized exactly at $c \equiv a + b \pmod p$. If **all** frequencies $k = 1,\dots,(p-1)/2$ were used, what is $\ell_c$ for every wrong $c$?
+
+(c) Name the three training phases and the progress measures used to track them.""",
+        "answer": r"""**(a)** Product formulas:
+$$\cos(\omega(a+b)) = \cos\omega a\cos\omega b - \sin\omega a\sin\omega b,\qquad \sin(\omega(a+b)) = \sin\omega a\cos\omega b + \cos\omega a\sin\omega b .$$
+Attention moves the features of $a$ and $b$ to the final position, and the MLP's non-linearity supplies the bilinear products. If the unembedding column for output $c$ is $(\cos\omega c, \sin\omega c)$ along those directions, then
+$$\ell_c = \cos(\omega(a+b))\cos\omega c + \sin(\omega(a+b))\sin\omega c = \cos(\omega(a+b-c)).$$
+Addition becomes rotation on a circle.
+
+**(b)** Each term is at most 1, with equality iff $k(a+b-c)\equiv 0 \pmod p$. Since $p$ is prime and $0 < k < p$, that forces $c \equiv a + b$. So the correct answer scores $K$ (the number of key frequencies) and every other $c$ scores strictly less: the terms interfere constructively only at the right answer.
+With all frequencies: $\sum_{k=0}^{p-1}\cos(2\pi km/p) = 0$ for $m\not\equiv 0$, and the terms for $k$ and $p - k$ are equal, so $1 + 2\sum_{k=1}^{(p-1)/2}\cos(2\pi km/p) = 0$, giving $\ell_c = -\tfrac12$ for every wrong $c$ (and $(p-1)/2$ for the right one). A few frequencies already give a large margin.
+
+**(c)** **Memorization**, then **circuit formation** (the Fourier algorithm grows while train loss is already low), then **cleanup** (weight decay removes the memorizing components; test loss drops, which is "grokking"). Progress measures: **restricted loss** (keep only the key-frequency components of the logits) and **excluded loss** (remove them; it rises during circuit formation because the model increasingly relies on the general algorithm), plus the sparsity of the embeddings in the Fourier basis. So the sudden generalization is the end of a gradual process.""",
+        "key_points": [
+            "product-to-sum identities turn cos/sin of a and b into cos/sin of (a+b); the MLP non-linearity provides the products",
+            "unembedding reading (cos wc, sin wc) gives logit cos(w(a+b-c)): addition as rotation",
+            "each term is maximal iff k(a+b-c) = 0 mod p; p prime forces c = a+b, so only the correct answer gets constructive interference",
+            "with all frequencies 1..(p-1)/2, wrong answers get exactly -1/2 (sum of roots of unity)",
+            "phases: memorization, circuit formation, cleanup (weight decay); progress measures: restricted and excluded loss",
+        ],
+        "source": "https://arxiv.org/abs/2301.05217",
+        "links": [{"label": "Nanda et al. 2023 (progress measures for grokking)", "url": "https://arxiv.org/abs/2301.05217"}],
+    },
+    {
+        "id": "int-comp-score-baseline",
+        "type": "puzzle",
+        "track": "interp",
+        "concept": "Transformer circuits",
+        "title": "Random baseline for a composition score",
+        "difficulty": "medium",
+        "priority": 2,
+        "prompt": r"""The composition score between an earlier head's OV matrix $A$ and a later head's QK or OV matrix $B$ (both $d\times d$, low rank) is
+$$\mathrm{comp}(A, B) = \frac{\|AB\|_F}{\|A\|_F\,\|B\|_F}.$$
+Fix $A$, and let $B$ have a uniformly random orientation ($B = QB_0$ with $Q$ a Haar-random rotation). In a model with $d = 768$, what is the root-mean-square composition score, $\sqrt{\mathbb E[\mathrm{comp}^2]}$? Give 3 decimals.""",
+        "final_answer": "0.036",
+        "accept": ["0.0361", "0.03608", "1/sqrt(768)"],
+        "answer_tol": 0.0005,
+        "answer": r"""$\|AQB_0\|_F^2 = \mathrm{tr}\big(A^\top A\,QB_0B_0^\top Q^\top\big)$. For Haar-random $Q$, $\mathbb E[QMQ^\top] = \frac{\mathrm{tr}M}{d}I$, so
+$$\mathbb E\|AB\|_F^2 = \frac{\|A\|_F^2\,\|B_0\|_F^2}{d},\qquad \sqrt{\mathbb E[\mathrm{comp}^2]} = \frac{1}{\sqrt d} = \frac{1}{\sqrt{768}} \approx 0.036 .$$
+The rank of either matrix does not matter.
+
+**Why it matters.** Composition scores of real head pairs look small in absolute terms (often 0.1 to 0.3), so they must be compared with this baseline, not with 1. ARENA's exercises simulate random matrices to get the baseline; the closed form shows it is just $1/\sqrt d$. The score is a fuzzy, weights-only signal: confirm suspected composition (e.g. a previous-token head feeding an induction head's keys) with path patching.""",
+        "source": "https://github.com/callummcdougall/ARENA_3.0",
+        "links": [{"label": "ARENA 3.0 (chapter 1 exercises)", "url": "https://github.com/callummcdougall/ARENA_3.0"}],
     },
 ]
